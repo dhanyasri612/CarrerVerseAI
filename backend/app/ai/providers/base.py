@@ -27,6 +27,7 @@ class ModelProvider(Protocol):
         user_message: str,
         temperature: float = 0.2,
         max_completion_tokens: int | None = None,
+        **kwargs: Any,
     ) -> ProviderResponse:
         """Generate free-form text response."""
         ...

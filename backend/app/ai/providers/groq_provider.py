@@ -47,8 +47,12 @@ class GroqProvider:
         user_message: str,
         response_schema: dict[str, Any] | None = None,
         max_completion_tokens: int | None = None,
+        preferred_model: str | None = None,
+        **kwargs: Any,
     ) -> ProviderResponse:
         candidate_models = self._get_candidate_models()
+        if preferred_model:
+            candidate_models = [preferred_model] + [m for m in candidate_models if m != preferred_model]
         max_attempts = 2
         last_status_code = None
         last_timeout_exc: Exception | None = None
@@ -119,9 +123,13 @@ class GroqProvider:
         user_message: str,
         temperature: float = 0.2,
         max_completion_tokens: int | None = None,
+        preferred_model: str | None = None,
+        **kwargs: Any,
     ) -> ProviderResponse:
         """Generates natural language response without JSON schema constraints."""
         candidate_models = self._get_candidate_models()
+        if preferred_model:
+            candidate_models = [preferred_model] + [m for m in candidate_models if m != preferred_model]
         max_attempts = 2
         last_status_code = None
         last_timeout_exc: Exception | None = None
@@ -156,7 +164,15 @@ class GroqProvider:
                     last_status_code = exc.status_code
                     last_error = exc
                     if exc.status_code in (429, 413, 503):
-                        logger.warning("Groq %s on model %s, trying next candidate...", exc.status_code, candidate)
+                        retry_after = 2.0
+                        if hasattr(exc, "response") and getattr(exc, "response", None) and hasattr(exc.response, "headers"):
+                            try:
+                                retry_after = float(exc.response.headers.get("retry-after", 2.0))
+                            except Exception:
+                                retry_after = 2.0
+                        sleep_time = min(max(retry_after, 1.5), 6.0)
+                        logger.warning("Groq %s on model %s, backing off %.1fs before trying next candidate...", exc.status_code, candidate, sleep_time)
+                        time.sleep(sleep_time)
                         continue
                     logger.warning("Groq status error on model %s (%s): %s", candidate, exc.status_code, exc.message)
                 except Exception as exc:

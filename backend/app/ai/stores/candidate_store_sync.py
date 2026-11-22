@@ -134,7 +134,15 @@ def sync_candidate_ai_stores_safe(
 ) -> CandidateStoreSyncResult:
     """
     Best-effort sync used after Postgres commits. Never raises to the caller.
+    Also invalidates in-memory candidate evidence cache for interview sessions.
     """
+    candidate_id = int(getattr(current_user, "id", 0) or 0)
+    try:
+        from app.core.interview_cache import InterviewCacheManager
+        InterviewCacheManager.invalidate_candidate_evidence(candidate_id)
+    except Exception:
+        pass
+
     try:
         return sync_candidate_ai_stores(db, current_user, **kwargs)
     except Exception as exc:

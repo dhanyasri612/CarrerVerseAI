@@ -282,6 +282,7 @@ export const createInterviewSession = async (
   repositoryId = null,
   sessionMode = "fresh",
   totalCoreQuestions = 5,
+  durationMinutes = 30,
 ) => {
   let role = targetRole;
   let mode = interviewMode;
@@ -290,6 +291,7 @@ export const createInterviewSession = async (
   let repoId = repositoryId;
   let sessMode = sessionMode;
   let totalQuestions = totalCoreQuestions;
+  let duration = durationMinutes;
   if (typeof targetRole === "object" && targetRole !== null) {
     role = targetRole.target_role || targetRole.role;
     mode = targetRole.interview_mode || mode || "technical";
@@ -298,12 +300,14 @@ export const createInterviewSession = async (
     repoId = targetRole.repository_id || repoId;
     sessMode = targetRole.session_mode || sessMode || "fresh";
     totalQuestions = targetRole.total_core_questions || targetRole.totalQuestions || totalQuestions;
+    duration = targetRole.duration_minutes || targetRole.duration || duration;
   }
   const payload = {
     target_role: role || null,
     interview_mode: mode || "technical",
     language: lang || "en",
     total_core_questions: Number(totalQuestions) || 5,
+    duration_minutes: Number(duration) || 30,
   };
   if (focus && typeof focus === "string" && focus.trim()) {
     payload.focus_topic = focus.trim();

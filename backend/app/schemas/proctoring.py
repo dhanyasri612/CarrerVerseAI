@@ -14,11 +14,16 @@ VALID_PROCTORING_EVENT_TYPES = {
     "camera_restored",
     "mic_interrupted",
     "mic_restored",
+    "face_not_detected",
+    "multiple_faces_detected",
+    "face_restored",
     "screenshare_started",
     "screenshare_stopped",
     "connection_offline",
     "connection_online",
     "timing_anomaly",
+    "session_paused",
+    "session_resumed",
 }
 
 
@@ -45,6 +50,8 @@ class ProctoringEventResponse(BaseModel):
     event_type: str
     severity: str
     action_taken: str
+    warning_count: Optional[int] = None
+    escalation_level: Optional[str] = None
     metadata_json: Optional[Dict[str, Any]] = Field(default_factory=dict)
     created_at: datetime
     reviewed: bool = False

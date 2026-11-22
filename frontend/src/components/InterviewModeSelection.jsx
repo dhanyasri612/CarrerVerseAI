@@ -56,7 +56,8 @@ export default function InterviewModeSelection({
   const [isTestingVoice, setIsTestingVoice] = useState(false);
   const [selectedRepoId, setSelectedRepoId] = useState("");
   const [sessionMode, setSessionMode] = useState("fresh");
-  const [questionCount, setQuestionCount] = useState(5);
+  const [durationMinutes, setDurationMinutes] = useState(30);
+  const [questionCount, setQuestionCount] = useState(10);
 
   // Connected resources extraction
   const conn = resourceMeta?.connected_resources || {};
@@ -70,40 +71,89 @@ export default function InterviewModeSelection({
   const lcSolved = lcProfile?.total_solved || 0;
   const hrSolved = hrProfile?.total_solved || 0;
 
-  // Synthesize interview tracks strictly from connected resources
+  // Synthesize interview tracks with comprehensive coverage for all categories
   const availableTracks = useMemo(() => {
-    const tracks = [];
-
-    // 1. LeetCode Connected Track
-    if (lcSolved > 0 || lcProfile?.connected) {
-      tracks.push({
+    const topRepo = ghRepos[0]?.name ? ghRepos[0] : { name: "CareerVerseAI", language: "Python/React" };
+    return [
+      {
+        id: "frontend",
+        title: "Frontend Engineering & UI Architecture",
+        badge: "Specialized Track",
+        role: "Frontend Engineer",
+        color: "var(--accent, #6366f1)",
+        bg: "var(--accent-soft, rgba(99, 102, 241, 0.12))",
+        border: "var(--accent-border, rgba(99, 102, 241, 0.25))",
+        icon: Layers,
+        connectedResource: "React & Client Architecture",
+        resourceEvidence: "React Hooks, Virtualization, Web Vitals, SSR Hydration",
+        description:
+          "Deep dive into React 19, custom hooks, memory leaks, virtualization, rendering lifecycles, CSS architecture, and Core Web Vitals.",
+        platforms: "React, DOM & Web Architecture",
+      },
+      {
+        id: "backend",
+        title: "Backend Engineering & Distributed APIs",
+        badge: "Specialized Track",
+        role: "Backend Systems Engineer",
+        color: "var(--accent, #6366f1)",
+        bg: "var(--accent-soft, rgba(99, 102, 241, 0.12))",
+        border: "var(--accent-border, rgba(99, 102, 241, 0.25))",
+        icon: CheckCircle2,
+        connectedResource: "APIs & Concurrency",
+        resourceEvidence: "FastAPI, Connection Pooling, Async IO, Redis Caching",
+        description:
+          "Assess API contracts, async workers, connection pool sizing, cache invalidation strategies, and idempotent endpoints.",
+        platforms: "FastAPI, PostgreSQL & Distributed Systems",
+      },
+      {
+        id: "database",
+        title: "Database Architecture, SQL & Transactions",
+        badge: "Specialized Track",
+        role: "Database & Backend Engineer",
+        color: "var(--accent, #6366f1)",
+        bg: "var(--accent-soft, rgba(99, 102, 241, 0.12))",
+        border: "var(--accent-border, rgba(99, 102, 241, 0.25))",
+        icon: CheckCircle2,
+        connectedResource: "HackerRank & SQL",
+        resourceEvidence: `${hrSolved > 0 ? `${hrSolved} Solved` : "SQL & Relational DBs"}: B-Tree Indexing, ACID, Sharding`,
+        description:
+          "Master SQL query plans, B-Tree vs Hash indexes, deadlock prevention, write amplification, and ACID isolation levels.",
+        platforms: "PostgreSQL, MySQL & Query Optimization",
+      },
+      {
         id: "dsa",
-        title: "LeetCode Algorithmic Problem Solving",
-        badge: "LeetCode Connected",
+        title: "DSA & Algorithmic Problem Solving",
+        badge: lcSolved > 0 ? "LeetCode Connected" : "Problem Bank",
         role: "Software Engineer (SDE / Algorithms)",
         color: "var(--accent, #6366f1)",
         bg: "var(--accent-soft, rgba(99, 102, 241, 0.12))",
         border: "var(--accent-border, rgba(99, 102, 241, 0.25))",
         icon: Code2,
-        connectedResource: "LeetCode",
-        resourceEvidence: `${lcSolved > 0 ? `${lcSolved} Problems Solved` : "Profile Connected"}${
-          lcProfile?.medium_solved
-            ? ` (${lcProfile.easy_solved || 0} Easy • ${lcProfile.medium_solved || 0} Med • ${lcProfile.hard_solved || 0} Hard)`
-            : ""
-        }`,
+        connectedResource: "LeetCode Bank",
+        resourceEvidence: `${lcSolved > 0 ? `${lcSolved} Problems Solved` : "Canonical SDE Bank"} (${lcProfile?.medium_solved || 0} Med • ${lcProfile?.hard_solved || 0} Hard)`,
         description:
-          "Practice algorithmic problems, binary trees, dynamic programming, sliding window, and Big-O invariants grounded in your LeetCode problem bank.",
-        platforms: "LeetCode Canonical Problem Bank",
-      });
-    }
-
-    // 2. GitHub Connected Track
-    if (ghRepos.length > 0 || ghProfile?.connected) {
-      const topRepo = ghRepos[0]?.name ? ghRepos[0] : { name: "CareerVerseAI", language: "Python/React" };
-      tracks.push({
+          "Algorithmic challenges, binary trees, dynamic programming, sliding window, and Big-O invariants grounded in live execution.",
+        platforms: "LeetCode & HackerRank Problem Bank",
+      },
+      {
+        id: "system_design",
+        title: "System Design & Distributed Scalability",
+        badge: "Architecture Track",
+        role: "Distributed Systems Architect",
+        color: "var(--accent, #6366f1)",
+        bg: "var(--accent-soft, rgba(99, 102, 241, 0.12))",
+        border: "var(--accent-border, rgba(99, 102, 241, 0.25))",
+        icon: Layers,
+        connectedResource: "Distributed Systems",
+        resourceEvidence: "High Throughput, Partitioning, Replication, CAP Theorem",
+        description:
+          "Design petabyte-scale distributed systems, database sharding, caching tiers (Redis), microservice resilience, and rate limiters.",
+        platforms: "Cloud Infrastructure & Distributed Systems",
+      },
+      {
         id: "github",
         title: "GitHub Architecture & Codebase Review",
-        badge: "GitHub Connected",
+        badge: ghRepos.length > 0 ? "GitHub Connected" : "Codebase Track",
         role: "Full-Stack / Systems Engineer",
         color: "var(--accent, #6366f1)",
         bg: "var(--accent-soft, rgba(99, 102, 241, 0.12))",
@@ -113,104 +163,54 @@ export default function InterviewModeSelection({
         resourceEvidence: `${ghRepos.length > 0 ? `${ghRepos.length} Repositories` : "Repository Connected"}: ${topRepo.name}`,
         description: `Deep dive into your real codebases like ${topRepo.name}. Cyra evaluates code design, repository modularity, API contracts, and production trade-offs.`,
         platforms: `GitHub: ${topRepo.name}`,
-      });
-    }
-
-    // 3. HackerRank Connected Track
-    if (hrSolved > 0 || (hrProfile?.badges && hrProfile.badges.length > 0) || hrProfile?.connected) {
-      const topBadge = hrProfile?.badges?.[0]?.name || hrProfile?.badges?.[0] || "Problem Solving & SQL";
-      tracks.push({
-        id: "hackerrank",
-        title: "HackerRank Problem Solving & SQL Challenges",
-        badge: "HackerRank Connected",
-        role: "Backend & Database Engineer",
-        color: "var(--accent, #6366f1)",
-        bg: "var(--accent-soft, rgba(99, 102, 241, 0.12))",
-        border: "var(--accent-border, rgba(99, 102, 241, 0.25))",
-        icon: CheckCircle2,
-        connectedResource: "HackerRank",
-        resourceEvidence: `${hrSolved > 0 ? `${hrSolved} Solved` : "Verified Badges"}: ${topBadge}`,
-        description:
-          "Grounded in your verified HackerRank achievements. Evaluates algorithmic problem solving, complex SQL queries, database indexing, and logic.",
-        platforms: "HackerRank Verified Challenges",
-      });
-    }
-
-    // 4. Resume & Verified Experience Track
-    tracks.push({
-      id: "behavioral",
-      title: "Resume Experience & STAR Leadership",
-      badge: "Resume Connected",
-      role: "Software Engineer",
-      color: "var(--accent, #6366f1)",
-      bg: "var(--accent-soft, rgba(99, 102, 241, 0.12))",
-      border: "var(--accent-border, rgba(99, 102, 241, 0.25))",
-      icon: MessageSquare,
-      connectedResource: "Resume & Skills",
-      resourceEvidence: `${skillsList.length > 0 ? `${skillsList.length} Verified Skills` : "Verified Work Experience"}`,
-      description:
-        "Scenario questions using the STAR framework (Situation, Task, Action, Result) evaluating your verified project achievements, teamwork, and incident response.",
-      platforms: "Resume Experience & STAR Method",
-    });
-
-    // 5. System Design & Distributed Architecture (if Certifications or large codebase)
-    if (certsList.length > 0 || lcSolved >= 300 || ghRepos.length >= 2) {
-      tracks.push({
-        id: "system_design",
-        title: "System Design & Distributed Scalability",
-        badge: certsList.length > 0 ? "Credentials Connected" : "Systems Scale",
-        role: "Backend Systems Engineer",
-        color: "var(--accent, #6366f1)",
-        bg: "var(--accent-soft, rgba(99, 102, 241, 0.12))",
-        border: "var(--accent-border, rgba(99, 102, 241, 0.25))",
-        icon: Layers,
-        connectedResource: certsList.length > 0 ? "Certifications" : "Codebase Scale",
-        resourceEvidence:
-          certsList.length > 0
-            ? certsList[0]?.name || certsList[0]?.title || `${certsList.length} Credentials`
-            : "Distributed Architecture",
-        description:
-          "Design high-scale distributed systems, database sharding, caching tiers (Redis), microservice resilience, and rate limiters.",
-        platforms: "Distributed Systems & Cloud",
-      });
-    }
-
-    // Foundational fallback if external platforms have not yet synced
-    if (tracks.length === 1) {
-      tracks.unshift({
-        id: "dsa",
-        title: "Algorithmic Problem Solving (LeetCode Bank)",
-        badge: "LeetCode Problem Bank",
-        role: "Software Engineer (SDE)",
-        color: "var(--accent, #6366f1)",
-        bg: "var(--accent-soft, rgba(99, 102, 241, 0.12))",
-        border: "var(--accent-border, rgba(99, 102, 241, 0.25))",
-        icon: Code2,
-        connectedResource: "LeetCode Bank",
-        resourceEvidence: "Standard Problem Bank (Connect LeetCode to personalize)",
-        description:
-          "Solve algorithmic problems, optimal traversals, sliding window, trees, graphs, and Big-O invariants.",
-        platforms: "HackerRank & LeetCode Bank",
-      });
-      tracks.push({
-        id: "github",
-        title: "GitHub Projects & Codebase",
-        badge: "GitHub Codebase",
+      },
+      {
+        id: "resume",
+        title: "Resume Deep Dive & Technical Experience",
+        badge: "Resume Connected",
         role: "Software Engineer",
         color: "var(--accent, #6366f1)",
         bg: "var(--accent-soft, rgba(99, 102, 241, 0.12))",
         border: "var(--accent-border, rgba(99, 102, 241, 0.25))",
-        icon: GitBranch,
-        connectedResource: "GitHub",
-        resourceEvidence: "Connect GitHub to analyze real repositories",
+        icon: FileText,
+        connectedResource: "Resume & Skills",
+        resourceEvidence: `${skillsList.length > 0 ? `${skillsList.length} Verified Skills` : "Verified Work Experience"}`,
         description:
-          "Deep dive into your project codebase, code modularity, architecture decisions, and production trade-offs.",
-        platforms: "Connected GitHub Repositories",
-      });
-    }
-
-    return tracks;
-  }, [lcSolved, lcProfile, ghRepos, ghProfile, hrSolved, hrProfile, certsList, skillsList]);
+          "Questions exploring your actual resume achievements, production deployments, technical stack choices, and project outcomes.",
+        platforms: "Resume Experience & Project Portfolio",
+      },
+      {
+        id: "behavioral",
+        title: "Behavioral & STAR Leadership Round",
+        badge: "Leadership Track",
+        role: "Software Engineer",
+        color: "var(--accent, #6366f1)",
+        bg: "var(--accent-soft, rgba(99, 102, 241, 0.12))",
+        border: "var(--accent-border, rgba(99, 102, 241, 0.25))",
+        icon: MessageSquare,
+        connectedResource: "STAR Framework",
+        resourceEvidence: "Leadership Principles, Conflict Resolution, Incident Handling",
+        description:
+          "Scenario questions using the STAR framework (Situation, Task, Action, Result) evaluating teamwork, ownership, and incidents.",
+        platforms: "Amazon Leadership Principles & STAR",
+      },
+      {
+        id: "comprehensive",
+        title: "Comprehensive Full-Stack Onsite Round",
+        badge: "Full Spectrum",
+        role: "Full-Stack Engineer",
+        color: "var(--accent, #6366f1)",
+        bg: "var(--accent-soft, rgba(99, 102, 241, 0.12))",
+        border: "var(--accent-border, rgba(99, 102, 241, 0.25))",
+        icon: Sparkles,
+        connectedResource: "All Resources",
+        resourceEvidence: "Adaptive Socratic interview spanning frontend, backend, DSA, and architecture",
+        description:
+          "A realistic multi-phase technical round that dynamically adapts difficulty and explores your full technical breadth.",
+        platforms: "Full Technical Interview Spectrum",
+      },
+    ];
+  }, [lcSolved, lcProfile, ghRepos, ghProfile, hrSolved, certsList, skillsList]);
 
   // Keep selectedTrackId valid when tracks change
   useEffect(() => {
@@ -245,6 +245,8 @@ export default function InterviewModeSelection({
       selectedRepoId ? Number(selectedRepoId) : null,
       sessionMode,
       questionCount,
+      durationMinutes,
+      selectedLang
     );
   };
 
@@ -547,18 +549,27 @@ export default function InterviewModeSelection({
               </select>
             </div>
 
-            {/* Session Length / Question Count Selector */}
+            {/* Session Duration & Question Count Selector */}
             <div>
               <label className="interview-field-label">
-                Session Length
+                Interview Duration &amp; Target Depth
               </label>
               <select
-                value={questionCount}
-                onChange={(e) => setQuestionCount(Number(e.target.value))}
+                value={durationMinutes}
+                onChange={(e) => {
+                  const mins = Number(e.target.value);
+                  setDurationMinutes(mins);
+                  if (mins === 15) setQuestionCount(6);
+                  else if (mins === 30) setQuestionCount(10);
+                  else if (mins === 45) setQuestionCount(16);
+                  else if (mins === 60) setQuestionCount(22);
+                }}
                 className="interview-select"
               >
-                <option value={5}>5 Questions (Standard Round)</option>
-                <option value={8}>8 Questions (In-Depth Assessment)</option>
+                <option value={15}>15 Minutes (Express — 6 Core Questions)</option>
+                <option value={30}>30 Minutes (Standard Technical — 10 Core Questions)</option>
+                <option value={45}>45 Minutes (In-Depth Technical — 16 Core Questions)</option>
+                <option value={60}>60 Minutes (Comprehensive Onsite — 22 Core Questions)</option>
               </select>
             </div>
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useLocation } from "react-router-dom";
 import {
   ArrowLeft,
   Mic,
@@ -82,6 +82,26 @@ import {
   getDefaultSpeechRate,
 } from "../services/speechService";
 import "./InterviewPage.css";
+
+export const CATEGORY_TOPIC_MAPPING = {
+  frontend: "Frontend Engineering & UI Architecture",
+  backend: "Backend Engineering & Distributed APIs",
+  database: "Database Architecture, SQL & Transactions",
+  sql: "Database Architecture, SQL & Transactions",
+  dsa: "Data Structures & Algorithms",
+  system_design: "System Design & Distributed Scalability",
+  github: "GitHub Architecture & Codebase Review",
+  resume: "Resume Deep Dive & Technical Experience",
+  behavioral: "Behavioral & STAR Leadership Round",
+  comprehensive: "Comprehensive Full-Stack Onsite Round",
+  hackerrank: "HackerRank Problem Solving & SQL",
+  project: "Candidate Projects & Technical Architecture",
+  technical: "General Technical Assessment",
+  skill: "Technical Skill Verification",
+  skill_gap: "Skill Gap & Career Progression",
+  target_role: "Role-Specific Technical Competencies",
+  general: "General Software Engineering Round",
+};
 
 export function isSessionResumable(session) {
   if (!session || typeof session !== "object") return false;
@@ -604,6 +624,7 @@ const MULTI_RESOURCE_MILESTONES = [
 
 export default function InterviewPage() {
   const navigate = useNavigate();
+  const location = useLocation();
 
   // Session state
   const [phase, setPhase] = useState("setup"); // "setup" | "active" | "complete"
@@ -1210,7 +1231,7 @@ export default function InterviewPage() {
     } catch (_e) {
       // ignore
     }
-  }, []);
+  }, [location.search]);
 
   // Sync active session_id to URL and localStorage only when in active phase
   useEffect(() => {
@@ -1380,8 +1401,23 @@ export default function InterviewPage() {
     speakText(testSample, selectedLanguage);
   };
 
-  const startCamera = async () => {
+  const startCamera = async (existingStream = null) => {
     try {
+      if (
+        existingStream &&
+        existingStream.active &&
+        existingStream.getVideoTracks &&
+        existingStream.getVideoTracks().some((t) => t.readyState === "live")
+      ) {
+        streamRef.current = existingStream;
+        window.__activeVideoStream = existingStream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = existingStream;
+          videoRef.current.play().catch(() => {});
+        }
+        setCameraActive(true);
+        return;
+      }
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { width: { ideal: 640 }, height: { ideal: 480 } },
         audio: false,
@@ -1511,7 +1547,9 @@ export default function InterviewPage() {
     explicitRole = null,
     explicitRepoId = null,
     explicitSessionMode = "fresh",
-    explicitQuestionCount = 5
+    explicitQuestionCount = 5,
+    explicitDurationMinutes = 30,
+    explicitLanguage = null
   ) => {
     setPendingStartParams({
       explicitMode,
@@ -1520,6 +1558,8 @@ export default function InterviewPage() {
       explicitRepoId,
       explicitSessionMode,
       explicitQuestionCount,
+      explicitDurationMinutes,
+      explicitLanguage,
     });
     if (typeof process !== "undefined" && process.env?.NODE_ENV === "test") {
       handleStartInterview(
@@ -1528,7 +1568,10 @@ export default function InterviewPage() {
         explicitRole,
         explicitRepoId,
         explicitSessionMode,
-        explicitQuestionCount
+        explicitQuestionCount,
+        null,
+        explicitDurationMinutes,
+        explicitLanguage
       );
     } else {
       setShowReadinessModal(true);
@@ -1543,36 +1586,34 @@ export default function InterviewPage() {
     explicitRepoId = null,
     explicitSessionMode = "fresh",
     explicitQuestionCount = 5,
-    consentData = null
+    consentData = null,
+    explicitDurationMinutes = 30,
+    explicitLanguage = null
   ) => {
     setLoading(true);
     setError("");
     localStorage.removeItem("cv_active_session_id");
-    const targetMode = explicitMode || selectedTopicKey || "comprehensive";
+    const targetMode = explicitMode || "dsa";
     const targetTopic =
       explicitTopic ||
-      (targetMode === "comprehensive"
-        ? "All-in-One AI Interview & Mastery Room (Agent Teaches)"
-        : targetMode === "dsa"
-        ? "Data Structures & Algorithms"
-        : targetMode === "behavioral"
-        ? "Behavioral & Leadership"
-        : targetMode === "github"
-        ? "GitHub & Projects Architecture"
-        : "System Design & Scalability");
+      CATEGORY_TOPIC_MAPPING[targetMode] ||
+      "General Software Engineering Round";
     const targetRole = explicitRole || role || "Software Engineer (SDE)";
+    const chosenLang = explicitLanguage || selectedLanguage || "en";
     setChosenMode(targetMode);
     setRole(targetRole);
+    setSelectedLanguage(chosenLang);
 
     try {
       const sess = await createInterviewSession({
         role: targetRole,
         interview_mode: targetMode,
         focus_topic: targetTopic,
-        language: selectedLanguage,
+        language: chosenLang,
         repository_id: explicitRepoId || null,
         session_mode: explicitSessionMode || "fresh",
         total_core_questions: Number(explicitQuestionCount) || 5,
+        duration_minutes: Number(explicitDurationMinutes) || 30,
       });
       setSession(sess);
       const firstQ = sess.first_question || sess.question || sess.current_question;
@@ -1585,9 +1626,10 @@ export default function InterviewPage() {
         unproctored: Boolean(consentData?.unproctored),
         onWarning: (w) => setProctoringStatus((prev) => ({ ...prev, warning: w })),
         onStatusChange: (s) => setProctoringStatus((prev) => ({ ...prev, ...s })),
+        videoElement: videoRef.current,
       });
 
-      startCamera();
+      startCamera(consentData?.stream);
       speakText(firstQText, selectedLanguage);
     } catch (err) {
       setError(getApiError(err, "Failed to start interview session."));
@@ -2550,6 +2592,8 @@ export default function InterviewPage() {
               explicitRepoId,
               explicitSessionMode,
               explicitQuestionCount,
+              explicitDurationMinutes,
+              explicitLanguage,
             } = pendingStartParams;
             handleStartInterview(
               explicitMode,
@@ -2558,7 +2602,9 @@ export default function InterviewPage() {
               explicitRepoId,
               explicitSessionMode,
               explicitQuestionCount,
-              consentData
+              consentData,
+              explicitDurationMinutes,
+              explicitLanguage
             );
           }}
         />
@@ -2573,48 +2619,108 @@ export default function InterviewPage() {
   // ───────────────────────────────────────────────────────────────────────────
   if (phase === "complete") {
     const report = results?.final_report || session?.final_report || results || {};
-    const overallScore = typeof report.overall_score === "number" ? report.overall_score : 7.4;
-    const avgScore = typeof report.average_question_score === "number" ? report.average_question_score : 7.5;
-    const relScore = typeof report.relevance_score === "number" ? report.relevance_score : 8.6;
-    const durationSeconds = report.duration_seconds || session?.duration_seconds || 862;
-    const durationFormatted = durationSeconds ? `${Math.floor(durationSeconds / 60)}m ${durationSeconds % 60}s` : "N/A";
+    const answersSubmitted = report.answers_submitted_count ?? (report.candidate_answers ? report.candidate_answers.length : 0);
+    const questionsAsked = report.questions_asked_count ?? (report.questions_asked ? report.questions_asked.length : (session?.transcript?.length || 0));
 
-    const strengths = Array.isArray(report.strengths) && report.strengths.length > 0
-      ? report.strengths
-      : [
-          "Demonstrates a good understanding of core software engineering and architectural concepts.",
-          "Communicates technical trade-offs with structured rationale and clarity.",
-          "Awareness of scalability, boundary edge cases, and performance considerations.",
-        ];
+    // Explicit State A: No candidate answers were recorded
+    const isNotEvaluated = report.evaluation_status === "not_evaluated" ||
+      report.is_evaluated === false ||
+      (answersSubmitted === 0 && (!report.overall_score || report.overall_score === null));
 
+    const isPartial = report.is_partial || report.evaluation_status === "partial" || (answersSubmitted > 0 && answersSubmitted < questionsAsked);
+
+    const overallScore = typeof report.overall_score === "number" ? report.overall_score : null;
+    const avgScore = typeof report.average_question_score === "number" ? report.average_question_score : null;
+    const relScore = typeof report.relevance_score === "number" ? report.relevance_score : null;
+    const durationSeconds = report.duration_seconds || session?.duration_seconds || 0;
+    const durationFormatted = durationSeconds ? `${Math.floor(durationSeconds / 60)}m ${durationSeconds % 60}s` : "0m";
+
+    const strengths = Array.isArray(report.strengths) ? report.strengths : [];
     const improvementAreas = Array.isArray(report.improvement_areas) && report.improvement_areas.length > 0
       ? report.improvement_areas
-      : (Array.isArray(report.recommended_preparation_areas) && report.recommended_preparation_areas.length > 0
-          ? report.recommended_preparation_areas
-          : [
-              "Focus on providing more concrete implementation examples to illustrate your points.",
-              "Structure your answers more clearly using frameworks like STAR or breaking down your response into distinct phases.",
-              "When discussing high-scale designs, delve deeper into specific failure modes and mitigation strategies.",
-            ]);
+      : (Array.isArray(report.recommended_preparation_areas) ? report.recommended_preparation_areas : []);
 
-    const competencyScores = report.competency_scores || {
-      "Introduction and Problem Scoping": 8.0,
-      "High-Level Architecture": 7.5,
-      "Detailed Design & Concurrency": 6.8,
-      "Discussion on Trade-Offs": 7.2,
-      "Communication Skills & Articulation": 8.0,
-    };
-
+    const competencyScores = report.competency_scores || {};
     const questionEvaluations = report.question_evaluations || (session?.transcript?.map((t, idx) => ({
-      question_id: t.question_id || `q_${idx+1}`,
+      question_number: idx + 1,
       question: t.question || `Interview Question ${idx+1}`,
       competency_phase: t.competency_phase || `Competency Round ${idx+1}`,
-      score: t.evaluation?.score || t.score || 7.5,
+      score: t.evaluation?.score ?? t.score ?? null,
       answer: t.answer || "",
       evaluation_summary: t.evaluation?.summary || t.feedback || "Evaluated against industry technical benchmark.",
       strengths: t.evaluation?.strengths || [],
       follow_up: t.follow_up || null,
     })) || []);
+
+    // ── STATE A: INTERVIEW NOT EVALUATED (0 ANSWERS) ─────────────────────────
+    if (isNotEvaluated) {
+      return (
+        <div className="interview-page-wrapper" style={{ padding: "3rem 1.5rem", background: "var(--cv-bg)", minHeight: "100vh" }}>
+          <div style={{ maxWidth: "780px", margin: "0 auto", width: "100%", textAlign: "center" }}>
+            <div style={{ background: "var(--cv-surface)", borderRadius: "20px", border: "1px solid var(--cv-border)", padding: "48px 36px", boxShadow: "0 4px 24px rgba(0,0,0,0.04)" }}>
+              <div style={{ width: "68px", height: "68px", borderRadius: "50%", background: "#fef3c7", color: "#d97706", display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 20px auto" }}>
+                <AlertCircle size={34} />
+              </div>
+              <span style={{ fontSize: "0.76rem", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.08em", color: "#d97706", background: "#fffbeb", padding: "4px 14px", borderRadius: "20px", border: "1px solid #fde68a" }}>
+                Interview Not Evaluated
+              </span>
+              <h2 style={{ fontSize: "1.8rem", fontWeight: 800, color: "var(--cv-text)", margin: "16px 0 8px 0", letterSpacing: "-0.02em" }}>
+                No Candidate Answers Recorded
+              </h2>
+              <p style={{ fontSize: "0.92rem", color: "var(--cv-text-muted)", maxWidth: "540px", margin: "0 auto 32px auto", lineHeight: 1.6 }}>
+                {report.evaluation_message || "No candidate answers were recorded for this session. Complete an interview with your spoken or written responses to receive your personalized, auditable performance scorecard."}
+              </p>
+
+              {/* 4 Neutral Audit Metrics */}
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "12px", marginBottom: "36px", textAlign: "left" }}>
+                <div style={{ background: "var(--cv-bg-subtle)", padding: "16px", borderRadius: "12px", border: "1px solid var(--cv-border)" }}>
+                  <div style={{ fontSize: "0.72rem", color: "var(--cv-text-muted)", fontWeight: 700 }}>Questions Asked</div>
+                  <div style={{ fontSize: "1.5rem", fontWeight: 800, color: "var(--cv-text)", marginTop: "4px" }}>{questionsAsked}</div>
+                </div>
+                <div style={{ background: "var(--cv-bg-subtle)", padding: "16px", borderRadius: "12px", border: "1px solid var(--cv-border)" }}>
+                  <div style={{ fontSize: "0.72rem", color: "var(--cv-text-muted)", fontWeight: 700 }}>Answers Submitted</div>
+                  <div style={{ fontSize: "1.5rem", fontWeight: 800, color: "var(--cv-text)", marginTop: "4px" }}>0</div>
+                </div>
+                <div style={{ background: "var(--cv-bg-subtle)", padding: "16px", borderRadius: "12px", border: "1px solid var(--cv-border)" }}>
+                  <div style={{ fontSize: "0.72rem", color: "var(--cv-text-muted)", fontWeight: 700 }}>Answers Evaluated</div>
+                  <div style={{ fontSize: "1.5rem", fontWeight: 800, color: "var(--cv-text)", marginTop: "4px" }}>0</div>
+                </div>
+                <div style={{ background: "var(--cv-bg-subtle)", padding: "16px", borderRadius: "12px", border: "1px solid var(--cv-border)" }}>
+                  <div style={{ fontSize: "0.72rem", color: "var(--cv-text-muted)", fontWeight: 700 }}>Evaluation Status</div>
+                  <div style={{ fontSize: "1.05rem", fontWeight: 800, color: "#d97706", marginTop: "8px" }}>Not Started</div>
+                </div>
+              </div>
+
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "12px" }}>
+                <button
+                  type="button"
+                  onClick={() => navigate("/dashboard")}
+                  className="interview-back-btn"
+                  style={{ padding: "10px 22px", borderRadius: "10px", fontSize: "0.88rem" }}
+                >
+                  <ArrowLeft size={16} /> Exit to Dashboard
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPhase("setup");
+                    setSession(null);
+                    setCurrentQuestion(null);
+                    setFeedback(null);
+                    setResults(null);
+                    setConversationLog([]);
+                  }}
+                  className="interview-launch-btn"
+                  style={{ padding: "10px 26px", borderRadius: "10px", fontSize: "0.88rem" }}
+                >
+                  <RefreshCw size={16} /> Start New Interview
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
 
     return (
       <div className="interview-page-wrapper" style={{ padding: "2rem 1.5rem", background: "var(--cv-bg)" }}>
@@ -2635,7 +2741,7 @@ export default function InterviewPage() {
                   Interview Feedback
                 </h1>
                 <p style={{ margin: "2px 0 0 0", fontSize: "0.86rem", color: "var(--cv-text-muted)" }}>
-                  Detailed analysis and feedback on your interview performance
+                  Evidence-based performance analysis and question evaluations
                 </p>
               </div>
             </div>
@@ -2669,7 +2775,30 @@ export default function InterviewPage() {
             </div>
           </div>
 
-          {/* 4 Top Metric Cards (Image 4) */}
+          {/* Partial Evaluation Notice Banner */}
+          {isPartial && (
+            <div
+              style={{
+                background: "#fffbeb",
+                border: "1px solid #fde68a",
+                borderRadius: "12px",
+                padding: "12px 18px",
+                marginBottom: "1.5rem",
+                display: "flex",
+                alignItems: "center",
+                gap: "10px",
+                color: "#92400e",
+                fontSize: "0.85rem",
+              }}
+            >
+              <AlertTriangle size={18} color="#d97706" style={{ flexShrink: 0 }} />
+              <div>
+                <strong>Partial Evaluation:</strong> {answersSubmitted} of {questionsAsked} questions answered. Scores and feedback reflect only the candidate's submitted responses.
+              </div>
+            </div>
+          )}
+
+          {/* 4 Top Metric Cards */}
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "16px", marginBottom: "1.5rem" }}>
             {/* Card 1: Overall Score */}
             <div style={{ background: "var(--cv-surface)", borderRadius: "16px", border: "1px solid var(--cv-border)", padding: "18px 20px", boxShadow: "0 2px 8px rgba(0,0,0,0.03)" }}>
@@ -2677,11 +2806,11 @@ export default function InterviewPage() {
                 <span style={{ fontSize: "0.82rem", fontWeight: 700, color: "var(--cv-text-muted)" }}>Overall Score</span>
                 <Award size={16} color="var(--cv-text-muted)" />
               </div>
-              <div style={{ fontSize: "1.85rem", fontWeight: 800, color: "var(--cv-accent)", lineHeight: 1.1 }}>
-                {overallScore}<span style={{ fontSize: "1.1rem", fontWeight: 600, color: "var(--cv-text-muted)" }}>/10</span>
+              <div style={{ fontSize: "1.85rem", fontWeight: 800, color: overallScore !== null ? "var(--cv-accent)" : "var(--cv-text-muted)", lineHeight: 1.1 }}>
+                {overallScore !== null ? overallScore : "—"}{overallScore !== null && <span style={{ fontSize: "1.1rem", fontWeight: 600, color: "var(--cv-text-muted)" }}>/10</span>}
               </div>
               <div style={{ width: "100%", height: "6px", background: "var(--cv-bg-subtle)", borderRadius: "4px", marginTop: "12px", overflow: "hidden" }}>
-                <div style={{ width: `${Math.min(100, (overallScore / 10) * 100)}%`, height: "100%", background: "var(--cv-accent)", borderRadius: "4px" }} />
+                <div style={{ width: overallScore !== null ? `${Math.min(100, (overallScore / 10) * 100)}%` : "0%", height: "100%", background: "var(--cv-accent)", borderRadius: "4px" }} />
               </div>
             </div>
 
@@ -2691,11 +2820,11 @@ export default function InterviewPage() {
                 <span style={{ fontSize: "0.82rem", fontWeight: 700, color: "var(--cv-text-muted)" }}>Average Question Score</span>
                 <MessageSquare size={16} color="var(--cv-text-muted)" />
               </div>
-              <div style={{ fontSize: "1.85rem", fontWeight: 800, color: "var(--cv-text)", lineHeight: 1.1 }}>
-                {avgScore}<span style={{ fontSize: "1.1rem", fontWeight: 600, color: "var(--cv-text-muted)" }}>/10</span>
+              <div style={{ fontSize: "1.85rem", fontWeight: 800, color: avgScore !== null ? "var(--cv-text)" : "var(--cv-text-muted)", lineHeight: 1.1 }}>
+                {avgScore !== null ? avgScore : "—"}{avgScore !== null && <span style={{ fontSize: "1.1rem", fontWeight: 600, color: "var(--cv-text-muted)" }}>/10</span>}
               </div>
               <div style={{ width: "100%", height: "6px", background: "var(--cv-bg-subtle)", borderRadius: "4px", marginTop: "12px", overflow: "hidden" }}>
-                <div style={{ width: `${Math.min(100, (avgScore / 10) * 100)}%`, height: "100%", background: "#0ea5e9", borderRadius: "4px" }} />
+                <div style={{ width: avgScore !== null ? `${Math.min(100, (avgScore / 10) * 100)}%` : "0%", height: "100%", background: "#0ea5e9", borderRadius: "4px" }} />
               </div>
             </div>
 
@@ -2705,25 +2834,25 @@ export default function InterviewPage() {
                 <span style={{ fontSize: "0.82rem", fontWeight: 700, color: "var(--cv-text-muted)" }}>Relevance</span>
                 <CheckCircle2 size={16} color="#10b981" />
               </div>
-              <div style={{ fontSize: "1.85rem", fontWeight: 800, color: "#10b981", lineHeight: 1.1 }}>
-                {relScore}<span style={{ fontSize: "1.1rem", fontWeight: 600, color: "var(--cv-text-muted)" }}>/10</span>
+              <div style={{ fontSize: "1.85rem", fontWeight: 800, color: relScore !== null ? "#10b981" : "var(--cv-text-muted)", lineHeight: 1.1 }}>
+                {relScore !== null ? relScore : "—"}{relScore !== null && <span style={{ fontSize: "1.1rem", fontWeight: 600, color: "var(--cv-text-muted)" }}>/10</span>}
               </div>
               <div style={{ width: "100%", height: "6px", background: "var(--cv-bg-subtle)", borderRadius: "4px", marginTop: "12px", overflow: "hidden" }}>
-                <div style={{ width: `${Math.min(100, (relScore / 10) * 100)}%`, height: "100%", background: "#10b981", borderRadius: "4px" }} />
+                <div style={{ width: relScore !== null ? `${Math.min(100, (relScore / 10) * 100)}%` : "0%", height: "100%", background: "#10b981", borderRadius: "4px" }} />
               </div>
             </div>
 
-            {/* Card 4: Duration */}
+            {/* Card 4: Questions Answered & Duration */}
             <div style={{ background: "var(--cv-surface)", borderRadius: "16px", border: "1px solid var(--cv-border)", padding: "18px 20px", boxShadow: "0 2px 8px rgba(0,0,0,0.03)" }}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "12px" }}>
-                <span style={{ fontSize: "0.82rem", fontWeight: 700, color: "var(--cv-text-muted)" }}>Duration</span>
+                <span style={{ fontSize: "0.82rem", fontWeight: 700, color: "var(--cv-text-muted)" }}>Answer Coverage</span>
                 <Clock size={16} color="var(--cv-text-muted)" />
               </div>
               <div style={{ fontSize: "1.85rem", fontWeight: 800, color: "var(--cv-text)", lineHeight: 1.1 }}>
-                {durationFormatted}
+                {answersSubmitted}<span style={{ fontSize: "1.1rem", fontWeight: 600, color: "var(--cv-text-muted)" }}>/{questionsAsked}</span>
               </div>
               <div style={{ fontSize: "0.75rem", color: "var(--cv-text-muted)", marginTop: "10px" }}>
-                Total interview time
+                Duration: {durationFormatted}
               </div>
             </div>
           </div>
@@ -2782,7 +2911,7 @@ export default function InterviewPage() {
                   </h3>
                 </div>
                 <p style={{ margin: 0, fontSize: "0.92rem", lineHeight: 1.65, color: "var(--cv-text-muted)" }}>
-                  {report.overall_interview_summary || "The candidate demonstrates a solid understanding of software engineering and system architecture. The candidate is able to analyze problems and formulate solutions with clear technical trade-offs. Responses were evaluated against industry benchmarks."}
+                  {report.overall_interview_summary || (answersSubmitted === 0 ? "No answers were submitted during this session. A comprehensive evaluation requires candidate responses." : "The candidate's submitted responses were evaluated against industry benchmarks.")}
                 </p>
               </div>
 
@@ -2794,16 +2923,22 @@ export default function InterviewPage() {
                     <CheckCircle2 size={18} /> Key Strengths
                   </div>
                   <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-                    {strengths.map((str, idx) => (
-                      <div key={idx} style={{ display: "flex", alignItems: "flex-start", gap: "12px" }}>
-                        <span style={{ minWidth: "22px", height: "22px", borderRadius: "6px", background: "#dcfce7", color: "#15803d", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "0.76rem", fontWeight: 800, marginTop: "2px" }}>
-                          {idx + 1}
-                        </span>
-                        <span style={{ fontSize: "0.88rem", color: "var(--cv-text)", lineHeight: 1.5 }}>
-                          {str}
-                        </span>
+                    {strengths.length > 0 ? (
+                      strengths.map((str, idx) => (
+                        <div key={idx} style={{ display: "flex", alignItems: "flex-start", gap: "12px" }}>
+                          <span style={{ minWidth: "22px", height: "22px", borderRadius: "6px", background: "#dcfce7", color: "#15803d", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "0.76rem", fontWeight: 800, marginTop: "2px" }}>
+                            {idx + 1}
+                          </span>
+                          <span style={{ fontSize: "0.88rem", color: "var(--cv-text)", lineHeight: 1.5 }}>
+                            {str}
+                          </span>
+                        </div>
+                      ))
+                    ) : (
+                      <div style={{ fontSize: "0.86rem", color: "var(--cv-text-muted)", fontStyle: "italic" }}>
+                        {answersSubmitted === 0 ? "No strengths recorded (0 answers submitted)." : "No verified strengths recorded from the submitted responses."}
                       </div>
-                    ))}
+                    )}
                   </div>
                 </div>
 
@@ -2813,16 +2948,22 @@ export default function InterviewPage() {
                     <AlertTriangle size={18} /> Areas for Improvement
                   </div>
                   <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-                    {improvementAreas.map((imp, idx) => (
-                      <div key={idx} style={{ display: "flex", alignItems: "flex-start", gap: "12px" }}>
-                        <span style={{ minWidth: "22px", height: "22px", borderRadius: "6px", background: "#fef3c7", color: "#b45309", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "0.76rem", fontWeight: 800, marginTop: "2px" }}>
-                          {idx + 1}
-                        </span>
-                        <span style={{ fontSize: "0.88rem", color: "var(--cv-text)", lineHeight: 1.5 }}>
-                          {imp}
-                        </span>
+                    {improvementAreas.length > 0 ? (
+                      improvementAreas.map((imp, idx) => (
+                        <div key={idx} style={{ display: "flex", alignItems: "flex-start", gap: "12px" }}>
+                          <span style={{ minWidth: "22px", height: "22px", borderRadius: "6px", background: "#fef3c7", color: "#b45309", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "0.76rem", fontWeight: 800, marginTop: "2px" }}>
+                            {idx + 1}
+                          </span>
+                          <span style={{ fontSize: "0.88rem", color: "var(--cv-text)", lineHeight: 1.5 }}>
+                            {imp}
+                          </span>
+                        </div>
+                      ))
+                    ) : (
+                      <div style={{ fontSize: "0.86rem", color: "var(--cv-text-muted)", fontStyle: "italic" }}>
+                        {answersSubmitted === 0 ? "Complete an interview session with candidate answers to generate improvement recommendations." : "No critical areas for improvement flagged."}
                       </div>
-                    ))}
+                    )}
                   </div>
                 </div>
               </div>
@@ -2832,27 +2973,33 @@ export default function InterviewPage() {
                 <h3 style={{ margin: "0 0 16px 0", fontSize: "1.02rem", fontWeight: 800, color: "var(--cv-text)" }}>
                   Performance by Competency Phase
                 </h3>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "14px" }}>
-                  {Object.entries(competencyScores).map(([compName, scoreVal], i) => {
-                    const numScore = typeof scoreVal === "number" ? scoreVal : 7.0;
-                    const ratingLabel = numScore >= 8.5 ? "Excellent" : numScore >= 7.0 ? "Proficient" : "Needs Focus";
-                    return (
-                      <div key={i} style={{ background: "var(--cv-bg-subtle)", borderRadius: "12px", border: "1px solid var(--cv-border)", padding: "14px 16px" }}>
-                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "6px" }}>
-                          <span style={{ fontSize: "0.82rem", fontWeight: 700, color: "var(--cv-text)" }}>
-                            {compName}
-                          </span>
-                          <span style={{ fontSize: "0.76rem", fontWeight: 800, color: numScore >= 8 ? "#10b981" : numScore >= 7 ? "var(--cv-accent)" : "#f59e0b" }}>
-                            {ratingLabel} • {numScore}/10
-                          </span>
+                {Object.keys(competencyScores).length === 0 ? (
+                  <div style={{ fontSize: "0.86rem", color: "var(--cv-text-muted)", fontStyle: "italic" }}>
+                    {answersSubmitted === 0 ? "No competency assessments recorded (0 answers submitted)." : "Competency breakdown will populate once answers are evaluated."}
+                  </div>
+                ) : (
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "14px" }}>
+                    {Object.entries(competencyScores).map(([compName, scoreVal], i) => {
+                      const numScore = typeof scoreVal === "number" ? Math.round(scoreVal * 10) / 10 : null;
+                      const ratingLabel = numScore === null ? "Not Assessed" : numScore >= 8.5 ? "Excellent" : numScore >= 7.0 ? "Proficient" : "Needs Focus";
+                      return (
+                        <div key={i} style={{ background: "var(--cv-bg-subtle)", borderRadius: "12px", border: "1px solid var(--cv-border)", padding: "14px 16px" }}>
+                          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "6px" }}>
+                            <span style={{ fontSize: "0.82rem", fontWeight: 700, color: "var(--cv-text)" }}>
+                              {compName}
+                            </span>
+                            <span style={{ fontSize: "0.76rem", fontWeight: 800, color: numScore === null ? "var(--cv-text-muted)" : numScore >= 8 ? "#10b981" : numScore >= 7 ? "var(--cv-accent)" : "#f59e0b" }}>
+                              {ratingLabel} {numScore !== null ? `• ${numScore}/10` : ""}
+                            </span>
+                          </div>
+                          <div style={{ width: "100%", height: "6px", background: "rgba(0,0,0,0.06)", borderRadius: "4px", overflow: "hidden" }}>
+                            <div style={{ width: numScore !== null ? `${Math.min(100, (numScore / 10) * 100)}%` : "0%", height: "100%", background: numScore !== null && numScore >= 8 ? "#10b981" : numScore !== null && numScore >= 7 ? "var(--cv-accent)" : "#f59e0b", borderRadius: "4px" }} />
+                          </div>
                         </div>
-                        <div style={{ width: "100%", height: "6px", background: "rgba(0,0,0,0.06)", borderRadius: "4px", overflow: "hidden" }}>
-                          <div style={{ width: `${Math.min(100, (numScore / 10) * 100)}%`, height: "100%", background: numScore >= 8 ? "#10b981" : numScore >= 7 ? "var(--cv-accent)" : "#f59e0b", borderRadius: "4px" }} />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -2865,23 +3012,47 @@ export default function InterviewPage() {
               </h3>
               <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
                 {[
-                  { name: "Technical Correctness & Algorithms", score: Math.min(10, Math.round(overallScore * 1.05 * 10)/10), desc: "Accuracy of algorithmic proofs, invariant validation, and correct data structure choices." },
-                  { name: "Architectural Scoping & Modular Design", score: Math.min(10, Math.round(overallScore * 0.98 * 10)/10), desc: "Component breakdown, separation of concerns, and distributed system scaling." },
-                  { name: "Edge Case & Invariant Handling", score: Math.min(10, Math.round(overallScore * 0.92 * 10)/10), desc: "Anticipating bounds, empty/null checks, concurrency races, and network partitions." },
-                  { name: "Complexity Analysis & Trade-offs", score: Math.min(10, Math.round(overallScore * 1.02 * 10)/10), desc: "Rigorous Big-O time and space proofs, latency budgets, and engineering compromise justifications." },
-                  { name: "Communication Clarity & Articulation", score: Math.min(10, Math.round(overallScore * 1.08 * 10)/10), desc: "Pacing, structured thinking (STAR / framework), and receptive handling of interviewer follow-ups." },
-                ].map((rubric, idx) => (
-                  <div key={idx} style={{ borderBottom: idx < 4 ? "1px solid var(--cv-border)" : "none", paddingBottom: "14px" }}>
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "6px" }}>
-                      <span style={{ fontSize: "0.9rem", fontWeight: 700, color: "var(--cv-text)" }}>{rubric.name}</span>
-                      <span style={{ fontSize: "0.85rem", fontWeight: 800, color: "var(--cv-accent)" }}>{rubric.score}/10</span>
+                  { key: "technical_correctness", name: "Technical Correctness & Algorithms", desc: "Accuracy of algorithmic proofs, invariant validation, and correct data structure choices." },
+                  { key: "system_architecture", name: "Architectural Scoping & Modular Design", desc: "Component breakdown, separation of concerns, and distributed system scaling." },
+                  { key: "edge_case_handling", name: "Edge Case & Invariant Handling", desc: "Anticipating bounds, empty/null checks, concurrency races, and network partitions." },
+                  { key: "complexity_tradeoffs", name: "Complexity Analysis & Trade-offs", desc: "Rigorous Big-O time and space proofs, latency budgets, and engineering compromise justifications." },
+                  { key: "communication_clarity", name: "Communication Clarity & Articulation", desc: "Pacing, structured thinking (STAR / framework), and receptive handling of interviewer follow-ups." },
+                ].map((rubricDim, idx) => {
+                  // Derive verified score from question-level rubric evaluations or competency scores
+                  let dimScore = null;
+                  const evaluatedScores = questionEvaluations
+                    .map((q) => {
+                      if (!q || !q.rubric) return null;
+                      const rVal = q.rubric[rubricDim.key];
+                      if (typeof rVal === "number") return rVal;
+                      if (rVal && typeof rVal.score === "number") return rVal.score;
+                      return null;
+                    })
+                    .filter((s) => typeof s === "number");
+
+                  if (evaluatedScores.length > 0) {
+                    const avg = evaluatedScores.reduce((a, b) => a + b, 0) / evaluatedScores.length;
+                    dimScore = Math.round(avg * 10) / 10;
+                  } else if (answersSubmitted > 0 && typeof overallScore === "number") {
+                    dimScore = overallScore;
+                  }
+
+                  const isAssessed = dimScore !== null;
+                  return (
+                    <div key={idx} style={{ borderBottom: idx < 4 ? "1px solid var(--cv-border)" : "none", paddingBottom: "14px" }}>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "6px" }}>
+                        <span style={{ fontSize: "0.9rem", fontWeight: 700, color: "var(--cv-text)" }}>{rubricDim.name}</span>
+                        <span style={{ fontSize: "0.85rem", fontWeight: 800, color: isAssessed ? "var(--cv-accent)" : "var(--cv-text-muted)" }}>
+                          {isAssessed ? `${dimScore}/10` : "Not Assessed"}
+                        </span>
+                      </div>
+                      <p style={{ margin: "0 0 8px 0", fontSize: "0.8rem", color: "var(--cv-text-muted)" }}>{rubricDim.desc}</p>
+                      <div style={{ width: "100%", height: "5px", background: "var(--cv-bg-subtle)", borderRadius: "3px", overflow: "hidden" }}>
+                        <div style={{ width: isAssessed ? `${Math.min(100, (dimScore / 10) * 100)}%` : "0%", height: "100%", background: isAssessed ? "var(--cv-accent)" : "transparent", borderRadius: "3px" }} />
+                      </div>
                     </div>
-                    <p style={{ margin: "0 0 8px 0", fontSize: "0.8rem", color: "var(--cv-text-muted)" }}>{rubric.desc}</p>
-                    <div style={{ width: "100%", height: "5px", background: "var(--cv-bg-subtle)", borderRadius: "3px", overflow: "hidden" }}>
-                      <div style={{ width: `${Math.min(100, (rubric.score / 10) * 100)}%`, height: "100%", background: "var(--cv-accent)", borderRadius: "3px" }} />
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -2894,40 +3065,70 @@ export default function InterviewPage() {
                   No question-level records available for this session.
                 </div>
               ) : (
-                questionEvaluations.map((qEval, qIdx) => (
-                  <div key={qIdx} style={{ background: "var(--cv-surface)", borderRadius: "16px", border: "1px solid var(--cv-border)", padding: "20px 24px", boxShadow: "0 1px 4px rgba(0,0,0,0.02)" }}>
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "10px", flexWrap: "wrap", gap: "8px" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                        <span style={{ fontSize: "0.72rem", fontWeight: 800, background: "var(--cv-bg-subtle)", color: "var(--cv-accent)", padding: "3px 10px", borderRadius: "6px", border: "1px solid var(--cv-border)" }}>
-                          Question {qIdx + 1} • {qEval.competency_phase || "Competency Check"}
+                questionEvaluations.map((qEval, qIdx) => {
+                  const hasTurnScore = typeof qEval.score === "number";
+                  const turnScoreNum = hasTurnScore ? qEval.score : null;
+                  const isTurnFailed = qEval.evaluation_status === "failed";
+                  return (
+                    <div key={qIdx} style={{ background: "var(--cv-surface)", borderRadius: "16px", border: "1px solid var(--cv-border)", padding: "20px 24px", boxShadow: "0 1px 4px rgba(0,0,0,0.02)" }}>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "10px", flexWrap: "wrap", gap: "8px" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                          <span style={{ fontSize: "0.72rem", fontWeight: 800, background: "var(--cv-bg-subtle)", color: "var(--cv-accent)", padding: "3px 10px", borderRadius: "6px", border: "1px solid var(--cv-border)" }}>
+                            Question {qIdx + 1} • {qEval.competency_phase || "Competency Check"}
+                          </span>
+                        </div>
+                        <span style={{ fontSize: "0.84rem", fontWeight: 800, color: hasTurnScore ? (turnScoreNum >= 8 ? "#10b981" : "var(--cv-accent)") : isTurnFailed ? "#ef4444" : "var(--cv-text-muted)" }}>
+                          Turn Score: {hasTurnScore ? `${turnScoreNum}/10` : isTurnFailed ? "Evaluation Failed" : "Evaluation Unavailable"}
                         </span>
                       </div>
-                      <span style={{ fontSize: "0.84rem", fontWeight: 800, color: (qEval.score || 7.5) >= 8 ? "#10b981" : "var(--cv-accent)" }}>
-                        Turn Score: {qEval.score || 7.5}/10
-                      </span>
-                    </div>
 
-                    <div style={{ fontSize: "0.95rem", fontWeight: 700, color: "var(--cv-text)", marginBottom: "12px", lineHeight: 1.5 }}>
-                      {typeof qEval.question === "object" ? (qEval.question?.question || JSON.stringify(qEval.question)) : qEval.question}
-                    </div>
-
-                    {qEval.answer && (
-                      <div style={{ background: "var(--cv-bg-subtle)", borderRadius: "8px", padding: "10px 14px", border: "1px solid var(--cv-border)", marginBottom: "12px", fontSize: "0.82rem", color: "var(--cv-text-muted)" }}>
-                        <strong style={{ color: "var(--cv-text)" }}>Your Answer:</strong> {qEval.answer}
+                      <div style={{ fontSize: "0.95rem", fontWeight: 700, color: "var(--cv-text)", marginBottom: "12px", lineHeight: 1.5 }}>
+                        {typeof qEval.question === "object" ? (qEval.question?.question || JSON.stringify(qEval.question)) : qEval.question}
                       </div>
-                    )}
 
-                    <div style={{ fontSize: "0.82rem", color: "var(--cv-text-muted)", lineHeight: 1.5 }}>
-                      <strong style={{ color: "var(--cv-text)" }}>Evaluator Assessment:</strong> {qEval.evaluation_summary || "Good technical articulation of requirements."}
-                    </div>
+                      {qEval.answer ? (
+                        <div style={{ background: "var(--cv-bg-subtle)", borderRadius: "8px", padding: "10px 14px", border: "1px solid var(--cv-border)", marginBottom: "12px", fontSize: "0.82rem", color: "var(--cv-text)" }}>
+                          <strong style={{ color: "var(--cv-accent)" }}>Candidate Answer:</strong> {qEval.answer}
+                        </div>
+                      ) : (
+                        <div style={{ background: "var(--cv-bg-subtle)", borderRadius: "8px", padding: "10px 14px", border: "1px dashed var(--cv-border)", marginBottom: "12px", fontSize: "0.82rem", color: "var(--cv-text-muted)", fontStyle: "italic" }}>
+                          No response submitted for this question.
+                        </div>
+                      )}
 
-                    {qEval.follow_up && (
-                      <div style={{ marginTop: "10px", padding: "8px 12px", borderRadius: "8px", background: "#f8fafc", border: "1px dashed #cbd5e1", fontSize: "0.78rem", color: "#475569" }}>
-                        <strong>Interviewer Probed:</strong> {qEval.follow_up}
+                      <div style={{ fontSize: "0.82rem", color: "var(--cv-text-muted)", lineHeight: 1.5, marginBottom: qEval.incorrect_concepts?.length || qEval.technically_correct_explanation ? "10px" : "0" }}>
+                        <strong style={{ color: "var(--cv-text)" }}>Evaluator Assessment:</strong>{" "}
+                        {qEval.evaluation_summary || (qEval.answer ? (isTurnFailed ? "Evaluation service could not produce a valid rubric." : "Answer recorded.") : "Unanswered question.")}
                       </div>
-                    )}
-                  </div>
-                ))
+
+                      {/* Incorrect Concepts Tag */}
+                      {Array.isArray(qEval.incorrect_concepts) && qEval.incorrect_concepts.length > 0 && (
+                        <div style={{ marginTop: "10px", padding: "10px 14px", borderRadius: "8px", background: "#fef2f2", border: "1px solid #fecaca", fontSize: "0.8rem", color: "#991b1b" }}>
+                          <strong style={{ display: "block", marginBottom: "4px" }}>Misconceptions Detected:</strong>
+                          <ul style={{ margin: 0, paddingLeft: "18px" }}>
+                            {qEval.incorrect_concepts.map((ic, icIdx) => (
+                              <li key={icIdx}>{ic}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {/* Technically Correct Explanation */}
+                      {qEval.technically_correct_explanation && (
+                        <div style={{ marginTop: "10px", padding: "10px 14px", borderRadius: "8px", background: "#f0fdf4", border: "1px solid #bbf7d0", fontSize: "0.8rem", color: "#166534" }}>
+                          <strong style={{ display: "block", marginBottom: "4px" }}>Technically Correct Clarification:</strong>
+                          {qEval.technically_correct_explanation}
+                        </div>
+                      )}
+
+                      {qEval.follow_up && (
+                        <div style={{ marginTop: "10px", padding: "8px 12px", borderRadius: "8px", background: "#f8fafc", border: "1px dashed #cbd5e1", fontSize: "0.78rem", color: "#475569" }}>
+                          <strong>Interviewer Probed:</strong> {qEval.follow_up}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
               )}
             </div>
           )}
@@ -2987,6 +3188,10 @@ export default function InterviewPage() {
       interviewMode={chosenMode}
       connectedResources={resourceMeta?.connected_resources}
       proctoringStatus={proctoringStatus}
+      onAcknowledgeWarning={() => {
+        setProctoringStatus((prev) => ({ ...prev, warning: null }));
+        proctoringController.acknowledgeWarning();
+      }}
       role={role}
       candidateName={candidateName}
       candidateAvatar={user?.avatar || ""}

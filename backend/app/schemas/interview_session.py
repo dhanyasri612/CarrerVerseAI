@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 class IncorrectStatement(BaseModel):
     statement: str = Field(..., description="Incorrect statement made by the candidate")
@@ -37,14 +37,29 @@ class InterviewSessionCreateRequest(BaseModel):
     language: str = Field("en", min_length=2, max_length=5)
     repository_id: Optional[int] = None
     session_mode: Optional[str] = Field("fresh", description="fresh | revision | mock_exam")
-    total_core_questions: int = Field(5, ge=1, le=15)
+    total_core_questions: int = Field(5, ge=1, le=30)
+    duration_minutes: Optional[int] = Field(30, ge=10, le=120)
+
+    @model_validator(mode="after")
+    def sync_duration_and_questions(self) -> "InterviewSessionCreateRequest":
+        if self.duration_minutes is not None and self.total_core_questions == 5:
+            d = self.duration_minutes
+            if d <= 15:
+                self.total_core_questions = 6
+            elif d <= 30:
+                self.total_core_questions = 10
+            elif d <= 45:
+                self.total_core_questions = 16
+            else:
+                self.total_core_questions = 22
+        return self
 
     @field_validator("interview_mode")
     @classmethod
     def validate_mode(cls, value: str) -> str:
         value = value.strip().lower()
         if value not in INTERVIEW_MODES:
-            raise ValueError(f"interview_mode must be one of: {', '.join(sorted(INTERVIEW_MODES))}")
+            raise ValueError(f"Invalid interview category '{value}'. Must be one of: {', '.join(sorted(INTERVIEW_MODES))}")
         return value
 
     @field_validator("language")
@@ -130,6 +145,11 @@ class InterviewQuestionPayload(BaseModel):
     competency_phase: Optional[str] = "Project Architecture & Understanding"
     repository_citations: List[Dict[str, Any]] = Field(default_factory=list)
     evidence_status: Optional[str] = "grounded"
+    stage_id: Optional[int] = None
+    stage_name: Optional[str] = None
+    total_stages: Optional[int] = None
+    completed_stages: List[str] = Field(default_factory=list)
+    pending_stages: List[str] = Field(default_factory=list)
 
     def model_post_init(self, __context: Any) -> None:
         if not self.question_text and self.question:
@@ -171,9 +191,13 @@ class InterviewAnswerEvaluation(BaseModel):
     # New detailed feedback fields
     incorrect_statements: List[IncorrectStatement] = Field(default_factory=list, description="List of statements the candidate got wrong with explanations")
     key_takeaways: List[str] = Field(default_factory=list, description="Concise takeaways for the candidate")
+    correct_explanation: Optional[str] = Field(default=None, description="Technically correct and verified explanation of the concept")
+    better_example_answer: Optional[str] = Field(default=None, description="An exemplary model response demonstrating depth and precision")
+    natural_acknowledgment: Optional[str] = Field(default=None, description="Conversational interviewer acknowledgment of the candidate's answer")
+    score_rationale: Optional[str] = Field(default=None, description="Transparent justification for the assigned rubric scores")
     rubric_scores: Optional[Dict[str, int]] = Field(default_factory=dict)
     score: Optional[int] = None
-    evaluation_status: str = Field(default="evaluated", description="'evaluated' | 'provisional' | 'unavailable'")
+    evaluation_status: str = Field(default="evaluated", description="'evaluated' | 'provisional' | 'failed' | 'unavailable'")
     is_follow_up_needed: bool = False
     follow_up_question_prompt: Optional[str] = None
 
@@ -187,6 +211,15 @@ class InterviewTranscriptEntry(BaseModel):
 
 
 class InterviewFinalReport(BaseModel):
+    evaluation_status: str = Field(default="completed", description="'not_evaluated' | 'partial' | 'completed' | 'failed'")
+    is_evaluated: bool = Field(default=True, description="True if at least one candidate answer was evaluated")
+    is_partial: bool = Field(default=False, description="True if only a subset of questions were answered/evaluated")
+    questions_asked_count: int = Field(default=0, description="Total number of questions asked")
+    answers_submitted_count: int = Field(default=0, description="Total number of answers submitted by candidate")
+    answers_evaluated_count: int = Field(default=0, description="Total number of answers evaluated")
+    unanswered_questions_count: int = Field(default=0, description="Total questions left unanswered")
+    failed_evaluations_count: int = Field(default=0, description="Evaluations that failed or could not produce valid rubric")
+    evaluation_message: Optional[str] = Field(default=None, description="Explains evaluation state (e.g. why not evaluated or partial)")
     questions_asked: List[InterviewQuestionPayload] = Field(default_factory=list)
     candidate_answers: List[str] = Field(default_factory=list)
     strengths: List[str] = Field(default_factory=list)
@@ -220,6 +253,10 @@ class InterviewSessionResponse(BaseModel):
     total_core_questions: int = 5
     is_follow_up: bool = False
     session_mode: Optional[str] = "fresh"
+    current_stage: Optional[str] = None
+    current_stage_id: Optional[int] = None
+    completed_stages: List[str] = Field(default_factory=list)
+    pending_stages: List[str] = Field(default_factory=list)
     transcript: List[InterviewTranscriptEntry] = Field(default_factory=list)
     status: str
     created_at: datetime

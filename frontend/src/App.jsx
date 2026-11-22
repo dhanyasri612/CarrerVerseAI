@@ -51,7 +51,7 @@ function App() {
 
             {/* Dedicated Immersive Interview Room (Standalone Full-Screen View) */}
             <Route path="/ai/interview" element={<ProtectedRoute><InterviewPage /></ProtectedRoute>} />
-            <Route path="/interview" element={<Navigate to="/ai/interview" replace />} />
+            <Route path="/interview" element={<ProtectedRoute><InterviewPage /></ProtectedRoute>} />
 
             {/* Dedicated Teaching Sub-Pages */}
             <Route path="/teaching/repositories" element={<ProtectedRoute><RepositoryLearningPage /></ProtectedRoute>} />

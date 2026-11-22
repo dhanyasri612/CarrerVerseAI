@@ -18,6 +18,13 @@ class ProctoringController {
     this.screenStream = null;
     this.lastEventTimes = {};
     this.unproctored = false;
+    this.warningCount = 0;
+    this.escalationLevel = "none";
+    this.faceCheckInterval = null;
+    this.faceMissingCount = 0;
+    this.multipleFacesCount = 0;
+    this.videoElement = null;
+    this.blurTimeout = null;
 
     this.handleVisibilityChange = this.handleVisibilityChange.bind(this);
     this.handleBlur = this.handleBlur.bind(this);
@@ -27,7 +34,7 @@ class ProctoringController {
     this.handleOnline = this.handleOnline.bind(this);
   }
 
-  start({ sessionId, onWarning, onStatusChange, unproctored = false }) {
+  start({ sessionId, onWarning, onStatusChange, unproctored = false, videoElement = null }) {
     if (!sessionId || unproctored) {
       this.unproctored = Boolean(unproctored);
       return;
@@ -37,6 +44,9 @@ class ProctoringController {
     this.onStatusChange = onStatusChange || (() => {});
     this.isActive = true;
     this.unproctored = false;
+    this.warningCount = 0;
+    this.escalationLevel = "none";
+    this.videoElement = videoElement;
 
     document.addEventListener("visibilitychange", this.handleVisibilityChange);
     window.addEventListener("blur", this.handleBlur);
@@ -50,12 +60,44 @@ class ProctoringController {
       fullscreen: Boolean(document.fullscreenElement),
       online: navigator.onLine,
       screenSharing: Boolean(this.screenStream),
+      warningCount: this.warningCount,
+      escalationLevel: this.escalationLevel,
     });
+
+    if (videoElement) {
+      this.startFaceMonitoring(videoElement);
+    }
+  }
+
+  attachVideoElement(videoEl) {
+    if (!videoEl) return;
+    this.videoElement = videoEl;
+    if (this.isActive && !this.unproctored) {
+      this.startFaceMonitoring(videoEl);
+    }
+  }
+
+  acknowledgeWarning() {
+    if (typeof this.onWarning === "function") {
+      this.onWarning(null);
+    }
+    if (typeof this.onStatusChange === "function") {
+      this.onStatusChange({
+        warning: null,
+        warningCount: this.warningCount,
+        escalationLevel: this.escalationLevel,
+      });
+    }
   }
 
   stop() {
     if (!this.isActive) return;
     this.isActive = false;
+
+    if (this.blurTimeout) {
+      clearTimeout(this.blurTimeout);
+      this.blurTimeout = null;
+    }
 
     document.removeEventListener("visibilitychange", this.handleVisibilityChange);
     window.removeEventListener("blur", this.handleBlur);
@@ -65,7 +107,11 @@ class ProctoringController {
     window.removeEventListener("online", this.handleOnline);
 
     this.stopScreenShare();
+    this.stopFaceMonitoring();
     this.sessionId = null;
+    this.warningCount = 0;
+    this.escalationLevel = "none";
+    this.videoElement = null;
   }
 
   async sendEvent(eventType, durationMs = null, metadata = {}) {
@@ -80,19 +126,62 @@ class ProctoringController {
     this.lastEventTimes[eventType] = now;
 
     try {
-      await recordProctoringEvent(this.sessionId, eventType, durationMs, metadata);
+      const res = await recordProctoringEvent(this.sessionId, eventType, durationMs, metadata);
+      if (res) {
+        if (typeof res.warning_count === "number") {
+          this.warningCount = res.warning_count;
+        }
+        if (res.escalation_level) {
+          this.escalationLevel = res.escalation_level;
+        }
+        if (typeof this.onStatusChange === "function") {
+          this.onStatusChange({
+            warningCount: this.warningCount,
+            escalationLevel: this.escalationLevel,
+          });
+        }
+      }
+      return res;
     } catch (err) {
       console.warn(`[Proctoring] Failed to record event ${eventType}:`, err);
     }
   }
 
+  notifyWarning(msg) {
+    this.warningCount += 1;
+    let escalationText = msg;
+    if (this.warningCount === 1) {
+      this.escalationLevel = "notice";
+      escalationText = `[Notice] ${msg}`;
+    } else if (this.warningCount <= 3) {
+      this.escalationLevel = "repeated_warning";
+      escalationText = `[Warning ${this.warningCount}/3] ${msg} Repeated events will be flagged for review.`;
+    } else {
+      this.escalationLevel = "session_flagged";
+      escalationText = `[Escalation Alert] Persistent interruptions recorded. Session flagged for integrity audit.`;
+    }
+
+    if (typeof this.onWarning === "function") {
+      this.onWarning(escalationText);
+    }
+    if (typeof this.onStatusChange === "function") {
+      this.onStatusChange({
+        warning: escalationText,
+        warningCount: this.warningCount,
+        escalationLevel: this.escalationLevel,
+      });
+    }
+  }
+
   handleVisibilityChange() {
+    if (this.blurTimeout) {
+      clearTimeout(this.blurTimeout);
+      this.blurTimeout = null;
+    }
     if (document.hidden) {
       this.hiddenStartTime = Date.now();
       this.sendEvent("visibility_hidden", null, { reason: "tab_hidden" });
-      if (typeof this.onWarning === "function") {
-        this.onWarning("Interview window lost visibility. Please keep the interview tab in focus.");
-      }
+      this.notifyWarning("Interview window lost visibility. Please keep the interview tab in focus.");
     } else {
       const durationMs = this.hiddenStartTime ? Date.now() - this.hiddenStartTime : null;
       this.hiddenStartTime = null;
@@ -101,13 +190,24 @@ class ProctoringController {
   }
 
   handleBlur() {
-    this.sendEvent("window_blur", null, { note: "Window lost focus (ambiguous signal)" });
-    if (typeof this.onWarning === "function") {
-      this.onWarning("Window lost focus. Please click back into the interview studio.");
+    if (this.blurTimeout) {
+      clearTimeout(this.blurTimeout);
     }
+    // Debounce blur by 200ms: if tab switch occurs, visibilitychange cancels this blur event
+    this.blurTimeout = setTimeout(() => {
+      this.blurTimeout = null;
+      if (!document.hidden) {
+        this.sendEvent("window_blur", null, { note: "Window lost focus (ambiguous signal)" });
+        this.notifyWarning("Window lost focus. Please click back into the interview studio.");
+      }
+    }, 200);
   }
 
   handleFocus() {
+    if (this.blurTimeout) {
+      clearTimeout(this.blurTimeout);
+      this.blurTimeout = null;
+    }
     this.sendEvent("window_focus", null, { note: "Window regained focus" });
   }
 
@@ -117,9 +217,7 @@ class ProctoringController {
       this.sendEvent("fullscreen_enter", null, {});
     } else {
       this.sendEvent("fullscreen_exit", null, {});
-      if (typeof this.onWarning === "function") {
-        this.onWarning("Exited full screen mode. You can re-enable full screen anytime.");
-      }
+      this.notifyWarning("Exited full screen mode. You can re-enable full screen anytime.");
     }
     if (typeof this.onStatusChange === "function") {
       this.onStatusChange({ fullscreen: isFs });
@@ -128,9 +226,7 @@ class ProctoringController {
 
   handleOffline() {
     this.sendEvent("connection_offline", null, { status: "offline" });
-    if (typeof this.onWarning === "function") {
-      this.onWarning("Network connection lost. Reconnecting in background...");
-    }
+    this.notifyWarning("Network connection lost. Reconnecting in background...");
     if (typeof this.onStatusChange === "function") {
       this.onStatusChange({ online: false });
     }
@@ -141,6 +237,75 @@ class ProctoringController {
     if (typeof this.onStatusChange === "function") {
       this.onStatusChange({ online: true });
     }
+  }
+
+  startFaceMonitoring(videoEl) {
+    this.stopFaceMonitoring();
+    if (!videoEl || typeof window === "undefined") return;
+
+    // Monitor track ended or muted
+    const stream = videoEl.srcObject || window.__activeVideoStream;
+    if (stream && stream.getVideoTracks) {
+      const vTrack = stream.getVideoTracks()[0];
+      if (vTrack) {
+        vTrack.onmute = () => {
+          this.sendEvent("face_not_detected", null, { reason: "camera_track_muted" });
+          this.notifyWarning("Camera feed was paused or muted.");
+        };
+        vTrack.onended = () => {
+          this.sendEvent("face_not_detected", null, { reason: "camera_disconnected" });
+          this.notifyWarning("Camera feed disconnected.");
+        };
+      }
+    }
+
+    // On-device FaceDetector support
+    if ("FaceDetector" in window) {
+      try {
+        const detector = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 5 });
+        this.faceCheckInterval = setInterval(async () => {
+          if (!this.isActive || !videoEl || videoEl.readyState < 2) return;
+          try {
+            const faces = await detector.detect(videoEl);
+            if (faces.length === 0) {
+              this.faceMissingCount += 1;
+              if (this.faceMissingCount === 2) {
+                this.sendEvent("face_not_detected", null, { reason: "no_face_in_frame" });
+                this.notifyWarning("No face detected in camera view. Please remain in front of the camera.");
+              }
+            } else {
+              if (this.faceMissingCount >= 2) {
+                this.sendEvent("face_restored", null, { reason: "face_reappeared" });
+              }
+              this.faceMissingCount = 0;
+
+              if (faces.length > 1) {
+                this.multipleFacesCount += 1;
+                if (this.multipleFacesCount === 2) {
+                  this.sendEvent("multiple_faces_detected", null, { faces_count: faces.length });
+                  this.notifyWarning("Multiple faces detected in the camera frame.");
+                }
+              } else {
+                this.multipleFacesCount = 0;
+              }
+            }
+          } catch (_e) {
+            // Video element temporarily busy
+          }
+        }, 3500);
+      } catch (_err) {
+        // FaceDetector failed to initialize
+      }
+    }
+  }
+
+  stopFaceMonitoring() {
+    if (this.faceCheckInterval) {
+      clearInterval(this.faceCheckInterval);
+      this.faceCheckInterval = null;
+    }
+    this.faceMissingCount = 0;
+    this.multipleFacesCount = 0;
   }
 
   async startScreenShare(onEnded) {

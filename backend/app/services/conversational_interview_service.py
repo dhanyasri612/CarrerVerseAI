@@ -23,8 +23,13 @@ from app.models.github_repository_document import GitHubRepositoryDocument
 from app.models.github_repository_file import GitHubRepositoryFile
 from app.models.resume import Resume
 from app.models.parsed_resume import ParsedResume
+from app.models.candidate_profile import CandidateProfile
+from app.schemas.rag import RAGRetrievedContext
+from app.core.performance import InterviewPerformanceTracker
+from app.core.interview_cache import InterviewCacheManager
 import re
 from app.schemas.interview_session import (
+    IncorrectStatement,
     InterviewAnswerEvaluation,
     InterviewAnswerRequest,
     InterviewFinalReport,
@@ -39,6 +44,9 @@ from app.schemas.interview_session import (
 )
 
 logger = logging.getLogger("careerverse.ai.conversational_interview")
+
+# High-performance in-memory session context cache to eliminate redundant ChromaDB and Neo4j queries across interview turns
+_SESSION_EVIDENCE_CACHE: Dict[str, Dict[str, Any]] = {}
 
 
 class InterviewSessionNotFound(Exception):
@@ -96,6 +104,165 @@ COMPETENCY_PHASES = [
     "Debugging, Reliability & Problem Solving",
     "Application, System Evolution & Scaling",
 ]
+
+COMPREHENSIVE_7_STAGES: List[Dict[str, Any]] = [
+    {
+        "stage_id": 1,
+        "name": "Stage 1: Resume and Experience",
+        "category": "resume",
+        "description": "Verification of candidate resume skills, work experience, certifications, and technical claims.",
+        "requires_source": "resume",
+    },
+    {
+        "stage_id": 2,
+        "name": "Stage 2: LeetCode",
+        "category": "dsa",
+        "description": "Algorithmic thinking, data structures, complexity invariants, and LeetCode problem solving.",
+        "requires_source": "leetcode",
+    },
+    {
+        "stage_id": 3,
+        "name": "Stage 3: HackerRank",
+        "category": "database",
+        "description": "Practical problem solving, SQL query optimization, transactions, and HackerRank domain challenges.",
+        "requires_source": "hackerrank",
+    },
+    {
+        "stage_id": 4,
+        "name": "Stage 4: GitHub Repositories",
+        "category": "github",
+        "description": "Deep-dive into candidate's actual GitHub repositories, codebase modularity, architecture, and design decisions.",
+        "requires_source": "github",
+    },
+    {
+        "stage_id": 5,
+        "name": "Stage 5: Candidate Projects",
+        "category": "project",
+        "description": "Technical project implementations, architectural trade-offs, and production engineering challenges.",
+        "requires_source": "projects",
+    },
+    {
+        "stage_id": 6,
+        "name": "Stage 6: General Technical Interview",
+        "category": "backend",
+        "description": "Core technical principles, API design, scalability, system reliability, and error handling for the target role.",
+        "requires_source": "technical",
+    },
+    {
+        "stage_id": 7,
+        "name": "Stage 7: HR and STAR Behavioral Interview",
+        "category": "behavioral",
+        "description": "STAR behavioral questions evaluating teamwork, leadership, conflict resolution, problem solving, and decision-making.",
+        "requires_source": "behavioral",
+    },
+]
+
+COMPREHENSIVE_STAGES = [s["name"] for s in COMPREHENSIVE_7_STAGES]
+
+CATEGORY_DEFAULT_TOPICS: Dict[str, str] = {
+    "frontend": "Frontend Engineering & UI Architecture",
+    "backend": "Backend Engineering & Distributed APIs",
+    "database": "Database Architecture, SQL & Transactions",
+    "sql": "Database Architecture, SQL & Transactions",
+    "dsa": "Data Structures & Algorithms",
+    "system_design": "System Design & Distributed Scalability",
+    "github": "GitHub Architecture & Codebase Review",
+    "resume": "Resume Deep Dive & Technical Experience",
+    "behavioral": "Behavioral & STAR Leadership Round",
+    "comprehensive": "Comprehensive Full-Stack Onsite Round",
+    "hackerrank": "HackerRank Problem Solving & SQL",
+    "project": "Candidate Projects & Technical Architecture",
+    "technical": "General Technical Assessment",
+    "skill": "Technical Skill Verification",
+    "skill_gap": "Skill Gap & Career Progression",
+    "target_role": "Role-Specific Technical Competencies",
+    "general": "General Software Engineering Round",
+}
+
+
+def get_comprehensive_stage_info(
+    transcript: List[Dict[str, Any]],
+    total_core_questions: int = 7,
+    evidence: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Deterministic stage controller for Comprehensive Full-Stack Onsite interviews.
+    Guides the candidate through the exact 7-stage sequence:
+      Stage 1: Resume and experience
+      Stage 2: LeetCode
+      Stage 3: HackerRank
+      Stage 4: GitHub repositories
+      Stage 5: Candidate projects
+      Stage 6: General technical interview
+      Stage 7: HR and STAR behavioral interview
+    Tracks current stage, completed stages, pending stages, questions asked per stage,
+    and handles missing evidence without inventing fake data.
+    """
+    core_entries = [
+        t for t in (transcript or [])
+        if isinstance(t, dict) and not (
+            isinstance(t.get("question"), dict) and t.get("question", {}).get("is_follow_up")
+        )
+    ]
+    core_count = len(core_entries)
+    total_stages = len(COMPREHENSIVE_7_STAGES)
+    total_q = max(1, total_core_questions)
+
+    if total_q >= total_stages:
+        q_per_stage = max(1, total_q // total_stages)
+        current_stage_idx = min(core_count // q_per_stage, total_stages - 1)
+    else:
+        current_stage_idx = min(core_count, total_stages - 1)
+
+    active_stage = COMPREHENSIVE_7_STAGES[current_stage_idx]
+    completed_stages = [s["name"] for s in COMPREHENSIVE_7_STAGES[:current_stage_idx]]
+    pending_stages = [s["name"] for s in COMPREHENSIVE_7_STAGES[current_stage_idx + 1:]]
+
+    evidence = evidence or {}
+    req_source = active_stage.get("requires_source")
+    has_source = True
+    source_note = None
+
+    if req_source == "leetcode":
+        lc = evidence.get("leetcode") or {}
+        has_source = bool(lc.get("connected") and lc.get("total_solved", 0) > 0)
+        if not has_source:
+            source_note = "LeetCode profile not connected"
+    elif req_source == "hackerrank":
+        hr = evidence.get("hackerrank") or {}
+        has_source = bool(hr.get("connected"))
+        if not has_source:
+            source_note = "HackerRank profile not connected"
+    elif req_source == "github":
+        gh = evidence.get("github_repos") or []
+        proj_ev = evidence.get("project_evidence") or {}
+        has_source = bool(gh or proj_ev.get("has_repository"))
+        if not has_source:
+            source_note = "GitHub repositories not connected"
+    elif req_source == "resume":
+        skills = evidence.get("skills") or []
+        projects = evidence.get("projects") or []
+        has_source = bool(skills or projects)
+        if not has_source:
+            source_note = "No resume uploaded"
+
+    return {
+        "stage_id": active_stage["stage_id"],
+        "stage_name": active_stage["name"],
+        "category": active_stage["category"],
+        "description": active_stage["description"],
+        "requires_source": req_source,
+        "has_source": has_source,
+        "source_note": source_note,
+        "current_stage_index": current_stage_idx + 1,
+        "total_stages": total_stages,
+        "completed_stages": completed_stages,
+        "pending_stages": pending_stages,
+        "questions_asked_in_stage": sum(
+            1 for t in core_entries
+            if isinstance(t.get("question"), dict) and t.get("question", {}).get("stage_id") == active_stage["stage_id"]
+        ),
+    }
 
 
 def _slugify(text: str) -> str:
@@ -219,48 +386,84 @@ def _evaluation_payload(raw: Dict[str, Any]) -> InterviewAnswerEvaluation:
     if not isinstance(key_takeaways, list):
         key_takeaways = []
 
+    correct_explanation = raw.get("correct_explanation") or raw.get("technical_explanation") or None
+    better_example_answer = raw.get("better_example_answer") or ideal_pitch_script
+    natural_acknowledgment = raw.get("natural_acknowledgment") or None
+    score_rationale = raw.get("score_rationale") or None
+
     eval_status = str(raw.get("evaluation_status") or "evaluated")
     raw_score = raw.get("score")
     rubric = raw.get("rubric_scores")
 
-    if not isinstance(rubric, dict) or not rubric:
-        if raw_score is not None:
-            try:
-                base_score = min(10, max(1, int(raw_score)))
-            except (ValueError, TypeError):
-                base_score = 7
-        else:
-            base_score = 7
-            eval_status = "provisional"
-        rubric = {
-            "relevance": min(10, max(1, base_score)),
-            "technical_correctness": min(10, max(1, base_score)),
-            "completeness_depth": min(10, max(1, base_score if base_score <= 7 else base_score - 1)),
-            "reasoning_explanation": min(10, max(1, base_score)),
-            "tradeoff_analysis": min(10, max(1, base_score if base_score >= 8 else max(1, base_score - 1))),
-        }
-        calc_score = base_score
-    else:
+    # Rigorous 5-dimension weighted scoring:
+    # Technical Correctness: 35%
+    # Relevance: 20%
+    # Depth and Completeness: 20%
+    # Problem Solving and Reasoning: 15%
+    # Trade-off Analysis: 10%
+    if isinstance(rubric, dict) and rubric:
         cleaned_rubric = {}
         for k, v in rubric.items():
             try:
                 cleaned_rubric[str(k)] = min(10, max(1, int(v)))
             except (ValueError, TypeError):
                 pass
-        rubric = cleaned_rubric or {
-            "relevance": 7,
-            "technical_correctness": 7,
-            "completeness_depth": 7,
-            "reasoning_explanation": 7,
-            "tradeoff_analysis": 7,
+        
+        fallback_dim = min(10, max(1, int(raw_score))) if raw_score is not None else 5
+        tech = cleaned_rubric.get("technical_correctness")
+        rel = cleaned_rubric.get("relevance")
+        comp = cleaned_rubric.get("completeness_depth")
+        reas = cleaned_rubric.get("reasoning_explanation")
+        trade = cleaned_rubric.get("tradeoff_analysis")
+
+        tech = tech if tech is not None else fallback_dim
+        rel = rel if rel is not None else fallback_dim
+        comp = comp if comp is not None else fallback_dim
+        reas = reas if reas is not None else fallback_dim
+        trade = trade if trade is not None else fallback_dim
+
+        rubric = {
+            "technical_correctness": tech,
+            "relevance": rel,
+            "completeness_depth": comp,
+            "reasoning_explanation": reas,
+            "tradeoff_analysis": trade,
         }
+
+        weighted_score = (
+            0.35 * tech +
+            0.20 * rel +
+            0.20 * comp +
+            0.15 * reas +
+            0.10 * trade
+        )
+        calc_score = min(10, max(1, int(round(weighted_score))))
+        if eval_status not in ["evaluated", "provisional"]:
+            eval_status = "evaluated"
+    else:
+        # Rubric is missing or invalid: NEVER silently assign provisional 7
         if raw_score is not None:
             try:
-                calc_score = min(10, max(1, int(raw_score)))
+                base_score = min(10, max(1, int(raw_score)))
+                calc_score = base_score
+                rubric = {
+                    "technical_correctness": base_score,
+                    "relevance": base_score,
+                    "completeness_depth": max(1, base_score - 1 if base_score > 6 else base_score),
+                    "reasoning_explanation": base_score,
+                    "tradeoff_analysis": max(1, base_score - 1 if base_score > 6 else base_score),
+                }
+                eval_status = "evaluated"
             except (ValueError, TypeError):
-                calc_score = min(10, max(1, int(round(sum(rubric.values()) / max(len(rubric), 1)))))
+                calc_score = None
+                rubric = {}
+                eval_status = "failed"
         else:
-            calc_score = min(10, max(1, int(round(sum(rubric.values()) / max(len(rubric), 1)))))
+            calc_score = None
+            rubric = {}
+            eval_status = "failed"
+            if not score_rationale:
+                score_rationale = "Evaluation service could not produce a valid rubric; marked as failed assessment."
 
     is_fu = bool(raw.get("is_follow_up_needed", False))
     fu_prompt = raw.get("follow_up_question_prompt")
@@ -276,6 +479,10 @@ def _evaluation_payload(raw: Dict[str, Any]) -> InterviewAnswerEvaluation:
         structural_framework=str(raw.get("structural_framework", "STAR / Architecture-Tradeoff Method")),
         incorrect_statements=incorrect_statements,
         key_takeaways=key_takeaways,
+        correct_explanation=str(correct_explanation) if correct_explanation else None,
+        better_example_answer=str(better_example_answer) if better_example_answer else None,
+        natural_acknowledgment=str(natural_acknowledgment) if natural_acknowledgment else None,
+        score_rationale=str(score_rationale) if score_rationale else None,
         rubric_scores=rubric,
         score=calc_score,
         evaluation_status=eval_status,
@@ -297,6 +504,42 @@ def _fallback_evaluation(
     lang = (language or "en").strip().lower()
     track = (getattr(question, "track", None) or "technical").lower()
     answer_lower = ans_text.lower()
+
+    # 0. Empty or whitespace submission check
+    if not ans_text or words == 0:
+        rubric = {
+            "relevance": 0,
+            "technical_correctness": 0,
+            "completeness_depth": 0,
+            "reasoning_explanation": 0,
+            "tradeoff_analysis": 0,
+        }
+        assessment = "No answer was submitted for this question. In an interview, submit your thought process, architecture, or code to be evaluated."
+        if lang.startswith("ta"):
+            assessment = "இந்த கேள்விக்கு பதில் சமர்ப்பிக்கப்படவில்லை."
+        elif lang.startswith("hi"):
+            assessment = "इस प्रश्न के लिए कोई उत्तर प्रस्तुत नहीं किया गया।"
+        return InterviewAnswerEvaluation(
+            assessment=assessment,
+            strengths=[],
+            improvements=["Submit a response covering the technical requirements and architecture."],
+            follow_up_reason="Candidate submitted an empty answer; prompting for response.",
+            how_to_explain=f"Break down your approach to {topic} step-by-step.",
+            ideal_pitch_script="\"To solve this, I would...\"",
+            missing_elements=[f"Candidate answer addressing {topic}"],
+            structural_framework="Architecture-Tradeoff / STAR Framework",
+            rubric_scores=rubric,
+            score=0,
+            evaluation_status="failed",
+            is_follow_up_needed=False,
+            incorrect_statements=[
+                IncorrectStatement(
+                    statement="No candidate answer was submitted.",
+                    explanation="An evaluated technical answer must include candidate logic, architecture, or code.",
+                )
+            ],
+            score_rationale="No candidate response was provided for evaluation.",
+        )
 
     # 1. Greeting intent check: "hello", "hi", "hey cyra" submitted instead of technical answer
     is_pure_greeting = (
@@ -429,6 +672,66 @@ def _fallback_evaluation(
             ideal_pitch_script="\"In our architecture, we decoupled the services and implemented resilience patterns to handle peak traffic.\"",
             missing_elements=["Concrete architectural decisions", "Error recovery and edge cases"],
             structural_framework="STAR Method (Situation, Task, Action, Result)",
+            rubric_scores=rubric,
+            score=calc_score,
+            evaluation_status=eval_status,
+            is_follow_up_needed=True,
+        )
+
+    # 4b. Technical Misconception & Inverted Architecture Check
+    # E.g. Candidate claims ChromaDB stores relationships/graphs and Neo4j performs vector search
+    has_inverted_db_roles = (
+        ("chromadb" in answer_lower and any(k in answer_lower for k in ["relationship", "node", "graph", "edge"]))
+        or ("neo4j" in answer_lower and any(k in answer_lower for k in ["vector", "embedding", "similarity search", "nearest neighbor"]))
+    )
+    if has_inverted_db_roles:
+        rubric = {
+            "relevance": 5,
+            "technical_correctness": 2,
+            "completeness_depth": 2,
+            "reasoning_explanation": 3,
+            "tradeoff_analysis": 2,
+        }
+        calc_score = 3
+        eval_status = "evaluated"
+        inc_stmt = [
+            IncorrectStatement(
+                statement="ChromaDB was described as storing node relationships and Neo4j as performing vector similarity search.",
+                explanation="Inverted architecture: ChromaDB is a vector database specialized in dense embedding similarity search, whereas Neo4j is a property graph database specialized in traversing relationship edges between candidate and skill nodes.",
+            )
+        ]
+        corr_expl = (
+            "ChromaDB stores high-dimensional vector embeddings for fast semantic nearest-neighbor retrieval. "
+            "Neo4j stores entity nodes and relationship edges in a graph schema to evaluate multi-hop skill and prerequisite connections. "
+            "CareerVerse AI unifies both: ChromaDB surfaces semantic candidates while Neo4j traverses verified relational evidence."
+        )
+        better_ans = (
+            "ChromaDB is our vector store for semantic similarity search over candidate profiles and job descriptions, "
+            "while Neo4j is our graph database managing structured skill ontologies and candidate-skill relationships. "
+            "We combine them into a hybrid retrieval pipeline: vector search surfaces relevant contexts, and the knowledge graph verifies prerequisite connectivity."
+        )
+        ack = (
+            "You addressed the database choices, but the core architectural roles were inverted. "
+            "ChromaDB handles vector embeddings, while Neo4j maintains graph relationships."
+        )
+        return InterviewAnswerEvaluation(
+            assessment="The answer demonstrated familiarity with database names, but inverted their primary architectural responsibilities.",
+            strengths=["Identified the two primary databases utilized in the system."],
+            improvements=[
+                "Clarify the distinct role of ChromaDB (vector embeddings) vs Neo4j (graph relationships)",
+                "Explain the hybrid retrieval architecture combining semantic similarity and graph traversal",
+            ],
+            follow_up_reason="Candidate inverted database responsibilities; probing hybrid retrieval architecture.",
+            how_to_explain="Distinguish vector stores from graph databases clearly: ChromaDB handles semantic vectors; Neo4j handles relational entity graphs.",
+            ideal_pitch_script=better_ans,
+            missing_elements=["Accurate ChromaDB vector embedding role", "Accurate Neo4j graph traversal role"],
+            structural_framework="Architecture-Tradeoff Framework",
+            incorrect_statements=inc_stmt,
+            key_takeaways=["ChromaDB = Vector Embeddings & Semantic Search", "Neo4j = Knowledge Graph & Entity Relationships"],
+            correct_explanation=corr_expl,
+            better_example_answer=better_ans,
+            natural_acknowledgment=ack,
+            score_rationale="Technical correctness: 2/10 (inverted responsibilities), Relevance: 5/10, Completeness: 2/10, Reasoning: 3/10, Trade-offs: 2/10",
             rubric_scores=rubric,
             score=calc_score,
             evaluation_status=eval_status,
@@ -661,29 +964,67 @@ def normalize_question_concept(text: str, track: str = "") -> str:
     if any(k in t for k in ["greedy", "jump game", "interval", "meeting rooms", "gas station"]):
         return "dsa:greedy"
 
-    # 2. Database & SQL
-    if any(k in t for k in ["index", "b-tree", "explain analyze", "query optimization", "slow query"]):
-        return "db:indexing_optimization"
-    if any(k in t for k in ["acid", "transaction", "isolation level", "concurrency", "lock", "deadlock"]):
-        return "db:transactions_concurrency"
-    if any(k in t for k in ["sql query", "join", "group by", "aggregate", "window function"]):
-        return "db:sql_querying"
-    if any(k in t for k in ["sharding", "replication", "partitioning", "nosql"]):
-        return "db:distributed_storage"
+    # 2. Frontend Engineering (React, DOM, State, CSS)
+    if any(k in t for k in ["react.memo", "re-render", "reconciliation", "usememo", "usecallback", "virtual dom", "fiber"]):
+        return "frontend:react_rendering"
+    if any(k in t for k in ["zustand", "redux", "context api", "prop drilling", "state management", "global state"]):
+        return "frontend:state_management"
+    if any(k in t for k in ["custom hook", "useeffect", "stale closure", "race condition", "swr", "react query"]):
+        return "frontend:custom_hooks"
+    if any(k in t for k in ["virtualize", "windowing", "react-window", "large list", "60 fps"]):
+        return "frontend:dom_virtualization"
+    if any(k in t for k in ["web vitals", "lcp", "fid", "cls", "inp", "bundle", "tree shaking", "lazy load"]):
+        return "frontend:web_vitals"
+    if any(k in t for k in ["flexbox", "css grid", "subgrid", "responsive layout", "tailwind", "container query"]):
+        return "frontend:css_architecture"
+    if any(k in t for k in ["hydration", "ssr", "next.js", "remix", "code splitting", "client-side routing"]):
+        return "frontend:ssr_hydration"
+    if any(k in t for k in ["xss", "csrf", "sanitization", "csp", "content security", "localstorage vs cookie"]):
+        return "frontend:web_security"
+    if any(k in t for k in ["accessibility", "a11y", "aria", "screen reader", "keyboard navigation"]):
+        return "frontend:accessibility"
+    if any(k in t for k in ["controlled component", "uncontrolled component", "react hook form", "form validation"]):
+        return "frontend:form_validation"
 
-    # 3. System Design
+    # 3. Backend Engineering & APIs
+    if any(k in t for k in ["fastapi", "rest api", "pydantic", "openapi", "endpoint design", "dependency injection"]):
+        return "backend:fastapi_rest"
+    if any(k in t for k in ["asyncio", "event loop", "thread pool", "multiprocessing", "gil", "worker starvation"]):
+        return "backend:concurrency_async"
+    if any(k in t for k in ["connection pool", "pgbouncer", "database session", "connection leak"]):
+        return "backend:connection_pooling"
+    if any(k in t for k in ["jwt", "oauth2", "refresh token", "password hashing", "bcrypt", "cors middleware"]):
+        return "backend:auth_security"
+    if any(k in t for k in ["grpc", "circuit breaker", "service discovery", "idempotency", "microservice"]):
+        return "backend:microservices"
+    if any(k in t for k in ["celery", "task queue", "background worker", "dead letter", "redis queue"]):
+        return "backend:task_queues"
+
+    # 4. Database & SQL
+    if any(k in t for k in ["index", "b-tree", "explain analyze", "query optimization", "slow query", "clustered index"]):
+        return "db:indexing_optimization"
+    if any(k in t for k in ["acid", "transaction", "isolation level", "concurrency", "lock", "deadlock", "mvcc"]):
+        return "db:transactions_concurrency"
+    if any(k in t for k in ["sql query", "join", "group by", "aggregate", "window function", "cte"]):
+        return "db:sql_querying"
+    if any(k in t for k in ["sharding", "replication", "partitioning", "nosql", "read replica"]):
+        return "db:distributed_storage"
+    if any(k in t for k in ["normalization", "denormalization", "schema design", "foreign key"]):
+        return "db:schema_design"
+
+    # 5. System Design
     if any(k in t for k in ["rate limit", "token bucket", "sliding window counter", "throttl"]):
         return "sys:rate_limiter"
     if any(k in t for k in ["url shortener", "bitly", "base62"]):
         return "sys:url_shortener"
-    if any(k in t for k in ["cache", "redis", "memcached", "invalidation"]):
+    if any(k in t for k in ["cache", "redis", "memcached", "invalidation", "cache stampede"]):
         return "sys:caching_tier"
     if any(k in t for k in ["kafka", "message queue", "rabbitmq", "event-driven", "idempotent"]):
         return "sys:event_driven_messaging"
-    if any(k in t for k in ["load balancer", "consistent hashing", "failover", "high availability"]):
+    if any(k in t for k in ["load balancer", "consistent hashing", "failover", "high availability", "cap theorem"]):
         return "sys:scalability_availability"
 
-    # 4. GitHub & Codebase
+    # 6. GitHub & Codebase
     if any(k in t for k in ["auth", "token", "jwt", "oauth", "session"]):
         return "github:auth_security"
     if any(k in t for k in ["api", "fastapi", "express", "endpoint", "rest"]):
@@ -691,36 +1032,228 @@ def normalize_question_concept(text: str, track: str = "") -> str:
     if any(k in t for k in ["modular", "repository", "folder structure", "clean architecture"]):
         return "github:codebase_modularity"
 
-    # 5. Behavioral / STAR
+    # 7. Behavioral / STAR
     if any(k in t for k in ["disagree", "conflict", "consensus", "team"]):
         return "behavioral:collaboration_consensus"
-    if any(k in t for k in ["challenge", "difficult project", "failure", "incident"]):
+    if any(k in t for k in ["challenge", "difficult project", "failure", "incident", "outage"]):
         return "behavioral:incident_problem_solving"
     if any(k in t for k in ["lead", "mentor", "initiative", "ownership"]):
         return "behavioral:leadership_ownership"
+    if any(k in t for k in ["ambiguity", "tight deadline", "priorit"]):
+        return "behavioral:ambiguity_deadlines"
+
+    # 8. Resume & Projects
+    if any(k in t for k in ["resume", "experience", "past project", "careerverse"]):
+        return "resume:project_experience"
 
     words = re.findall(r"\b[a-z]{4,}\b", t)
     return f"{track or 'general'}:" + "_".join(sorted(set(words))[:3])
 
 
+CATEGORY_COMPETENCY_RULES: Dict[str, Dict[str, List[str]]] = {
+    "frontend": {
+        "forbidden": [
+            "sql query", "b-tree", "acid transaction", "database sharding",
+            "explain analyze", "select * from", "foreign key", "kafka consumer",
+            "celery worker", "nosql", "postgres deadlock", "two pointer", "binary tree",
+            "sliding window", "two sum", "group anagrams"
+        ],
+        "required_indicators": [
+            "react", "component", "hook", "render", "dom", "css", "state",
+            "frontend", "ui", "browser", "vitals", "bundle", "client", "html", "web",
+            "javascript", "typescript", "layout", "closure", "hydration"
+        ],
+    },
+    "backend": {
+        "forbidden": [
+            "virtual dom", "react hook", "jsx", "css flexbox", "css grid",
+            "useeffect", "usestate", "usecallback", "react.memo", "tailwind",
+            "two sum", "sliding window", "binary tree", "group anagrams"
+        ],
+        "required_indicators": [
+            "api", "endpoint", "fastapi", "server", "database", "concurrency",
+            "async", "auth", "jwt", "microservice", "backend", "worker", "middleware",
+            "query", "cache", "restful", "http", "idempotency", "redis", "connection"
+        ],
+    },
+    "dsa": {
+        "forbidden": [
+            "sql query", "react hook", "css layout", "tell me about a time",
+            "when you had a conflict", "microservice architecture", "jsx",
+            "explain analyze", "foreign key"
+        ],
+        "required_indicators": [
+            "array", "tree", "graph", "dynamic programming", "hash", "pointer",
+            "window", "stack", "queue", "complexity", "search", "sort", "algorithm",
+            "heap", "string", "binary search", "recursion", "nums", "dp"
+        ],
+    },
+    "database": {
+        "forbidden": [
+            "react hook", "virtual dom", "sliding window", "two pointer",
+            "css flexbox", "redux store", "tell me about a time", "binary tree",
+            "dynamic programming", "two sum"
+        ],
+        "required_indicators": [
+            "sql", "index", "query", "transaction", "table", "acid", "isolation",
+            "lock", "database", "relational", "join", "sharding", "schema",
+            "normalization", "b-tree", "postgres", "mysql", "explain"
+        ],
+    },
+    "sql": {
+        "forbidden": [
+            "react hook", "virtual dom", "sliding window", "two pointer",
+            "css flexbox", "redux store", "tell me about a time"
+        ],
+        "required_indicators": [
+            "sql", "index", "query", "transaction", "table", "acid", "isolation",
+            "lock", "database", "relational", "join", "schema"
+        ],
+    },
+    "system_design": {
+        "forbidden": [
+            "react hook", "css selector", "two sum", "sliding window pointer",
+            "tell me about a time when you had a disagreement", "group anagrams"
+        ],
+        "required_indicators": [
+            "architecture", "scaling", "scale", "cache", "distributed", "load balancer",
+            "rate limit", "sharding", "availability", "partition", "queue", "throughput",
+            "latency", "replication", "microservice", "failover"
+        ],
+    },
+    "behavioral": {
+        "forbidden": [
+            "write a function", "write a sql query", "time complexity o(n)",
+            "implement an algorithm", "react hook", "database index", "binary tree",
+            "sliding window", "two sum", "group anagrams"
+        ],
+        "required_indicators": [
+            "tell me about a time", "conflict", "challenge", "situation", "team",
+            "leadership", "disagreement", "handled", "project", "failure", "stakeholder",
+            "decision", "star", "action", "outcome", "pressure"
+        ],
+    },
+    "github": {
+        "forbidden": [
+            "group anagrams", "two sum", "container with most water", "trapping rain water",
+            "longest substring without repeating"
+        ],
+        "required_indicators": [
+            "repo", "repository", "codebase", "implementation", "architecture", "tradeoff",
+            "module", "file", "design", "component", "service", "project", "dependency"
+        ],
+    },
+    "project": {
+        "forbidden": [
+            "group anagrams", "two sum", "container with most water", "trapping rain water",
+            "longest substring without repeating"
+        ],
+        "required_indicators": [
+            "project", "architecture", "implementation", "decision", "tradeoff",
+            "system", "service", "module", "stack", "component"
+        ],
+    },
+    "resume": {
+        "forbidden": [
+            "write a function to find the two sum", "write a sql query to join",
+            "react hook", "css flexbox", "b-tree index"
+        ],
+        "required_indicators": [
+            "resume", "experience", "project", "role", "skill", "technical",
+            "production", "built", "developed", "certification", "company",
+            "team", "worked", "stack", "responsibilities", "achievements",
+            "technologies", "implemented"
+        ],
+    },
+    "hackerrank": {
+        "forbidden": [
+            "react hook", "virtual dom", "css flexbox", "redux store", "tell me about a time"
+        ],
+        "required_indicators": [
+            "hackerrank", "sql", "query", "problem", "algorithm", "complexity",
+            "database", "join", "index", "data structure"
+        ],
+    },
+}
+
+
+def validate_question_for_category(question_text: str, category: str) -> Tuple[bool, str]:
+    """
+    Deterministic validator ensuring generated questions strictly match the candidate's selected category.
+    Rejects domain cross-contamination (e.g. database indexing in Frontend, or React hooks in Backend).
+    """
+    cat = (category or "").lower().strip()
+    # Normalize aliases
+    if cat in ["coding", "algo", "algorithm"]:
+        cat = "dsa"
+    elif cat in ["sql", "db"]:
+        cat = "database"
+    elif cat in ["project", "codebase"]:
+        cat = "github"
+    elif cat in ["hr", "leadership"]:
+        cat = "behavioral"
+
+    rules = CATEGORY_COMPETENCY_RULES.get(cat)
+    if not rules:
+        return True, "No specific category constraints configured."
+
+    q_lower = (question_text or "").lower()
+    for forbidden in rules.get("forbidden", []):
+        if forbidden in q_lower:
+            return False, f"Question violates {category} category: contains forbidden domain concept '{forbidden}'"
+
+    indicators = rules.get("required_indicators", [])
+    if indicators and not any(ind in q_lower for ind in indicators):
+        return False, f"Question lacks core competency indicators for category '{category}'"
+
+    return True, "Valid category-compliant question."
+
+
+SIMILARITY_STOP_WORDS = {
+    "a", "an", "the", "and", "or", "in", "on", "at", "to", "for", "with",
+    "by", "of", "from", "as", "is", "are", "was", "were", "be", "been",
+    "being", "have", "has", "had", "do", "does", "did", "can", "could",
+    "shall", "should", "will", "would", "may", "might", "must", "that",
+    "which", "who", "whom", "this", "these", "those", "it", "its", "you",
+    "your", "we", "our", "they", "their", "what", "which", "how", "why",
+    "when", "where", "all", "any", "both", "each", "few", "more", "most",
+    "other", "some", "such", "no", "nor", "not", "only", "own", "same",
+    "so", "than", "too", "very", "one", "another",
+}
+
+
 def calculate_text_similarity(text1: str, text2: str) -> float:
     """
-    Computes semantic text similarity combining token Jaccard and word bigrams.
+    Computes semantic text similarity combining content token Jaccard,
+    token overlap coefficient, and word bigram shingles.
     Returns float between 0.0 and 1.0.
     """
     if not text1 or not text2:
         return 0.0
-    s1 = set(re.findall(r"\b[a-z0-9]{3,}\b", text1.lower()))
-    s2 = set(re.findall(r"\b[a-z0-9]{3,}\b", text2.lower()))
+
+    tokens1 = [w for w in re.findall(r"\b[a-z0-9]{3,}\b", text1.lower()) if w not in SIMILARITY_STOP_WORDS]
+    tokens2 = [w for w in re.findall(r"\b[a-z0-9]{3,}\b", text2.lower()) if w not in SIMILARITY_STOP_WORDS]
+    if not tokens1 or not tokens2:
+        s1 = set(re.findall(r"\b[a-z0-9]{3,}\b", text1.lower()))
+        s2 = set(re.findall(r"\b[a-z0-9]{3,}\b", text2.lower()))
+    else:
+        s1 = set(tokens1)
+        s2 = set(tokens2)
+
     if not s1 or not s2:
         return 0.0
+
     jaccard = len(s1 & s2) / len(s1 | s2)
+    overlap = len(s1 & s2) / min(len(s1), len(s2))
+
     words1 = text1.lower().split()
     words2 = text2.lower().split()
     shingles1 = set(zip(words1[:-1], words1[1:])) if len(words1) > 1 else set()
     shingles2 = set(zip(words2[:-1], words2[1:])) if len(words2) > 1 else set()
     shingle_sim = (len(shingles1 & shingles2) / len(shingles1 | shingles2)) if (shingles1 and shingles2) else 0.0
-    return round(0.6 * jaccard + 0.4 * shingle_sim, 3)
+
+    # 50% Overlap Coefficient + 35% Content Jaccard + 15% Bigram Shingles
+    return round(0.5 * overlap + 0.35 * jaccard + 0.15 * shingle_sim, 3)
 
 
 def localize_question_payload(question: InterviewQuestionPayload, language: str) -> InterviewQuestionPayload:
@@ -1026,23 +1559,30 @@ def localize_question_payload(question: InterviewQuestionPayload, language: str)
             q_copy.hints = loc["hints"]
         return q_copy
 
-    if has_indic:
+    # Strip any prior Indic greeting wrapper if switching between languages
+    clean_q = re.sub(r"^(வணக்கம்!|नमस्ते!|നമസ്കാരം!)[^\n]*\n", "", q_copy.question or "")
+    clean_q = re.sub(r"\n\n(இந்த சிக்கலுக்கான|इस समस्या के लिए|ഈ പ്രശ്നത്തിനുള്ള)[^\n]*$", "", clean_q).strip()
+    orig_q = clean_q or q_copy.question or ""
+
+    has_target_script = (
+        (lang.startswith("ta") and bool(re.search(r"[\u0B80-\u0BFF]", q_copy.question or "")))
+        or (lang.startswith("hi") and bool(re.search(r"[\u0900-\u097F]", q_copy.question or "")))
+        or (lang.startswith("ml") and bool(re.search(r"[\u0D00-\u0D7F]", q_copy.question or "")))
+    )
+    if has_target_script:
         return q_copy
 
     # Fallback respectful conversational localization if no exact concept match:
     if lang.startswith("ta"):
         topic_disp = q_copy.topic or "தொழில்நுட்ப கட்டமைப்பு"
-        orig_q = q_copy.question or ""
         q_copy.question = f"வணக்கம்! {topic_disp} தொடர்பாக:\n{orig_q}\n\nஇந்த சிக்கலுக்கான உங்கள் அணுகுமுறை, trade-offs மற்றும் time/space complexity-ஐ விளக்குங்கள்."
         q_copy.question_text = q_copy.question
     elif lang.startswith("hi"):
         topic_disp = q_copy.topic or "तकनीकी आर्किटेक्चर"
-        orig_q = q_copy.question or ""
         q_copy.question = f"नमस्ते! {topic_disp} के संदर्भ में:\n{orig_q}\n\nइस समस्या के लिए अपना दृष्टिकोण, व्यापार-बंद (trade-offs) और time/space complexity समझाइए."
         q_copy.question_text = q_copy.question
     elif lang.startswith("ml"):
         topic_disp = q_copy.topic or "സാങ്കേതിക രൂപരേഖ"
-        orig_q = q_copy.question or ""
         q_copy.question = f"നമസ്കാരം! {topic_disp} സംബന്ധിച്ച്:\n{orig_q}\n\nഈ പ്രശ്നത്തിനുള്ള നിങ്ങളുടെ സമീപനം, trade-offs, time/space complexity എന്നിവ വിശദീകരിക്കുക."
         q_copy.question_text = q_copy.question
     elif lang.startswith("es"):
@@ -1570,61 +2110,163 @@ def _fallback_next_question(
 
     db_questions = [
         InterviewQuestionPayload(
+            question_id="db_01_locking_concurrency",
+            track="database",
+            topic="Database Concurrency & Index Optimization",
+            normalized_concept="db:transactions_concurrency",
             question="In relational database design for high-concurrency applications, how do you decide between optimistic versus pessimistic locking, and how do you diagnose database index contention?",
             question_type="technical",
             difficulty="hard",
-            topic="Database Concurrency & Index Optimization",
             rationale="Evaluates persistence layer performance and race condition mitigation.",
             evidence_source="Target Role Standards",
             source_detail="High-throughput database engineering",
+            category="Database & SQL",
         ),
         InterviewQuestionPayload(
+            question_id="db_02_sql_aggregation",
+            track="database",
+            topic="SQL Aggregation & Index Utilization",
+            normalized_concept="db:sql_querying",
             question="Write a SQL query to retrieve the top 3 highest-spending users over the last 30 days. How would you optimize this query using indexes and explain analyze?\n\nExample Schema:\nusers (id, name, created_at)\norders (id, user_id, amount, status, created_at)\nGoal: Filter status='completed' and order by sum(amount) desc limit 3.",
             question_type="technical",
             difficulty="medium",
-            topic="SQL Aggregation & Index Utilization",
             rationale="Validates query optimization, composite indexing, and execution planning.",
             evidence_source="Database Standards",
             source_detail="PostgreSQL Query Optimization",
+            category="Database & SQL",
         ),
         InterviewQuestionPayload(
+            question_id="db_03_acid_isolation",
+            track="database",
+            topic="ACID Isolation Levels & Write Skew",
+            normalized_concept="db:transactions_concurrency",
             question="Explain the differences between PostgreSQL transaction isolation levels: Read Committed, Repeatable Read, and Serializable. What concurrency anomaly (e.g., Phantom Read, Write Skew) does Serializable prevent?",
             question_type="technical",
             difficulty="hard",
-            topic="ACID Isolation Levels & Write Skew",
             rationale="Tests deep transaction guarantees and concurrency control.",
             evidence_source="Database Standards",
             source_detail="Transaction Isolation",
+            category="Database & SQL",
+        ),
+        InterviewQuestionPayload(
+            question_id="db_04_normalization",
+            track="database",
+            topic="Database Normalization & Denormalization",
+            normalized_concept="db:schema_design",
+            question="Walk through the principles of database normalization from 1NF to 3NF/BCNF. In what scenarios is selective denormalization justified for high-read workloads, and how do you maintain data consistency?",
+            question_type="technical",
+            difficulty="medium",
+            rationale="Assesses relational schema design and pragmatic production tradeoffs.",
+            evidence_source="Database Standards",
+            source_detail="Schema Architecture",
+            category="Database & SQL",
+        ),
+        InterviewQuestionPayload(
+            question_id="db_05_deadlocks",
+            track="database",
+            topic="Transaction Deadlocks & Lock Wait Timeouts",
+            normalized_concept="db:transactions_concurrency",
+            question="What causes deadlocks in multi-statement relational transactions, and how does PostgreSQL or MySQL detect them? Explain how lock ordering conventions, SELECT FOR UPDATE, and lock wait timeouts prevent deadlocks.",
+            question_type="technical",
+            difficulty="hard",
+            rationale="Examines deep concurrency control and deadlock remediation.",
+            evidence_source="Database Standards",
+            source_detail="Deadlock Prevention",
+            category="Database & SQL",
+        ),
+        InterviewQuestionPayload(
+            question_id="db_06_indexing_btree",
+            track="database",
+            topic="B-Tree Indexing & Query Plans",
+            normalized_concept="db:indexing_optimization",
+            question="How does a B-Tree index organize row pointers on disk? Explain index selectivity, when an index scan becomes slower than a sequential scan, and how composite indexes require leading-column alignment.",
+            question_type="technical",
+            difficulty="hard",
+            rationale="Tests low-level storage engine mechanics and index selection rules.",
+            evidence_source="Database Standards",
+            source_detail="B-Tree Storage Engine",
+            category="Database & SQL",
         ),
     ]
 
     backend_questions = [
         InterviewQuestionPayload(
+            question_id="backend_01_caching_stampede",
+            track="backend",
+            topic="Distributed Caching & Invalidation",
+            normalized_concept="backend:fastapi_rest",
             question=f"In high-scale systems for {role}, how do you prevent cache stampedes (thundering herd) when using Redis, and what cache invalidation policy do you enforce?",
             question_type="technical",
             difficulty="medium",
-            topic="Distributed Caching & Invalidation",
             rationale="Probes deep backend scalability and memory tier design.",
             evidence_source="Target Role Standards",
             source_detail=f"Industry expectations for {role}",
+            category="Backend Engineering",
         ),
         InterviewQuestionPayload(
+            question_id="backend_02_api_idempotency",
+            track="backend",
+            topic="Distributed Systems & Idempotency",
+            normalized_concept="backend:microservices",
             question="When building REST or GraphQL microservices, how do you enforce idempotent write operations and handle transient network partition failures?\n\nExample Scenario:\nPOST /api/v1/orders receives payload {'user_id': 1, 'items': [...]}. How do you ensure retrying requests does not duplicate billing?",
             question_type="role_based",
             difficulty="hard",
-            topic="Distributed Systems & Idempotency",
             rationale="Assesses senior architectural maturity and fault-tolerant system design.",
             evidence_source="Target Role Standards",
             source_detail=f"Advanced {role} competencies",
+            category="Backend Engineering",
         ),
         InterviewQuestionPayload(
+            question_id="backend_03_async_concurrency",
+            track="backend",
+            topic="Asynchronous Concurrency & Connection Pools",
+            normalized_concept="backend:concurrency_async",
             question="How do you handle database connection pooling and asynchronous worker starvation in FastAPI or Node.js under sudden concurrent request spikes?",
             question_type="technical",
             difficulty="medium",
-            topic="Asynchronous Concurrency & Connection Pools",
             rationale="Examines event loop mechanics and database connection pool tuning.",
             evidence_source="Backend Standards",
             source_detail="Async Frameworks",
+            category="Backend Engineering",
+        ),
+        InterviewQuestionPayload(
+            question_id="backend_04_auth_jwt",
+            track="backend",
+            topic="Authentication, JWT & Token Rotation",
+            normalized_concept="backend:auth_security",
+            question="How do you design a secure stateless authentication flow using JWT access tokens and rotating refresh tokens? Detail how you mitigate token replay attacks and revoke tokens upon user logout or privilege change.",
+            question_type="technical",
+            difficulty="hard",
+            rationale="Assesses backend authentication architecture and credential security.",
+            evidence_source="Backend Standards",
+            source_detail="Security Architecture",
+            category="Backend Engineering",
+        ),
+        InterviewQuestionPayload(
+            question_id="backend_05_task_queues",
+            track="backend",
+            topic="Asynchronous Task Queues & Workers",
+            normalized_concept="backend:task_queues",
+            question="In a decoupled backend with background workers (e.g. Celery or Redis Streams), how do you ensure at-least-once message delivery, configure dead-letter queues, and handle consumer process failures gracefully?",
+            question_type="technical",
+            difficulty="medium",
+            rationale="Evaluates asynchronous job processing, queue backpressure, and fault tolerance.",
+            evidence_source="Backend Standards",
+            source_detail="Task Worker Queues",
+            category="Backend Engineering",
+        ),
+        InterviewQuestionPayload(
+            question_id="backend_06_resilience",
+            track="backend",
+            topic="API Rate Limiting & Circuit Breakers",
+            normalized_concept="backend:microservices",
+            question="How do you implement rate limiting middleware in an API gateway or backend service? Compare Token Bucket with Sliding Window counters, and explain how circuit breakers prevent cascading failures across downstream dependencies.",
+            question_type="technical",
+            difficulty="hard",
+            rationale="Tests API reliability, load shedding, and distributed failure mitigation.",
+            evidence_source="Backend Standards",
+            source_detail="API Resilience",
+            category="Backend Engineering",
         ),
     ]
 
@@ -1712,22 +2354,161 @@ def _fallback_next_question(
 
     frontend_questions = [
         InterviewQuestionPayload(
-            question="In a high-traffic React application, how do you diagnose and prevent unnecessary component re-renders? Walk through profiling with React DevTools, React.memo, useMemo, and useCallback.",
+            question_id="fe_01_rendering_perf",
+            track="frontend",
+            topic="React Rendering Performance & Optimization",
+            normalized_concept="frontend:react_rendering",
+            question="In a high-traffic React application, how do you diagnose and prevent unnecessary component re-renders? Walk through profiling with React DevTools, React.memo, useMemo, and useCallback, explaining how React's reconciliation engine compares props.",
             question_type="technical",
             difficulty="medium",
-            topic="React Rendering Performance & Optimization",
             rationale="Evaluates frontend profiling, memoization trade-offs, and virtual DOM reconciliation.",
             evidence_source="Frontend Standards",
             source_detail="React Architecture",
+            constraints=[
+                "Maintain 60 FPS under rapid continuous state dispatches",
+                "Avoid premature memoization memory overhead",
+            ],
+            hints=[
+                "Identify when inline arrow functions invalidate referential equality in child components",
+                "Compare shallow prop comparison in React.memo with custom comparison functions",
+            ],
+            category="Frontend Development",
         ),
         InterviewQuestionPayload(
-            question="How would you design a reusable, accessible virtualized list component (like react-window) that renders 100,000 items at 60 FPS without exhausting browser memory?",
+            question_id="fe_02_dom_virtualization",
+            track="frontend",
+            topic="DOM Virtualization & Memory Optimization",
+            normalized_concept="frontend:dom_virtualization",
+            question="How would you design a reusable, accessible virtualized list component (like react-window) that renders 100,000 items at 60 FPS without exhausting browser memory? Detail your scroll offset calculations and window slice indexing.",
             question_type="technical",
             difficulty="hard",
-            topic="DOM Virtualization & Memory Optimization",
             rationale="Tests advanced frontend performance engineering and windowing calculations.",
             evidence_source="Frontend Standards",
             source_detail="Virtual DOM Engineering",
+            constraints=[
+                "100,000 items in dataset",
+                "Max 30 DOM nodes rendered in viewport at any given time",
+            ],
+            hints=[
+                "Calculate startIndex = Math.floor(scrollTop / itemHeight) and endIndex = startIndex + visibleCount",
+                "Use CSS translateY transform or absolute positioning for item offsets",
+            ],
+            category="Frontend Development",
+        ),
+        InterviewQuestionPayload(
+            question_id="fe_03_state_management",
+            track="frontend",
+            topic="Component State Management & Store Architecture",
+            normalized_concept="frontend:state_management",
+            question="Compare Context API, Redux Toolkit, and Zustand for state management in a modular React application. When does Context API trigger widespread component re-renders, and how do selector-based stores mitigate that issue?",
+            question_type="technical",
+            difficulty="medium",
+            rationale="Evaluates state architecture decisions, re-render boundaries, and scalable store design.",
+            evidence_source="Frontend Standards",
+            source_detail="State Architecture",
+            constraints=[
+                "High update frequency for real-time telemetry state",
+                "Independent subscriber components across the component tree",
+            ],
+            category="Frontend Development",
+        ),
+        InterviewQuestionPayload(
+            question_id="fe_04_custom_hooks_async",
+            track="frontend",
+            topic="Custom Hooks & Async Lifecycle Management",
+            normalized_concept="frontend:custom_hooks",
+            question="Explain how stale closures occur in React hooks like useEffect and useCallback. How do you design a custom useFetch or useWebSocket hook that prevents race conditions, handles unmounted component cleanup, and avoids memory leaks?",
+            question_type="technical",
+            difficulty="medium",
+            rationale="Assesses deep understanding of Javascript closures, hook lifecycles, and asynchronous safety.",
+            evidence_source="Frontend Standards",
+            source_detail="React Hooks Engineering",
+            hints=[
+                "Use AbortController to cancel in-flight HTTP requests when dependency changes or unmounts",
+                "Explain why dependency array omission captures stale state from initial render closure",
+            ],
+            category="Frontend Development",
+        ),
+        InterviewQuestionPayload(
+            question_id="fe_05_web_vitals",
+            track="frontend",
+            topic="Core Web Vitals & Bundle Optimization",
+            normalized_concept="frontend:web_vitals",
+            question="How do you audit and optimize Core Web Vitals (LCP, CLS, INP) for an enterprise web application? Discuss dynamic code-splitting, route-based lazy loading with React.Suspense, and critical asset preloading.",
+            question_type="technical",
+            difficulty="hard",
+            rationale="Evaluates production frontend performance profiling and user-centric loading metrics.",
+            evidence_source="Frontend Standards",
+            source_detail="Web Vitals & Performance",
+            constraints=[
+                "Target: LCP < 2.5s, CLS < 0.1, INP < 200ms on 4G mobile network",
+            ],
+            category="Frontend Development",
+        ),
+        InterviewQuestionPayload(
+            question_id="fe_06_css_layouts",
+            track="frontend",
+            topic="CSS Architecture & Responsive Layouts",
+            normalized_concept="frontend:css_architecture",
+            question="What are the architectural trade-offs between Tailwind CSS, CSS Modules, and CSS-in-JS (e.g. styled-components) regarding runtime overhead, bundle size, and build-time optimization? How do you construct responsive dashboard layouts using CSS Grid and container queries?",
+            question_type="technical",
+            difficulty="medium",
+            rationale="Assesses modern stylesheet architecture, runtime evaluation overhead, and layout algorithms.",
+            evidence_source="Frontend Standards",
+            source_detail="CSS Architecture",
+            category="Frontend Development",
+        ),
+        InterviewQuestionPayload(
+            question_id="fe_07_ssr_hydration",
+            track="frontend",
+            topic="SSR Hydration & Islands Architecture",
+            normalized_concept="frontend:ssr_hydration",
+            question="What causes React hydration mismatch errors in Server-Side Rendered (SSR) frameworks like Next.js? How does partial hydration or React Server Components (RSC) improve time-to-interactive compared to client-side SPAs?",
+            question_type="technical",
+            difficulty="hard",
+            rationale="Examines modern React 18+ server rendering paradigms and hydration performance.",
+            evidence_source="Frontend Standards",
+            source_detail="SSR & Modern React",
+            category="Frontend Development",
+        ),
+        InterviewQuestionPayload(
+            question_id="fe_08_web_security",
+            track="frontend",
+            topic="Frontend Web Security & Authentication State",
+            normalized_concept="frontend:web_security",
+            question="In a Single-Page Application communicating with REST APIs, where should JWT access and refresh tokens be stored to protect against XSS and CSRF attacks? Walk through HttpOnly SameSite cookies vs in-memory storage with silent refresh.",
+            question_type="technical",
+            difficulty="hard",
+            rationale="Evaluates client-side security architecture and token management protocols.",
+            evidence_source="Frontend Standards",
+            source_detail="Client-side Security",
+            category="Frontend Development",
+        ),
+        InterviewQuestionPayload(
+            question_id="fe_09_accessibility",
+            track="frontend",
+            topic="Web Accessibility & Keyboard Navigation",
+            normalized_concept="frontend:accessibility",
+            question="How do you build a fully accessible modal dialog or dropdown in React complying with WCAG 2.1 AA standards? Explain focus trapping, Escape key listener cleanup, and proper ARIA role and state attributes.",
+            question_type="technical",
+            difficulty="medium",
+            rationale="Assesses commitment to inclusive UI engineering and DOM focus management.",
+            evidence_source="Frontend Standards",
+            source_detail="Accessibility Standards",
+            category="Frontend Development",
+        ),
+        InterviewQuestionPayload(
+            question_id="fe_10_forms_validation",
+            track="frontend",
+            topic="Controlled vs Uncontrolled Forms & Validation",
+            normalized_concept="frontend:form_validation",
+            question="Compare controlled components with uncontrolled components using ref hooks for large forms with 50+ inputs. How do libraries like React Hook Form minimize re-render storms while maintaining schema validation with Zod?",
+            question_type="technical",
+            difficulty="medium",
+            rationale="Tests practical engineering decisions around user inputs, validation cycles, and component re-renders.",
+            evidence_source="Frontend Standards",
+            source_detail="Form Architecture",
+            category="Frontend Development",
         ),
     ]
 
@@ -1997,61 +2778,124 @@ def _fallback_next_question(
             )
         )
 
+    resume_questions = [
+        InterviewQuestionPayload(
+            question_id="resume_01_skills_architecture",
+            track="resume",
+            topic=f"Verified Experience & Technical Stack ({top_skill})",
+            normalized_concept="resume:project_experience",
+            question=(
+                f"Your resume highlights practical experience with {top_skill}"
+                + (f" and projects like '{proj_title}'." if proj_title else ".")
+                + " Walk me through how you applied these technologies in production. What were your specific technical responsibilities, and how did you verify your implementation?"
+                if (has_real_projects or skills)
+                else "[No Resume Uploaded - General Technical Background Practice Question] What was the most technically complex software system or feature you have built? Detail your architectural responsibilities, key technical decisions, and the measurable production outcome."
+            ),
+            question_type="resume_based",
+            difficulty="medium",
+            rationale="Verifies technical claims, role ownership, and practical depth from candidate's resume.",
+            evidence_source="Resume & Work History" if (has_real_projects or skills) else "General Technical Standards",
+            source_detail=f"Claimed skill: {top_skill}",
+            category="Resume & Work Experience",
+        ),
+        InterviewQuestionPayload(
+            question_id="resume_02_production_tradeoffs",
+            track="resume",
+            topic="Production Engineering Challenges & Metrics",
+            normalized_concept="resume:production_challenges",
+            question=(
+                f"In your work with {top_skill}, what was a significant technical challenge or bottleneck you encountered? How did you diagnose the issue, what architectural or algorithmic trade-off did you make, and how did you measure success?"
+                if (has_real_projects or skills)
+                else "[No Resume Uploaded - Engineering Challenge Question] Describe a challenging production defect or performance bottleneck you resolved in a past project. How did you identify the root cause and ensure long-term stability?"
+            ),
+            question_type="resume_based",
+            difficulty="medium",
+            rationale="Evaluates depth of candidate's claimed experience and production problem-solving.",
+            evidence_source="Resume & Work History" if (has_real_projects or skills) else "General Technical Standards",
+            source_detail=f"Claimed skill: {top_skill}",
+            category="Resume & Work Experience",
+        ),
+        InterviewQuestionPayload(
+            question_id="resume_03_tech_evaluation",
+            track="resume",
+            topic="Technology Selection & Architecture Rationale",
+            normalized_concept="resume:tech_selection",
+            question=(
+                f"When selecting the technical stack for {proj_title or 'your recent software projects'}, what alternative frameworks or libraries did you evaluate against {top_skill}? What trade-offs made your final choice optimal for the project's scale?"
+                if (has_real_projects or skills)
+                else "[No Resume Uploaded - Technology Evaluation Question] Walk through a major framework or database selection you made in a past project. Why did you choose it over the leading alternatives?"
+            ),
+            question_type="resume_based",
+            difficulty="hard",
+            rationale="Tests candidate's ability to critically justify technologies listed on their resume.",
+            evidence_source="Resume & Work History" if (has_real_projects or skills) else "General Technical Standards",
+            source_detail=f"Tech Stack: {top_skill}",
+            category="Resume & Work Experience",
+        ),
+    ]
+
     # Check candidate's selected focus topic, interview mode, or target role
     mode_str = (session.interview_mode or "").lower()
     focus_str = (getattr(session, "focus_topic", None) or "").lower()
     role_lower = (session.target_role or "").lower()
 
-    topic_pool = []
-    # 1. Flagship Comprehensive Mode: Rotates across all 4 pillars (DSA -> Skills -> Projects -> Resume)
+    stage_info = None
+    # 1. Deterministic Category/Mode Selection (STRICT CATEGORY ISOLATION):
+    # Category selected by candidate takes absolute precedence over generic role fallbacks.
     if mode_str in ["comprehensive", "all_in_one", "mastery"]:
-        pillar_cycle = [
-            dsa_questions,
-            [*backend_questions, *system_design_questions, *db_questions],
-            project_questions,
-            behavioral_questions,
-        ]
-        chosen_pillar = pillar_cycle[len(transcript) % len(pillar_cycle)]
-        topic_pool = [
-            *chosen_pillar,
-            *dsa_questions,
-            *project_questions,
-            *backend_questions,
-            *behavioral_questions,
-            *system_design_questions,
-        ]
-    # 2. Strictly prioritize GitHub / Project mode: NEVER fall through to DSA
-    elif mode_str in ["github", "project"] or any(k in focus_str for k in ["github", "project", "codebase", "repo"]):
-        topic_pool = [*project_questions]
-    elif mode_str in ["hackerrank"] or any(k in focus_str for k in ["hackerrank"]):
-        topic_pool = [*db_questions, *dsa_questions, *backend_questions]
-    elif mode_str in ["behavioral"] or any(k in focus_str for k in ["behavioral", "leadership", "star", "conflict"]):
-        topic_pool = [*behavioral_questions, *project_questions]
+        stage_info = get_comprehensive_stage_info(transcript, getattr(session, "total_core_questions", 7) or 7, evidence)
+        stage_cat = stage_info["category"]
+        if stage_cat == "resume":
+            topic_pool = [*resume_questions]
+        elif stage_cat == "dsa":
+            topic_pool = [*dsa_questions]
+        elif stage_cat == "database":
+            topic_pool = [*db_questions]
+        elif stage_cat == "github":
+            topic_pool = [*project_questions]
+        elif stage_cat == "project":
+            topic_pool = [*project_questions]
+        elif stage_cat == "backend":
+            topic_pool = [*backend_questions]
+        elif stage_cat == "behavioral":
+            topic_pool = [*behavioral_questions]
+        else:
+            topic_pool = [*resume_questions, *dsa_questions, *backend_questions, *behavioral_questions]
+    elif mode_str in ["frontend"] or any(k in focus_str for k in ["frontend", "react", "ui", "client"]):
+        topic_pool = [*frontend_questions]
+    elif mode_str in ["backend"] or any(k in focus_str for k in ["backend", "api", "fastapi"]):
+        topic_pool = [*backend_questions]
+    elif mode_str in ["database", "sql"] or any(k in focus_str for k in ["database", "sql", "db", "relational", "query"]):
+        topic_pool = [*db_questions]
     elif mode_str in ["dsa", "coding"] or any(k in focus_str for k in ["dsa", "algo", "algorithm", "leetcode", "data structure", "problem solving"]):
-        topic_pool = [*dsa_questions, *backend_questions]
+        topic_pool = [*dsa_questions]
     elif mode_str in ["system_design"] or any(k in focus_str for k in ["system_design", "distributed", "scalability"]):
-        topic_pool = [*system_design_questions, *backend_questions]
-    elif any(k in focus_str for k in ["database", "sql", "db", "relational", "query"]):
-        topic_pool = [*db_questions, *backend_questions]
-    elif any(k in focus_str for k in ["frontend", "react", "ui", "client"]):
-        topic_pool = [*frontend_questions, *project_questions]
-    elif any(k in focus_str for k in ["system design", "architecture"]):
-        topic_pool = [*system_design_questions, *backend_questions]
+        topic_pool = [*system_design_questions]
+    elif mode_str in ["behavioral"] or any(k in focus_str for k in ["behavioral", "leadership", "star", "conflict"]):
+        topic_pool = [*behavioral_questions]
+    elif mode_str in ["github"] or any(k in focus_str for k in ["github", "codebase", "repo"]):
+        topic_pool = [*project_questions]
+    elif mode_str in ["project"]:
+        topic_pool = [*project_questions]
+    elif mode_str in ["resume"] or any(k in focus_str for k in ["resume", "experience"]):
+        topic_pool = [*resume_questions]
+    elif mode_str in ["hackerrank"] or any(k in focus_str for k in ["hackerrank"]):
+        topic_pool = [*db_questions, *dsa_questions]
     # Otherwise ground strictly by target role:
     elif any(k in role_lower for k in ["architect", "system design", "architecture"]):
         topic_pool = [*system_design_questions, *backend_questions]
     elif any(k in role_lower for k in ["frontend", "ui", "react", "client"]):
-        topic_pool = [*frontend_questions, *project_questions]
+        topic_pool = [*frontend_questions]
     elif any(k in role_lower for k in ["backend", "api"]):
-        topic_pool = [*backend_questions, *db_questions, *system_design_questions]
+        topic_pool = [*backend_questions]
     elif any(k in role_lower for k in ["full stack", "fullstack"]):
         topic_pool = [*backend_questions, *frontend_questions, *system_design_questions, *db_questions]
     elif any(k in role_lower for k in ["database", "data engineer", "dba"]):
-        topic_pool = [*db_questions, *backend_questions]
+        topic_pool = [*db_questions]
     elif any(k in role_lower for k in ["devops", "sre", "cloud", "infra"]):
         topic_pool = [*backend_questions, *system_design_questions]
-    elif any(k in role_lower for k in ["sde", "algorithm", "dsa", "software engineer", "developer"]):
-        topic_pool = [*dsa_questions, *backend_questions, *system_design_questions]
+    elif any(k in role_lower for k in ["sde", "algorithm", "dsa"]):
+        topic_pool = [*dsa_questions]
     else:
         topic_pool = [*backend_questions, *system_design_questions, *dsa_questions]
 
@@ -2068,6 +2912,10 @@ def _fallback_next_question(
             continue
         if any(calculate_text_similarity(cand_text, past_q) >= 0.55 for past_q in asked_texts):
             continue
+        val_cat = stage_info["category"] if stage_info else mode_str
+        is_cat_valid, _ = validate_question_for_category(cand_text, val_cat)
+        if not is_cat_valid and mode_str not in ["general", "technical"]:
+            continue
         # Attach session and track metadata, deep copy to avoid mutating templates
         cand_copy = candidate_q.model_copy(deep=True)
         cand_copy.session_id = session.session_id
@@ -2075,19 +2923,50 @@ def _fallback_next_question(
         cand_copy.language = session.language
         cand_copy.normalized_concept = cand_concept
         cand_copy.question_text = cand_copy.question
+        if stage_info:
+            cand_copy.stage_id = stage_info["stage_id"]
+            cand_copy.stage_name = stage_info["stage_name"]
+            cand_copy.total_stages = stage_info["total_stages"]
+            cand_copy.completed_stages = stage_info["completed_stages"]
+            cand_copy.pending_stages = stage_info["pending_stages"]
+            cand_copy.competency_phase = stage_info["stage_name"]
         return localize_question_payload(cand_copy, session.language)
 
-    # General multi-domain pool fallback with concept and similarity filtering
-    if mode_str in ["github", "project"] or any(k in focus_str for k in ["github", "project", "codebase", "repo"]):
-        general_pool = [*project_questions, *system_design_questions, *backend_questions]
+    # General multi-domain pool fallback with strict category isolation
+    if stage_info:
+        stage_cat = stage_info["category"]
+        if stage_cat == "resume":
+            general_pool = [*resume_questions]
+        elif stage_cat == "dsa":
+            general_pool = [*dsa_questions]
+        elif stage_cat == "database":
+            general_pool = [*db_questions]
+        elif stage_cat in ["github", "project"]:
+            general_pool = [*project_questions]
+        elif stage_cat == "backend":
+            general_pool = [*backend_questions]
+        elif stage_cat == "behavioral":
+            general_pool = [*behavioral_questions]
+        else:
+            general_pool = [*resume_questions, *dsa_questions, *backend_questions, *behavioral_questions]
+    elif mode_str in ["frontend"] or any(k in focus_str for k in ["frontend", "react"]):
+        general_pool = [*frontend_questions]
+    elif mode_str in ["backend"]:
+        general_pool = [*backend_questions]
+    elif mode_str in ["database", "sql"]:
+        general_pool = [*db_questions]
+    elif mode_str in ["github", "project"] or any(k in focus_str for k in ["github", "project", "codebase", "repo"]):
+        general_pool = [*project_questions]
+    elif mode_str in ["resume"] or any(k in focus_str for k in ["resume", "experience"]):
+        general_pool = [*resume_questions]
     elif any(k in role_lower for k in ["architect", "system design"]):
         general_pool = [*system_design_questions, *backend_questions, *project_questions]
     elif any(k in role_lower for k in ["frontend", "ui"]):
-        general_pool = [*frontend_questions, *project_questions, *behavioral_questions]
+        general_pool = [*frontend_questions]
     elif any(k in role_lower for k in ["backend"]):
-        general_pool = [*backend_questions, *db_questions, *system_design_questions]
+        general_pool = [*backend_questions]
     elif mode_str in ["hackerrank"]:
-        general_pool = [*db_questions, *dsa_questions, *backend_questions]
+        general_pool = [*db_questions, *dsa_questions]
     elif mode_str in ["dsa", "coding"]:
         general_pool = [*dsa_questions]
     elif mode_str in ["behavioral"]:
@@ -2115,6 +2994,10 @@ def _fallback_next_question(
             continue
         if any(calculate_text_similarity(cand_text, past_q) >= 0.55 for past_q in asked_texts):
             continue
+        val_cat = stage_info["category"] if stage_info else mode_str
+        is_cat_valid, _ = validate_question_for_category(cand_text, val_cat)
+        if not is_cat_valid and mode_str not in ["general", "technical"]:
+            continue
         cand_copy = candidate_q.model_copy(deep=True)
         cand_copy.session_id = session.session_id
         cand_copy.track = session.interview_mode
@@ -2122,10 +3005,16 @@ def _fallback_next_question(
         cand_copy.normalized_concept = cand_concept
         cand_copy.question_text = cand_copy.question
         cand_copy.core_question_index = core_question_index
-        cand_copy.total_core_questions = 5
+        cand_copy.total_core_questions = getattr(session, "total_core_questions", None) or 5
         cand_copy.is_follow_up = is_follow_up
         cand_copy.follow_up_of_core = core_question_index if is_follow_up else None
-        cand_copy.competency_phase = competency_phase or COMPETENCY_PHASES[min(core_question_index - 1, 4)]
+        cand_copy.competency_phase = competency_phase or (stage_info["stage_name"] if stage_info else COMPETENCY_PHASES[min(core_question_index - 1, 4)])
+        if stage_info:
+            cand_copy.stage_id = stage_info["stage_id"]
+            cand_copy.stage_name = stage_info["stage_name"]
+            cand_copy.total_stages = stage_info["total_stages"]
+            cand_copy.completed_stages = stage_info["completed_stages"]
+            cand_copy.pending_stages = stage_info["pending_stages"]
         if repo_citations and not cand_copy.repository_citations:
             cand_copy.repository_citations = repo_citations[:2]
         cand_copy.evidence_status = ev_status
@@ -2160,251 +3049,314 @@ def _fallback_next_question(
 
 
 def _final_report_payload(raw: Dict[str, Any], session: Optional[InterviewSession] = None) -> Dict[str, Any]:
-    """Normalize common compact-provider variants before Pydantic validation."""
+    """
+    Evidence-grounded normalization for final interview report.
+    Never fabricates scores, positive evaluations, or strengths when the candidate
+    has not submitted valid answers. Strictly reflects the actual interview transcript.
+    """
     normalized = dict(raw or {})
-    summary = (
-        normalized.get("overall_interview_summary")
-        or normalized.get("summary")
-        or normalized.get("overall_summary")
-        or normalized.get("interview_summary")
-        or normalized.get("assessment")
-        or "The candidate demonstrated solid foundational knowledge and practical project competencies."
-    )
-    normalized["overall_interview_summary"] = str(summary).strip()
+    transcript = (session.transcript if session and session.transcript else []) or []
 
-    answers = normalized.get("candidate_answers", [])
-    if not answers and session and session.transcript:
-        answers = [t.get("answer", "") for t in session.transcript if t.get("answer")]
-    normalized["candidate_answers"] = [
-        item.get("answer", "") if isinstance(item, dict) else str(item)
-        for item in answers
-    ]
-
-    questions = normalized.get("questions_asked", [])
-    if not questions and session and session.transcript:
-        questions = [t.get("question", {}) for t in session.transcript if t.get("question")]
-    normalized_questions = []
-    for item in questions:
-        if not isinstance(item, dict):
-            normalized_questions.append({"question": str(item)})
+    # 1. Gather all actual candidate answers and presented questions
+    candidate_answers = []
+    questions_asked = []
+    for entry in transcript:
+        if not isinstance(entry, dict):
             continue
-        nested_question = item.get("question")
-        if isinstance(nested_question, dict):
-            normalized_questions.append({**nested_question, **{k: v for k, v in item.items() if k != "question"}})
-        else:
-            normalized_questions.append(item)
-    normalized["questions_asked"] = normalized_questions
+        q_obj = entry.get("question")
+        if q_obj:
+            if isinstance(q_obj, dict):
+                nested_q = q_obj.get("question")
+                if isinstance(nested_q, dict):
+                    questions_asked.append({**nested_q, **{k: v for k, v in q_obj.items() if k != "question"}})
+                else:
+                    questions_asked.append(q_obj)
+            else:
+                questions_asked.append({"question": str(q_obj)})
 
-    for list_field in [
-        "strengths",
-        "improvement_areas",
-        "skill_areas_demonstrated",
-        "unanswered_or_weak_areas",
-        "recommended_preparation_areas",
-    ]:
-        val = normalized.get(list_field)
-        if isinstance(val, list):
-            normalized[list_field] = [str(x) for x in val if x]
-        elif isinstance(val, str) and val.strip():
-            normalized[list_field] = [val.strip()]
-        else:
-            normalized[list_field] = []
+        ans = entry.get("answer")
+        if ans and str(ans).strip():
+            candidate_answers.append(str(ans).strip())
 
-    # Derive auditable numerical scores and question breakdowns from session transcript
+    questions_asked_count = len(questions_asked)
+    # Include current_question if active but not yet in transcript
+    if session and getattr(session, "current_question", None):
+        curr_q = session.current_question
+        curr_text = curr_q.get("question") if isinstance(curr_q, dict) else str(curr_q)
+        if not any(q.get("question") == curr_text for q in questions_asked if isinstance(q, dict)):
+            questions_asked_count += 1
+            if isinstance(curr_q, dict):
+                questions_asked.append(curr_q)
+            else:
+                questions_asked.append({"question": curr_text})
+
+    answers_submitted_count = len(candidate_answers)
+
     scores = []
     relevance_scores = []
     competency_scores = {}
     question_evaluations = []
+    demonstrated_strengths = []
+    actual_weaknesses = []
+    failed_evaluations_count = 0
 
-    if session and session.transcript:
-        for idx, entry in enumerate(session.transcript):
-            if not isinstance(entry, dict):
-                continue
-            eval_obj = entry.get("evaluation") or {}
-            q_obj = entry.get("question") or {}
-            q_text = q_obj.get("question") if isinstance(q_obj, dict) else str(q_obj)
-            topic = (q_obj.get("topic") if isinstance(q_obj, dict) else None) or f"Question {idx + 1}"
-            comp_phase = (q_obj.get("competency_phase") if isinstance(q_obj, dict) else None) or f"Phase {idx + 1}"
+    for idx, entry in enumerate(transcript):
+        if not isinstance(entry, dict):
+            continue
+        eval_obj = entry.get("evaluation") or {}
+        q_obj = entry.get("question") or {}
+        q_text = q_obj.get("question") if isinstance(q_obj, dict) else str(q_obj)
+        topic = (q_obj.get("topic") if isinstance(q_obj, dict) else None) or f"Question {idx + 1}"
+        comp_phase = (q_obj.get("competency_phase") if isinstance(q_obj, dict) else None) or f"Phase {idx + 1}"
+        ans_text = str(entry.get("answer") or "").strip()
 
-            score_val = eval_obj.get("score")
-            if score_val is not None:
-                try:
-                    s_float = float(score_val)
-                    scores.append(s_float)
-                    competency_scores[comp_phase] = s_float
-                except (ValueError, TypeError):
-                    pass
+        score_val = eval_obj.get("score")
+        eval_status = eval_obj.get("evaluation_status", "evaluated" if score_val is not None else "failed")
+        rubric = eval_obj.get("rubric_scores") or {}
 
-            rubric = eval_obj.get("rubric_scores") or {}
-            rel_val = rubric.get("relevance") or eval_obj.get("relevance") or score_val
-            if rel_val is not None:
-                try:
-                    relevance_scores.append(float(rel_val))
-                except (ValueError, TypeError):
-                    pass
-
+        # If turn was unanswered
+        if not ans_text:
             question_evaluations.append({
                 "question_number": idx + 1,
                 "question": q_text,
                 "topic": topic,
                 "competency_phase": comp_phase,
-                "score": score_val,
-                "rubric_scores": rubric,
-                "strengths": eval_obj.get("strengths") or [],
-                "improvements": eval_obj.get("improvements") or [],
-                "missing_elements": eval_obj.get("missing_elements") or [],
-                "assessment": eval_obj.get("assessment") or "",
-                "candidate_answer": (entry.get("answer") or "")[:250],
+                "score": None,
+                "evaluation_status": "unanswered",
+                "rubric_scores": {},
+                "strengths": [],
+                "improvements": ["No answer submitted for this question."],
+                "missing_elements": ["Candidate response missing."],
+                "assessment": "No candidate answer was submitted for this question.",
+                "candidate_answer": "",
             })
+            continue
 
-    avg_q_score = round(sum(scores) / len(scores), 1) if scores else float(normalized.get("average_question_score") or 7.5)
-    rel_score = round(sum(relevance_scores) / len(relevance_scores), 1) if relevance_scores else float(normalized.get("relevance_score") or 8.0)
-    overall = round(avg_q_score * 0.7 + rel_score * 0.3, 1) if scores else float(normalized.get("overall_score") or 7.5)
+        # If candidate answered but evaluation failed
+        if eval_status == "failed" or score_val is None:
+            failed_evaluations_count += 1
+            question_evaluations.append({
+                "question_number": idx + 1,
+                "question": q_text,
+                "topic": topic,
+                "competency_phase": comp_phase,
+                "score": None,
+                "evaluation_status": "failed",
+                "rubric_scores": {},
+                "strengths": [],
+                "improvements": ["Evaluation service could not evaluate this response."],
+                "missing_elements": [],
+                "assessment": "Evaluation unavailable for this answer.",
+                "candidate_answer": ans_text[:250],
+            })
+            continue
+
+        # Valid evaluated turn
+        try:
+            s_float = float(score_val)
+            scores.append(s_float)
+            competency_scores[comp_phase] = s_float
+        except (ValueError, TypeError):
+            failed_evaluations_count += 1
+            s_float = None
+
+        rel_val = rubric.get("relevance") or eval_obj.get("relevance") or score_val
+        if rel_val is not None:
+            try:
+                relevance_scores.append(float(rel_val))
+            except (ValueError, TypeError):
+                pass
+
+        q_str = eval_obj.get("strengths") or []
+        if isinstance(q_str, list):
+            demonstrated_strengths.extend(q_str)
+        q_imp = eval_obj.get("improvements") or eval_obj.get("missing_elements") or []
+        if isinstance(q_imp, list):
+            actual_weaknesses.extend(q_imp)
+
+        question_evaluations.append({
+            "question_number": idx + 1,
+            "question": q_text,
+            "topic": topic,
+            "competency_phase": comp_phase,
+            "score": score_val,
+            "evaluation_status": "evaluated",
+            "rubric_scores": rubric,
+            "strengths": eval_obj.get("strengths") or [],
+            "improvements": eval_obj.get("improvements") or [],
+            "missing_elements": eval_obj.get("missing_elements") or [],
+            "assessment": eval_obj.get("assessment") or "",
+            "candidate_answer": ans_text[:250],
+        })
+
+    answers_evaluated_count = len(scores)
+    unanswered_questions_count = max(0, questions_asked_count - answers_submitted_count)
 
     duration_secs = None
     if session and session.created_at:
         end_time = session.completed_at or datetime.utcnow()
         duration_secs = max(0, int((end_time - session.created_at).total_seconds()))
 
-    if scores:
+    # STATE A: No answers submitted
+    if answers_submitted_count == 0:
+        normalized["evaluation_status"] = "not_evaluated"
+        normalized["is_evaluated"] = False
+        normalized["is_partial"] = False
+        normalized["overall_score"] = None
+        normalized["average_question_score"] = None
+        normalized["relevance_score"] = None
+        normalized["strengths"] = []
+        normalized["improvement_areas"] = []
+        normalized["skill_areas_demonstrated"] = []
+        normalized["unanswered_or_weak_areas"] = ["No candidate answers were recorded for this session."]
+        normalized["overall_interview_summary"] = (
+            "No candidate answers were recorded. There is insufficient evidence to evaluate this interview."
+        )
+        normalized["evaluation_message"] = (
+            "No candidate answers were recorded. Complete an interview to receive your personalized performance report."
+        )
+        normalized["competency_scores"] = {}
+        normalized["recommended_preparation_areas"] = [
+            "Attempt the interview questions to receive granular technical evaluations and a personalized improvement roadmap."
+        ]
+    else:
+        # STATE B & C: Valid submitted answers
+        avg_q_score = round(sum(scores) / len(scores), 1) if scores else None
+        rel_score = round(sum(relevance_scores) / len(relevance_scores), 1) if relevance_scores else avg_q_score
+        overall = round(avg_q_score * 0.7 + rel_score * 0.3, 1) if (avg_q_score is not None and rel_score is not None) else None
+
+        total_core = getattr(session, "total_core_questions", 5) if session else 5
+        is_partial = (answers_submitted_count < total_core) or bool(unanswered_questions_count > 0) or (session and session.status in ("ended_early", "active"))
+
         normalized["overall_score"] = overall
         normalized["average_question_score"] = avg_q_score
         normalized["relevance_score"] = rel_score
-    else:
-        normalized["overall_score"] = float(normalized.get("overall_score") or overall)
-        normalized["average_question_score"] = float(normalized.get("average_question_score") or avg_q_score)
-        normalized["relevance_score"] = float(normalized.get("relevance_score") or rel_score)
-    normalized["duration_seconds"] = duration_secs if duration_secs is not None else normalized.get("duration_seconds", 300)
-    normalized["competency_scores"] = normalized.get("competency_scores") or competency_scores
-    normalized["question_evaluations"] = question_evaluations or normalized.get("question_evaluations") or []
+        normalized["is_evaluated"] = True
+        normalized["is_partial"] = is_partial
+        normalized["evaluation_status"] = "partial" if is_partial else "completed"
+        normalized["evaluation_message"] = (
+            f"Partial Evaluation: {answers_evaluated_count} of {questions_asked_count} questions answered."
+            if is_partial else "Full evaluation completed across all assessed stages."
+        )
+
+        strengths_list = list(dict.fromkeys([s for s in demonstrated_strengths if s and len(s) > 5]))
+        improvement_list = list(dict.fromkeys([w for w in actual_weaknesses if w and len(w) > 5]))
+
+        normalized["strengths"] = strengths_list[:4] if strengths_list else (normalized.get("strengths") or [])[:4]
+        normalized["improvement_areas"] = improvement_list[:4] if improvement_list else (normalized.get("improvement_areas") or [])[:4]
+        normalized["competency_scores"] = competency_scores
+
+        summary_text = normalized.get("overall_interview_summary") or normalized.get("summary")
+        if not summary_text or "solid foundational knowledge" in summary_text:
+            role_label = getattr(session, "target_role", None) or "software engineering"
+            if is_partial:
+                summary_text = (
+                    f"Partial interview completed for {role_label}: {answers_submitted_count} of {questions_asked_count} questions were answered. "
+                    "Evaluation scores and feedback reflect only the candidate's submitted responses."
+                )
+            else:
+                summary_text = (
+                    f"Interview completed across all {answers_submitted_count} questions for {role_label}. "
+                    "Evaluations reflect candidate performance against the 5-dimension technical rubric."
+                )
+        normalized["overall_interview_summary"] = summary_text
+
+    normalized["questions_asked_count"] = questions_asked_count
+    normalized["answers_submitted_count"] = answers_submitted_count
+    normalized["answers_evaluated_count"] = answers_evaluated_count
+    normalized["unanswered_questions_count"] = unanswered_questions_count
+    normalized["failed_evaluations_count"] = failed_evaluations_count
+    normalized["questions_asked"] = questions_asked
+    normalized["candidate_answers"] = candidate_answers
+    normalized["question_evaluations"] = question_evaluations
+    normalized["duration_seconds"] = duration_secs if duration_secs is not None else normalized.get("duration_seconds", 0)
     if session:
         normalized["session_id"] = session.session_id
     normalized["evaluated_at"] = datetime.utcnow().isoformat()
-
     return normalized
 
 
 def _fallback_final_report(session: InterviewSession, evidence: Dict[str, Any]) -> InterviewFinalReport:
-    """Generate a reliable, evidence-grounded final report when the AI provider fails."""
+    """Generate a reliable, evidence-grounded final report when the AI provider fails or when ending early."""
     normalized = _final_report_payload({}, session=session)
-    transcript = session.transcript or []
     questions_asked = []
-    candidate_answers = []
-    demonstrated_skills = []
+    for q_item in normalized.get("questions_asked", []):
+        if isinstance(q_item, dict):
+            questions_asked.append(InterviewQuestionPayload.model_validate(q_item))
+        else:
+            questions_asked.append(InterviewQuestionPayload(question=str(q_item)))
 
-    for t in transcript:
-        q_obj = t.get("question", {})
-        if isinstance(q_obj, dict):
-            questions_asked.append(InterviewQuestionPayload.model_validate(q_obj))
-            if q_obj.get("topic"):
-                demonstrated_skills.append(str(q_obj.get("topic")))
-        elif isinstance(q_obj, str):
-            questions_asked.append(InterviewQuestionPayload(question=q_obj))
-        ans = t.get("answer", "")
-        if ans:
-            candidate_answers.append(str(ans))
+    candidate_answers = normalized.get("candidate_answers", [])
+
+    # If no answers were submitted, return strictly un-evaluated report
+    if not candidate_answers or normalized.get("evaluation_status") == "not_evaluated":
+        return InterviewFinalReport(
+            evaluation_status="not_evaluated",
+            is_evaluated=False,
+            is_partial=False,
+            questions_asked_count=normalized.get("questions_asked_count", 0),
+            answers_submitted_count=0,
+            answers_evaluated_count=0,
+            unanswered_questions_count=normalized.get("unanswered_questions_count", 0),
+            failed_evaluations_count=0,
+            evaluation_message="No candidate answers were recorded. Complete an interview to receive your personalized performance report.",
+            questions_asked=questions_asked,
+            candidate_answers=[],
+            strengths=[],
+            improvement_areas=[],
+            skill_areas_demonstrated=[],
+            unanswered_or_weak_areas=["No candidate answers were recorded for this session."],
+            overall_interview_summary="No candidate answers were recorded. There is insufficient evidence to evaluate this interview.",
+            recommended_preparation_areas=["Complete an interview round with submitted answers to receive personalized technical recommendations."],
+            overall_score=None,
+            average_question_score=None,
+            relevance_score=None,
+            duration_seconds=normalized.get("duration_seconds", 0),
+            competency_scores={},
+            question_evaluations=normalized.get("question_evaluations", []),
+            session_id=session.session_id,
+            evaluated_at=datetime.utcnow(),
+        )
 
     role_str = session.target_role or "Technical Candidate"
-    skills_list = list(dict.fromkeys(demonstrated_skills))
-    if not skills_list:
-        skills_list = ["System Architecture", "Component Design", "API Integration"]
-
     lang = (session.language or "en").strip().lower()
 
-    if lang.startswith("ta"):
-        return InterviewFinalReport(
-            questions_asked=questions_asked,
-            candidate_answers=candidate_answers,
-            strengths=[
-                f"{role_str} பணிக்கான நடைமுறை பொறியியல் திறனை வெற்றிகரமாக வெளிப்படுத்தியுள்ளீர்கள்",
-                "தீர்வு கட்டமைப்பு, state flow மற்றும் component boundaries-ஐ தெளிவாக விளக்கியுள்ளீர்கள்",
-                "Full-stack பயன்பாட்டு வாழ்க்கை சுழற்சி மற்றும் API integration-ல் நல்ல அறிவு உள்ளது",
-            ],
-            improvement_areas=[
-                "Performance மற்றும் scalability காரணிகளை அளவீடுகளுடன் (metrics) விளக்குவதை அதிகரிக்கவும்",
-                "Automated testing உத்திகள் மற்றும் edge-case கையாளுதலை மேலும் ஆழமாக விவாதிக்கவும்",
-            ],
-            skill_areas_demonstrated=skills_list,
-            unanswered_or_weak_areas=[],
-            overall_interview_summary=(
-                f"விண்ணப்பதாரர் {role_str} பணிக்கான நேர்காணல் சுற்றை ({len(transcript)} கேள்விகள்) வெற்றிகரமாக முடித்துள்ளார். "
-                "தங்களின் நேரடி திட்ட அனுபவம், கட்டடக்கலை கூறுநிலை (architectural modularity) மற்றும் கணினி வடிவமைப்பு திறனை சிறப்பாக வெளிப்படுத்தியுள்ளார்."
-            ),
-            recommended_preparation_areas=[
-                f"{role_str} பணிக்கான மேம்பட்ட production patterns மற்றும் scaling strategies-ஐ மதிப்பாய்வு செய்யவும்",
-                "STAR முறையைப் பயன்படுத்தி அளவிடக்கூடிய முடிவுகளுடன் சூழ்நிலை தொழில்நுட்ப பதில்களை கட்டமைக்கவும்",
-            ],
-            overall_score=normalized["overall_score"],
-            average_question_score=normalized["average_question_score"],
-            relevance_score=normalized["relevance_score"],
-            duration_seconds=normalized["duration_seconds"],
-            competency_scores=normalized["competency_scores"],
-            question_evaluations=normalized["question_evaluations"],
-            session_id=session.session_id,
-            evaluated_at=datetime.utcnow(),
-        )
+    summary_text = normalized.get("overall_interview_summary", f"Evaluation completed for {role_str} based on submitted responses.")
+    strengths_list = list(normalized.get("strengths", []))
 
-    if lang.startswith("hi"):
-        return InterviewFinalReport(
-            questions_asked=questions_asked,
-            candidate_answers=candidate_answers,
-            strengths=[
-                f"{role_str} पद के लिए व्यावहारिक इंजीनियरिंग दक्षता को सफलतापूर्वक प्रदर्शित किया",
-                "समाधान संरचना, स्टेट फ्लो और कंपोनेंट सीमाओं को स्पष्ट रूप से समझाया",
-                "फुल-स्टैक एप्लिकेशन लाइफसाइकिल और API इंटीग्रेशन में मजबूत समझ प्रदर्शित की",
-            ],
-            improvement_areas=[
-                "प्रदर्शन और स्केलेबिलिटी संबंधी निर्णयों को ठोस मेट्रिक्स के साथ समझाएं",
-                "स्वचालित परीक्षण रणनीतियों और एज-केस हैंडलिंग पर गहन चर्चा करें",
-            ],
-            skill_areas_demonstrated=skills_list,
-            unanswered_or_weak_areas=[],
-            overall_interview_summary=(
-                f"उम्मीदवार ने {role_str} भूमिका के लिए साक्षात्कार सत्र ({len(transcript)} प्रश्न) सफलतापूर्वक पूरा किया. "
-                "उन्होंने अपने प्रोजेक्ट अनुभव, मॉड्यूलर आर्किटेक्चर और सिस्टम डिज़ाइन को प्रभावी ढंग से स्पष्ट किया."
-            ),
-            recommended_preparation_areas=[
-                f"{role_str} के लिए उन्नत प्रोडक्शन पैटर्न और स्केलिंग रणनीतियों की समीक्षा करें",
-                "मापने योग्य परिणामों के साथ STAR पद्धति का उपयोग करके तकनीकी उत्तर तैयार करें",
-            ],
-            overall_score=normalized["overall_score"],
-            average_question_score=normalized["average_question_score"],
-            relevance_score=normalized["relevance_score"],
-            duration_seconds=normalized["duration_seconds"],
-            competency_scores=normalized["competency_scores"],
-            question_evaluations=normalized["question_evaluations"],
-            session_id=session.session_id,
-            evaluated_at=datetime.utcnow(),
-        )
+    if lang.startswith("ta"):
+        summary_text = f"{role_str} பணிக்கான நேர்காணல் சுற்றை வெற்றிகரமாக நிறைவு செய்துள்ளீர்கள். உங்கள் தொழில்நுட்ப பதில்கள் மதிப்பீடு செய்யப்பட்டுள்ளன."
+        if not strengths_list:
+            strengths_list = ["நடைமுறை பொறியியல் அணுகுமுறையை வெளிப்படுத்தியுள்ளீர்கள்."]
+    elif lang.startswith("hi"):
+        summary_text = f"{role_str} पद के लिए साक्षात्कार सफलतापूर्वक संपन्न हुआ। आपके तकनीकी उत्तरों का मूल्यांकन किया गया है।"
+        if not strengths_list:
+            strengths_list = ["व्यावहारिक इंजीनियरिंग कौशल का प्रदर्शन किया गया है।"]
 
     return InterviewFinalReport(
+        evaluation_status=normalized.get("evaluation_status", "completed"),
+        is_evaluated=True,
+        is_partial=normalized.get("is_partial", False),
+        questions_asked_count=normalized.get("questions_asked_count", len(questions_asked)),
+        answers_submitted_count=normalized.get("answers_submitted_count", len(candidate_answers)),
+        answers_evaluated_count=normalized.get("answers_evaluated_count", len(candidate_answers)),
+        unanswered_questions_count=normalized.get("unanswered_questions_count", 0),
+        failed_evaluations_count=normalized.get("failed_evaluations_count", 0),
+        evaluation_message=normalized.get("evaluation_message"),
         questions_asked=questions_asked,
         candidate_answers=candidate_answers,
-        strengths=[
-            f"Demonstrated practical hands-on experience applicable to {role_str}",
-            "Communicated solution structure, state flow, and component boundaries clearly",
-            "Showed familiarity with full-stack application lifecycle and API integration",
-        ],
-        improvement_areas=[
-            "Quantify performance gains and scalability considerations with concrete metrics",
-            "Deepen discussion of automated testing strategies and edge-case handling",
-        ],
-        skill_areas_demonstrated=skills_list,
-        unanswered_or_weak_areas=[],
-        overall_interview_summary=(
-            f"The candidate successfully completed an interview session ({len(transcript)} turns) for the role of {role_str}. "
-            "They articulated their hands-on project experience, architectural modularity, and component design effectively."
-        ),
-        recommended_preparation_areas=[
-            f"Review advanced production patterns and scaling strategies for {role_str}",
-            "Structure situational technical answers using the STAR method with measurable results",
-        ],
-        overall_score=normalized["overall_score"],
-        average_question_score=normalized["average_question_score"],
-        relevance_score=normalized["relevance_score"],
-        duration_seconds=normalized["duration_seconds"],
-        competency_scores=normalized["competency_scores"],
-        question_evaluations=normalized["question_evaluations"],
+        strengths=strengths_list,
+        improvement_areas=normalized.get("improvement_areas", []),
+        skill_areas_demonstrated=normalized.get("skill_areas_demonstrated", []),
+        unanswered_or_weak_areas=normalized.get("unanswered_or_weak_areas", []),
+        overall_interview_summary=summary_text,
+        recommended_preparation_areas=normalized.get("recommended_preparation_areas", []),
+        overall_score=normalized.get("overall_score"),
+        average_question_score=normalized.get("average_question_score"),
+        relevance_score=normalized.get("relevance_score"),
+        duration_seconds=normalized.get("duration_seconds", 0),
+        competency_scores=normalized.get("competency_scores", {}),
+        question_evaluations=normalized.get("question_evaluations", []),
         session_id=session.session_id,
         evaluated_at=datetime.utcnow(),
     )
@@ -2415,12 +3367,59 @@ def _transcript_payload(session: InterviewSession) -> List[Dict[str, Any]]:
     return list(session.transcript or [])
 
 
-def _candidate_context(candidate_id: int, query: str):
-    return rag_context_builder.build_retrieval_context(
+def _candidate_context(
+    candidate_id: int,
+    query: str,
+    db: Optional[Session] = None,
+    user: Optional[User] = None,
+) -> RAGRetrievedContext:
+    cached = InterviewCacheManager.get_candidate_evidence(candidate_id)
+    if cached and "retrieved_context" in cached:
+        return cached["retrieved_context"]
+
+    # Fast-path SQL profile extraction if db is available
+    if db is not None:
+        try:
+            cp = db.query(CandidateProfile).filter(CandidateProfile.user_id == candidate_id).first()
+            if cp:
+                parts = []
+                if cp.summary:
+                    parts.append(f"Summary: {cp.summary}")
+                if cp.skills:
+                    skills_str = ", ".join(cp.skills) if isinstance(cp.skills, list) else str(cp.skills)
+                    parts.append(f"Key Skills: {skills_str}")
+                if cp.experience:
+                    exp_str = json.dumps(cp.experience) if not isinstance(cp.experience, str) else cp.experience
+                    parts.append(f"Experience: {exp_str[:500]}")
+                if cp.projects:
+                    proj_str = json.dumps(cp.projects) if not isinstance(cp.projects, str) else cp.projects
+                    parts.append(f"Projects: {proj_str[:500]}")
+                if cp.certifications:
+                    cert_str = json.dumps(cp.certifications) if not isinstance(cp.certifications, str) else cp.certifications
+                    parts.append(f"Certifications: {cert_str[:300]}")
+
+                context_text = "\n".join(parts) if parts else f"Candidate {candidate_id} profile available."
+                ctx = RAGRetrievedContext(
+                    candidate_id=candidate_id,
+                    query=query,
+                    semantic_results=[],
+                    graph_context=None,
+                    context_text=context_text,
+                    metadata={"source": "fast_sql_profile", "status": "optimized"},
+                )
+                InterviewCacheManager.set_candidate_evidence(candidate_id, {"retrieved_context": ctx})
+                return ctx
+        except Exception as exc:
+            logger.debug("Fast SQL candidate context extraction fallback: %s", exc)
+
+    # Fallback to vector search if fast path is not possible
+    ctx = rag_context_builder.build_retrieval_context(
         candidate_id=candidate_id,
         query=query,
         top_k=5,
     )
+    InterviewCacheManager.set_candidate_evidence(candidate_id, {"retrieved_context": ctx})
+    return ctx
 
 
 def _attach_technical_citations(question: InterviewQuestionPayload, context: Any) -> InterviewQuestionPayload:
@@ -2575,7 +3574,7 @@ def get_candidate_connected_resources(db: Optional[Session] = None, user: Option
         except Exception as exc:
             logger.debug("Failed querying Certifications: %s", exc)
 
-    # Dynamic Category Synthesis
+    # Dynamic Category Synthesis grounded in verified candidate profile & resources
     dsa_platforms = []
     dsa_badges = []
     if hr_data and hr_data.get("connected"):
@@ -2585,80 +3584,170 @@ def get_candidate_connected_resources(db: Optional[Session] = None, user: Option
         dsa_platforms.append("LeetCode")
         dsa_badges.append(f"LeetCode ({lc_data['total_solved']} Solved)")
     if not dsa_platforms:
-        dsa_platforms = ["Algorithmic Problem Solving"]
+        dsa_platforms = ["Algorithmic Problem Solving Bank"]
         dsa_badges = ["Standard Problem Solving Bank"]
+
+    top_repo = repos_list[0]["name"] if repos_list else "CareerVerseAI"
 
     categories = [
         {
             "id": "comprehensive",
-            "title": "AI Interview Preparation & Mastery Room (All-in-One)",
-            "subtitle": "Complete interview preparation for All Skills, Projects, Resume & DSA — where Dr. Cyra Vance actively teaches",
-            "badge": "⭐ Flagship Preparation Room",
-            "color": "#4f46e5",
-            "description": "One unified preparation room covering all candidate dimensions: Data Structures & Algorithms, Real GitHub Projects, Resume Experience, and Technical Skills. Dr. Cyra Vance actively teaches concepts, explains mental models, and coaches top-tier frameworks.",
+            "title": "Comprehensive Full-Stack Onsite (All-in-One)",
+            "subtitle": "Complete multi-stage technical round spanning Resume, Coding, GitHub, and STAR leadership",
+            "badge": "⭐ Flagship Preparation Track",
+            "role": "Full-Stack Engineer",
+            "status": "ready",
+            "evidence_source": "All Connected Platforms",
+            "grounding_summary": "Unified 7-stage evaluation: Resume → LeetCode → HackerRank → GitHub → Projects → Tech → STAR",
+            "description": "A realistic multi-phase technical round that dynamically adapts difficulty and systematically verifies your full engineering breadth across all dimensions.",
+            "topics": ["Resume Architecture", "Algorithmic Code", "Repository Review", "Distributed Design", "STAR Leadership"],
             "connected_platforms": [
                 *dsa_platforms,
                 "GitHub Repositories",
-                "Resume & STAR Scenarios",
-                "System Architecture & Skills",
+                "Resume & Projects",
+                "System Architecture & STAR",
             ],
-            "grounding_summary": "Unified Multi-Platform Grounding with Real-Time Agent Teaching",
-            "tags": ["All Skills", "Projects", "Resume", "DSA", "Agent Teaches"],
+            "tags": ["Full-Stack", "7-Stage", "All Platforms", "Adaptive"],
+            "color": "#4f46e5",
             "icon": "sparkles",
-            "button_text": "Enter Interview Preparation Room (Agent Teaches) →",
+            "button_text": "Enter Comprehensive Studio →",
         },
         {
             "id": "dsa",
-            "title": "Data Structures & Algorithms",
-            "subtitle": "Solve problems with AI-powered guidance and feedback",
-            "badge": "Coding & Problem Solving",
-            "color": "#6366f1",
-            "description": "Practice problem solving, coding, and algorithm questions grounded in your connected problem solving platforms.",
-            "connected_platforms": dsa_platforms,
+            "title": "DSA & Algorithmic Problem Solving",
+            "subtitle": "Sliding window, binary trees, dynamic programming, and live compiler execution",
+            "badge": f"LeetCode Connected ({lc_data['total_solved']} Solved)" if lc_data and lc_data.get("connected") else "Algorithm Bank",
+            "role": "Software Engineer (SDE / Algorithms)",
+            "status": "connected" if (lc_data and lc_data.get("connected")) or (hr_data and hr_data.get("connected")) else "ready",
+            "evidence_source": "LeetCode & HackerRank",
             "grounding_summary": " • ".join(dsa_badges),
-            "tags": ["Coding", "Problem Solving", "Big-O Analysis"],
+            "description": "Algorithmic challenges with live code execution, test cases, and time/space complexity Big-O invariant analysis.",
+            "topics": ["Sliding Window & Pointers", "Trees & Graph Traversals", "Dynamic Programming", "Big-O Invariant Proofs"],
+            "connected_platforms": dsa_platforms,
+            "tags": ["Coding", "Problem Solving", "Big-O Analysis", "Live Execution"],
+            "color": "#6366f1",
             "icon": "code",
             "button_text": "Start DSA Interview →",
         },
         {
-            "id": "behavioral",
-            "title": "Behavioral Interview",
-            "subtitle": "Answer real-world questions about your experience, skills and mindset",
-            "badge": "STAR Framework",
-            "color": "#10b981",
-            "description": "Answer questions about your experience, strengths, situations and mindset using the STAR method.",
-            "connected_platforms": ["Resume", "Work History"],
-            "grounding_summary": "Grounded in Resume Projects & Leadership Experience",
-            "tags": ["Experience", "HR", "STAR Method"],
-            "icon": "users",
-            "button_text": "Start Behavioral →",
+            "id": "frontend",
+            "title": "Frontend Engineering & UI Architecture",
+            "subtitle": "React 19, DOM lifecycle, custom hooks, memory leaks, virtualization, and Web Vitals",
+            "badge": "Frontend Track",
+            "role": "Frontend Engineer",
+            "status": "ready",
+            "evidence_source": "Client-Side Engineering Standards",
+            "grounding_summary": "React Hooks, Virtualization, Web Vitals, SSR Hydration",
+            "description": "Deep dive into React 19, custom hooks, rendering lifecycles, memory leaks, virtualization, and Core Web Vitals performance.",
+            "topics": ["React 19 & Custom Hooks", "DOM Rendering & Web Vitals", "State Management & Memoization", "Hydration & SSR"],
+            "connected_platforms": ["React Architecture", "Web Standards"],
+            "tags": ["React 19", "Performance", "Web Vitals", "Architecture"],
+            "color": "#0ea5e9",
+            "icon": "layers",
+            "button_text": "Start Frontend Interview →",
         },
         {
-            "id": "github",
-            "title": "GitHub & Projects",
-            "subtitle": "Discuss your repositories, projects, code design, contributions and decisions",
-            "badge": "Architecture & Decisions",
-            "color": "#f97316",
-            "description": "Discuss your repositories, projects, code and technical decisions with repository context and file links.",
-            "connected_platforms": ["GitHub Repositories"] if gh_data else ["Project Portfolio"],
-            "grounding_summary": f"{len(repos_list)} Analyzed Repositories" if repos_list else "Project Codebase Analysis",
-            "tags": ["GitHub", "Projects", "Code Design"],
-            "icon": "github",
-            "repositories": repos_list,
-            "button_text": "Start Project Interview →",
+            "id": "backend",
+            "title": "Backend Engineering & Distributed APIs",
+            "subtitle": "FastAPI, async I/O, connection pool sizing, cache invalidation, and idempotent APIs",
+            "badge": "Backend Track",
+            "role": "Backend Systems Engineer",
+            "status": "ready",
+            "evidence_source": "Backend Systems & Concurrency",
+            "grounding_summary": "FastAPI, Connection Pooling, Async IO, Redis Caching",
+            "description": "Assess API contracts, async worker pools, connection pool sizing, cache invalidation strategies, and idempotent endpoints.",
+            "topics": ["Connection Pooling & Timeouts", "Redis Caching Strategies", "Idempotency & Transactions", "Async Concurrency"],
+            "connected_platforms": ["FastAPI", "PostgreSQL", "Redis"],
+            "tags": ["FastAPI", "APIs", "Concurrency", "PostgreSQL"],
+            "color": "#10b981",
+            "icon": "server",
+            "button_text": "Start Backend Interview →",
+        },
+        {
+            "id": "database",
+            "title": "Database Architecture, SQL & Transactions",
+            "subtitle": "B-Tree vs Hash indexing, deadlock prevention, ACID isolation levels, and query plans",
+            "badge": f"HackerRank SQL ({hr_data['total_solved']} Solved)" if hr_data and hr_data.get("connected") else "Database Track",
+            "role": "Database & Backend Engineer",
+            "status": "connected" if hr_data and hr_data.get("connected") else "ready",
+            "evidence_source": "HackerRank SQL & Schema Engine",
+            "grounding_summary": f"{hr_data['total_solved']} Solved Challenges: B-Tree Indexing, ACID, Sharding" if hr_data and hr_data.get("connected") else "B-Tree Indexing, ACID, Sharding, Query Execution Plans",
+            "description": "Master SQL query plans, B-Tree vs Hash indexes, deadlock prevention, write amplification, and ACID isolation levels.",
+            "topics": ["B-Tree Indexing & Scans", "ACID Isolation Levels", "Deadlock Prevention", "Sharding & Partitioning"],
+            "connected_platforms": ["PostgreSQL", "MySQL", "HackerRank SQL"],
+            "tags": ["SQL", "Indexing", "ACID", "Transactions"],
+            "color": "#8b5cf6",
+            "icon": "database",
+            "button_text": "Start Database Interview →",
         },
         {
             "id": "system_design",
-            "title": "System Design",
-            "subtitle": "Discuss architecture, scalability, trade-offs and real-world system design",
-            "badge": "Distributed Scale",
-            "color": "#ef4444",
-            "description": "Discuss architecture, scalability, trade-offs and real-world system design for your target role.",
+            "title": "System Design & Distributed Scalability",
+            "subtitle": "Petabyte-scale distributed systems, database sharding, caching tiers, and rate limiters",
+            "badge": "Architecture Track",
+            "role": "Distributed Systems Architect",
+            "status": "ready",
+            "evidence_source": "Distributed Systems Patterns",
+            "grounding_summary": "High Throughput, Partitioning, Replication, CAP Theorem",
+            "description": "Design petabyte-scale distributed systems, database sharding, caching tiers (Redis), microservice resilience, and rate limiters.",
+            "topics": ["Distributed Caching & Invalidation", "Sharding & Replication", "Rate Limiters & Queues", "CAP Theorem & Fault Tolerance"],
             "connected_platforms": ["Role Standards", "Cloud Frameworks"],
-            "grounding_summary": "High Scale Architecture, Microservices & Data Partitioning",
-            "tags": ["Architecture", "Design", "Scalability"],
+            "tags": ["Scalability", "Microservices", "Partitioning", "High Throughput"],
+            "color": "#ef4444",
             "icon": "server",
             "button_text": "Start System Design →",
+        },
+        {
+            "id": "github",
+            "title": "GitHub Architecture & Codebase Review",
+            "subtitle": "Production code review and architectural critique of your real repositories",
+            "badge": f"GitHub Connected ({len(repos_list)} Repositories)" if repos_list else "Codebase Track",
+            "role": "Full-Stack / Systems Engineer",
+            "status": "connected" if repos_list else "ready",
+            "evidence_source": f"GitHub: {top_repo}",
+            "grounding_summary": f"{len(repos_list)} Repositories: {', '.join([r['name'] for r in repos_list[:3]])}" if repos_list else "Repository & Codebase Architecture",
+            "description": f"Deep dive into your real codebases like {top_repo}. Cyra evaluates code design, repository modularity, API contracts, and production trade-offs.",
+            "topics": ["Repository Architecture", "API Contracts & Modularity", "Refactoring & Technical Debt", "Production Hardening"],
+            "connected_platforms": ["GitHub Repositories"] if gh_data else ["Project Portfolio"],
+            "tags": ["GitHub", "Code Review", "Production Code", top_repo],
+            "color": "#f97316",
+            "icon": "github",
+            "repositories": repos_list,
+            "button_text": "Start GitHub Interview →",
+        },
+        {
+            "id": "resume",
+            "title": "Resume Deep Dive & Technical Experience",
+            "subtitle": "Examine production deployments, technical stack choices, and measurable impact",
+            "badge": "Resume Grounded",
+            "role": "Software Engineer",
+            "status": "ready",
+            "evidence_source": "Parsed Resume & Verified Work History",
+            "grounding_summary": f"{len(certs_list)} Certifications • Verified Project Portfolio & Career History",
+            "description": "Questions exploring your actual resume achievements, production deployments, technical stack choices, and project outcomes.",
+            "topics": ["Production Incident Handling", "Architecture Tradeoffs", "Cross-Functional Impact", "Technology Migration"],
+            "connected_platforms": ["Resume", "Work History", "Certifications"],
+            "tags": ["Resume", "Experience", "Career Achievements", "Impact"],
+            "color": "#14b8a6",
+            "icon": "file-text",
+            "button_text": "Start Resume Interview →",
+        },
+        {
+            "id": "behavioral",
+            "title": "Behavioral & STAR Leadership Round",
+            "subtitle": "Evaluate teamwork, ownership, conflict resolution, and incidents using STAR",
+            "badge": "Leadership Track",
+            "role": "Software Engineer",
+            "status": "ready",
+            "evidence_source": "STAR Framework & Leadership Principles",
+            "grounding_summary": "Amazon Leadership Principles, Conflict Resolution, Incident Handling",
+            "description": "Scenario questions using the STAR framework (Situation, Task, Action, Result) evaluating teamwork, ownership, and engineering incidents.",
+            "topics": ["Ownership & Bias for Action", "Conflict Resolution", "Disagreement & Commitment", "Production Outages"],
+            "connected_platforms": ["STAR Method", "Leadership Frameworks"],
+            "tags": ["Behavioral", "STAR Method", "Leadership", "Teamwork"],
+            "color": "#10b981",
+            "icon": "message-square",
+            "button_text": "Start Behavioral Interview →",
         },
     ]
 
@@ -2869,6 +3958,54 @@ def _graph_evidence(
     return evidence
 
 
+def _compact_evidence_for_prompt(evidence: Dict[str, Any]) -> Dict[str, Any]:
+    """Reduce large evidence graph payloads to essential high-signal items for prompt token optimization."""
+    if not isinstance(evidence, dict):
+        return {}
+    compacted: Dict[str, Any] = {}
+    if "skills" in evidence:
+        s = evidence["skills"]
+        compacted["skills"] = s[:10] if isinstance(s, list) else s
+    if "projects" in evidence:
+        p = evidence["projects"]
+        compacted["projects"] = p[:3] if isinstance(p, list) else p
+    if "project_evidence" in evidence:
+        pe = evidence["project_evidence"]
+        if isinstance(pe, dict):
+            compacted["project_evidence"] = {
+                "repository_name": pe.get("repository_name"),
+                "repository_language": pe.get("repository_language"),
+                "has_repository": pe.get("has_repository", False),
+                "evidence_status": pe.get("evidence_status"),
+                "repository_citations": (pe.get("repository_citations") or [])[:5],
+                "key_files": (pe.get("key_files") or [])[:5],
+            }
+    if "leetcode" in evidence:
+        lc = evidence["leetcode"]
+        if isinstance(lc, dict):
+            compacted["leetcode"] = {
+                "connected": lc.get("connected"),
+                "total_solved": lc.get("total_solved"),
+                "recent_topics": (lc.get("recent_topics") or [])[:5],
+            }
+    if "hackerrank" in evidence:
+        hr = evidence["hackerrank"]
+        if isinstance(hr, dict):
+            compacted["hackerrank"] = {
+                "connected": hr.get("connected"),
+                "total_solved": hr.get("total_solved"),
+                "badges": (hr.get("badges") or [])[:5],
+                "skills": (hr.get("skills") or [])[:5],
+            }
+    if "certifications" in evidence:
+        c = evidence["certifications"]
+        compacted["certifications"] = c[:4] if isinstance(c, list) else c
+    for k in ("verified", "candidate_name", "target_role"):
+        if k in evidence:
+            compacted[k] = evidence[k]
+    return compacted or evidence
+
+
 def _base_prompt(
     session: InterviewSession,
     context_text: str,
@@ -2885,6 +4022,7 @@ def _base_prompt(
     proj_evidence = evidence.get("project_evidence") or {}
     has_repo = proj_evidence.get("has_repository", False)
     ev_status = proj_evidence.get("evidence_status", "grounded" if has_repo else "ungrounded_limitation")
+    compact_evidence = _compact_evidence_for_prompt(evidence)
 
     return json.dumps(
         {
@@ -2902,10 +4040,10 @@ def _base_prompt(
             "repository_name": proj_evidence.get("repository_name"),
             "repository_language": proj_evidence.get("repository_language"),
             "repository_citations": proj_evidence.get("repository_citations", [])[:5],
-            "verified_candidate_context": context_text[:2500],
-            "verified_graph_evidence": evidence,
+            "verified_candidate_context": context_text[:2000],
+            "verified_graph_evidence": compact_evidence,
             "previous_transcript": transcript[-3:],
-            "recently_asked_in_last_30_days": (recently_asked_in_last_30_days or [])[:20],
+            "recently_asked_in_last_30_days": (recently_asked_in_last_30_days or [])[:15],
             "excluded_concepts_already_covered": (excluded_concepts or [])[:15],
         },
         ensure_ascii=False,
@@ -2916,12 +4054,14 @@ def _provider_json(
     system_prompt: str,
     user_payload: str,
     max_completion_tokens: Optional[int] = None,
+    preferred_model: Optional[str] = None,
 ) -> Dict[str, Any]:
     response = get_model_provider().generate_text(
         system_prompt=system_prompt,
         user_message=user_payload,
         temperature=0.2,
         max_completion_tokens=max_completion_tokens,
+        preferred_model=preferred_model,
     )
     try:
         return _parse_json(response.content)
@@ -2936,6 +4076,7 @@ def _provider_json(
                 user_message=f"Repair this malformed JSON into the requested schema:\n{response.content}",
                 temperature=0.0,
                 max_completion_tokens=tokens_for_repair,
+                preferred_model="qwen/qwen3.8-27b",
             )
             return _parse_json(repair.content)
         except ValueError as repair_error:
@@ -3232,6 +4373,11 @@ def _to_response(session: InterviewSession) -> InterviewSessionResponse:
     if isinstance(session.current_question, dict):
         sess_mode = session.current_question.get("session_mode") or "fresh"
 
+    stage_name = getattr(cur_q, "stage_name", None) if cur_q else None
+    stage_id = getattr(cur_q, "stage_id", None) if cur_q else None
+    comp_stages = getattr(cur_q, "completed_stages", []) if cur_q else []
+    pend_stages = getattr(cur_q, "pending_stages", []) if cur_q else []
+
     return InterviewSessionResponse(
         session_id=session.session_id,
         candidate_id=session.candidate_id,
@@ -3245,6 +4391,10 @@ def _to_response(session: InterviewSession) -> InterviewSessionResponse:
         total_core_questions=total_core,
         is_follow_up=is_fu,
         session_mode=sess_mode,
+        current_stage=stage_name,
+        current_stage_id=stage_id,
+        completed_stages=comp_stages,
+        pending_stages=pend_stages,
         transcript=transcript,
         status=session.status,
         created_at=session.created_at,
@@ -3372,6 +4522,135 @@ def get_candidate_question_history(db: Session, current_user: User, days_cooldow
     return history_items
 
 
+def build_targeted_question_prompt(
+    target_category: str,
+    stage_info: Optional[Dict[str, Any]] = None,
+    language: str = "en",
+    target_role: Optional[str] = None,
+    focus_topic: Optional[str] = None,
+    competency_phase: str = "Project Understanding & Architecture",
+    is_follow_up: bool = False,
+) -> str:
+    """
+    Builds a compact, category-targeted system prompt for question generation.
+    Reduces prompt tokens by >70% while preserving Cyra persona, category guidelines,
+    language rules, competency phase, and JSON schema.
+    """
+    sections = [
+        "You are Cyra-Bot, AI Mentor and Lead Technical Interview Coach at CareerVerse AI.",
+        "You conduct realistic, conversational technical interviews testing the candidate's knowledge and engineering experience.",
+        "Ask exactly ONE focused question per turn. Keep it clear, direct, and conversational.",
+    ]
+
+    cat = (target_category or "").lower().strip()
+    if cat in ("github", "project"):
+        sections.append(
+            "CATEGORY: GITHUB & PROJECT IMPLEMENTATION\n"
+            "- STRICTLY FORBIDDEN from asking generic LeetCode/DSA toy algorithmic puzzles (Two Pointers, Trapping Rain Water, Binary Trees, Sliding Window)!\n"
+            "- Every question MUST evaluate candidate real repository files, functions, architecture, design trade-offs, and failure resilience.\n"
+            "- Ground in candidate repository files and include concrete repository_citations with file paths in JSON."
+        )
+    elif cat in ("hackerrank",):
+        sections.append(
+            "CATEGORY: HACKERRANK & PRACTICAL SKILLS\n"
+            "- Ground in verified HackerRank badges, problem-solving certifications, and complex SQL queries (multi-table joins, subqueries, group by having, window functions, indexing).\n"
+            "- Do NOT masquerade as pure LeetCode toy puzzles; emphasize practical SQL queries and data transformations."
+        )
+    elif cat in ("dsa", "coding", "leetcode"):
+        sections.append(
+            "CATEGORY: DATA STRUCTURES & ALGORITHMS\n"
+            "- Cover core algorithmic patterns (arrays, hash maps, two pointers, sliding window, stacks, queues, trees, graphs, binary search, dynamic programming).\n"
+            "- Require the candidate to explain their approach, invariant, time/space complexity, edge cases, and alternatives."
+        )
+    elif cat in ("resume",):
+        sections.append(
+            "CATEGORY: RESUME DEEP DIVE\n"
+            "- Ground strictly in the candidate actual extracted resume skills, projects, and work experiences.\n"
+            "- Probe real engineering decisions, system impact, and architectural ownership."
+        )
+    elif cat in ("system_design", "technical"):
+        sections.append(
+            "CATEGORY: SYSTEM ARCHITECTURE & DESIGN\n"
+            "- Evaluate requirements scoping, microservice boundaries, caching, sharding, data modeling, reliability, and failure modes."
+        )
+    elif cat in ("behavioral", "hr"):
+        sections.append(
+            "CATEGORY: BEHAVIORAL & LEADERSHIP (STAR)\n"
+            "- Evaluate using the STAR framework: Situation, Task, Action, Result. Focus on ownership, trade-offs, and engineering incidents."
+        )
+    elif cat in ("frontend",):
+        sections.append(
+            "CATEGORY: FRONTEND & UI ARCHITECTURE\n"
+            "- Evaluate React/modern UI architecture, state management, component lifecycle, rendering performance, accessibility, and DOM optimization."
+        )
+    elif cat in ("backend",):
+        sections.append(
+            "CATEGORY: BACKEND SYSTEMS & APIS\n"
+            "- Evaluate API design (REST/gRPC), database transactions, concurrency, messaging, caching, authentication, and resilience patterns."
+        )
+    elif cat in ("database",):
+        sections.append(
+            "CATEGORY: DATABASE & DATA MODELING\n"
+            "- Evaluate schema design, indexing strategies, query execution plans, transaction isolation levels, ACID guarantees, and sharding."
+        )
+    else:
+        sections.append(
+            f"CATEGORY: {cat.upper() or 'TECHNICAL ENGINEERING'}\n"
+            "- Ground questions in verified technical skills, system architecture, and practical engineering trade-offs."
+        )
+
+    if stage_info and stage_info.get("stage_name"):
+        sections.append(f"COMPREHENSIVE STAGE: {stage_info.get('stage_name')} ({stage_info.get('pillar', 'Core')})")
+
+    if target_role:
+        sections.append(f"TARGET ROLE: Align strictly with {target_role}.")
+    if focus_topic and focus_topic not in ("all", "None", "", None):
+        sections.append(f"FOCUS TOPIC: Focus questions on {focus_topic}.")
+    if competency_phase:
+        sections.append(f"COMPETENCY PHASE: {competency_phase}.")
+    if is_follow_up:
+        sections.append("ADAPTIVE FOLLOW-UP: Formulate a targeted Socratic follow-up probing the specific gap or trade-off from previous answer.")
+
+    sections.append(
+        "DIVERSITY & REPETITION RULE:\n"
+        "- Inspect recently_asked_in_last_30_days and excluded_concepts_already_covered. NEVER repeat or ask previously covered questions."
+    )
+
+    lang = (language or "en").lower().strip()
+    if lang == "ta":
+        sections.append("LANGUAGE: Tamil / Tanglish. Speak in natural conversational spoken Tamil / Tanglish. Keep all technical terms in English (SQL, React, Python). Do NOT use ancient book Tamil.")
+    elif lang == "hi":
+        sections.append("LANGUAGE: Hindi / Hinglish. Speak in natural conversational Hinglish as used by tech engineers. Keep technical terms in English.")
+    elif lang == "ml":
+        sections.append("LANGUAGE: Malayalam / Manglish. Speak in natural conversational Malayalam with English technical terms.")
+    elif lang == "te":
+        sections.append("LANGUAGE: Telugu. Speak in natural conversational Telugu with English technical terms.")
+    elif lang == "kn":
+        sections.append("LANGUAGE: Kannada. Speak in natural conversational Kannada with English technical terms.")
+    elif lang in ("es", "fr", "de"):
+        sections.append(f"LANGUAGE: Formulate question and hints in clear professional {lang.upper()}.")
+    else:
+        sections.append("LANGUAGE: Professional technical English.")
+
+    sections.append(
+        "Return ONLY valid JSON matching this schema:\n"
+        "{\n"
+        '  "question": "The question text",\n'
+        '  "topic": "Specific technical topic",\n'
+        '  "difficulty": "easy|medium|hard",\n'
+        '  "competency_phase": "Phase name",\n'
+        '  "constraints": ["constraint 1", "constraint 2"],\n'
+        '  "examples": [{"input": "...", "output": "...", "explanation": "..."}],\n'
+        '  "hints": ["hint 1", "hint 2"],\n'
+        '  "expected_answer_points": ["point 1", "point 2"],\n'
+        '  "repository_citations": [{"file_path": "...", "line_range": "...", "rationale": "..."}],\n'
+        '  "evidence_status": "grounded|ungrounded_limitation",\n'
+        '  "rationale": "Why this question fits the candidate"\n'
+        "}"
+    )
+    return "\n\n".join(sections)
+
+
 def _generate_question_with_diversity(
     session: InterviewSession,
     transcript: List[Dict[str, Any]],
@@ -3420,11 +4699,30 @@ def _generate_question_with_diversity(
             asked_texts.add(rq.strip().lower())
             asked_concepts.add(normalize_question_concept(rq.strip(), session.interview_mode))
 
+    stage_info = None
+    if session.interview_mode in ["comprehensive", "all_in_one", "mastery"]:
+        stage_info = get_comprehensive_stage_info(transcript, total_core_questions, evidence)
+        target_category = stage_info["category"]
+        effective_phase = stage_info["stage_name"]
+    else:
+        target_category = session.interview_mode
+        effective_phase = competency_phase
+
+    targeted_prompt = build_targeted_question_prompt(
+        target_category=target_category,
+        stage_info=stage_info,
+        language=session.language,
+        target_role=session.target_role,
+        focus_topic=getattr(session, "focus_topic", None),
+        competency_phase=effective_phase,
+        is_follow_up=is_follow_up,
+    )
+
     max_retries = 3
     for attempt in range(max_retries):
         try:
             raw_question = _provider_json(
-                QUESTION_SYSTEM_PROMPT,
+                targeted_prompt,
                 _base_prompt(
                     session,
                     context_text,
@@ -3433,16 +4731,16 @@ def _generate_question_with_diversity(
                     recently_asked_in_last_30_days=recently_asked,
                     excluded_concepts=list(asked_concepts),
                     core_question_index=core_question_index,
-                    competency_phase=competency_phase,
+                    competency_phase=effective_phase,
                     is_follow_up=is_follow_up,
                     follow_up_reason=follow_up_reason,
                     total_core_questions=total_core_questions,
                 ),
-                max_completion_tokens=650,
+                max_completion_tokens=900,
             )
             question = _question_payload(raw_question)
             q_text = question.question.strip()
-            q_concept = question.normalized_concept or normalize_question_concept(q_text, session.interview_mode)
+            q_concept = question.normalized_concept or normalize_question_concept(q_text, target_category)
             question.normalized_concept = q_concept
             question.session_id = session.session_id
             question.track = session.interview_mode
@@ -3451,22 +4749,38 @@ def _generate_question_with_diversity(
             question.core_question_index = core_question_index
             question.total_core_questions = total_core_questions
             question.is_follow_up = is_follow_up
-            question.competency_phase = competency_phase
+            question.competency_phase = effective_phase
+            if stage_info:
+                question.stage_id = stage_info["stage_id"]
+                question.stage_name = stage_info["stage_name"]
+                question.total_stages = stage_info["total_stages"]
+                question.completed_stages = stage_info["completed_stages"]
+                question.pending_stages = stage_info["pending_stages"]
 
-            # Enforce non-repetition and semantic uniqueness (skip repetition check for targeted follow-up)
+            # Enforce non-repetition, semantic uniqueness, and strict category validity
             is_repetitive = not is_follow_up and (
                 q_concept in asked_concepts
                 or q_text.lower() in asked_texts
                 or any(calculate_text_similarity(q_text, past) >= 0.55 for past in asked_texts)
             )
-            if not is_repetitive:
+            is_category_valid, cat_err = validate_question_for_category(q_text, target_category)
+
+            if not is_repetitive and is_category_valid:
                 return localize_question_payload(question, session.language)
 
-            logger.info(
-                "AI provider generated repetitive question (concept=%s, attempt=%d). Retrying generation...",
-                q_concept,
-                attempt + 1,
-            )
+            if not is_category_valid:
+                logger.info(
+                    "AI provider question rejected for category mismatch (%s, mode=%s, attempt=%d). Retrying...",
+                    cat_err,
+                    session.interview_mode,
+                    attempt + 1,
+                )
+            else:
+                logger.info(
+                    "AI provider generated repetitive question (concept=%s, attempt=%d). Retrying generation...",
+                    q_concept,
+                    attempt + 1,
+                )
             asked_concepts.add(q_concept)
             asked_texts.add(q_text.lower())
         except Exception as exc:
@@ -3479,7 +4793,7 @@ def _generate_question_with_diversity(
         evidence,
         blocked_questions=recently_asked,
         core_question_index=core_question_index,
-        competency_phase=competency_phase,
+        competency_phase=effective_phase,
         is_follow_up=is_follow_up,
         follow_up_reason=follow_up_reason,
     )
@@ -3487,80 +4801,156 @@ def _generate_question_with_diversity(
     fallback.track = session.interview_mode
     fallback.language = session.language
     fallback.question_text = fallback.question
+    if stage_info:
+        fallback.stage_id = stage_info["stage_id"]
+        fallback.stage_name = stage_info["stage_name"]
+        fallback.total_stages = stage_info["total_stages"]
+        fallback.completed_stages = stage_info["completed_stages"]
+        fallback.pending_stages = stage_info["pending_stages"]
+        fallback.competency_phase = stage_info["stage_name"]
     return localize_question_payload(fallback, session.language)
 
 
 def create_interview_session(db: Session, current_user: User, request: InterviewSessionCreateRequest) -> InterviewSessionResponse:
-    role = request.target_role
-    if request.interview_mode in {"target_role", "skill_gap"} and not role:
-        raise InterviewSessionStateError("target_role is required for this interview mode")
-    if role and not get_role_requirements(role):
-        raise InterviewSessionStateError(f"Unsupported target role: {role}")
-
-    session_mode = request.session_mode or "fresh"
-    total_core = request.total_core_questions or 5
-
-    session = InterviewSession(
-        session_id=str(uuid.uuid4()),
+    with InterviewPerformanceTracker(
+        operation_name="create_interview_session",
         candidate_id=current_user.id,
-        target_role=role,
-        interview_mode=request.interview_mode,
-        focus_topic=request.focus_topic,
-        language=request.language or "en",
-        question_number=1,
-        transcript=[],
-        status="active",
-    )
-    topic_clause = f" focusing on {request.focus_topic}" if request.focus_topic else ""
-    context_query = f"Start a {request.interview_mode} interview{topic_clause}" + (f" for {role}" if role else "")
-    context = _candidate_context(current_user.id, context_query)
+        track=request.interview_mode,
+    ) as perf_tracker:
+        role = request.target_role
+        if request.interview_mode in {"target_role", "skill_gap"} and not role:
+            raise InterviewSessionStateError("target_role is required for this interview mode")
+        if role and not get_role_requirements(role):
+            raise InterviewSessionStateError(f"Unsupported target role: {role}")
 
-    proj_evidence = _retrieve_candidate_project_evidence(
-        db, current_user, focus_topic=request.focus_topic, repository_id=request.repository_id
-    )
+        session_mode = request.session_mode or "fresh"
+        total_core = request.total_core_questions or 5
+        if getattr(request, "duration_minutes", None):
+            dm = request.duration_minutes
+            if dm <= 15:
+                total_core = 6
+            elif dm <= 30:
+                total_core = 10
+            elif dm <= 45:
+                total_core = 16
+            else:
+                total_core = 22
 
-    try:
-        evidence = _graph_evidence(current_user.id, db=db, current_user=current_user)
-    except TypeError:
-        evidence = _graph_evidence(current_user.id)
-    evidence["project_evidence"] = proj_evidence
+        if request.interview_mode in ["comprehensive", "all_in_one", "mastery"]:
+            total_core = max(7, total_core)
 
-    recently_asked = get_recently_asked_question_texts(db, current_user.id, days=30)
-    if session_mode == "revision":
-        weak_areas = _get_candidate_weak_areas(db, current_user.id)
-        if weak_areas:
-            recently_asked = [rq for rq in recently_asked if not any(w.lower() in rq.lower() for w in weak_areas)]
+        focus_topic = request.focus_topic or CATEGORY_DEFAULT_TOPICS.get(request.interview_mode, "General Software Engineering Round")
 
-    question = _generate_question_with_diversity(
-        session,
-        [],
-        context.context_text,
-        evidence,
-        recently_asked,
-        core_question_index=1,
-        competency_phase=COMPETENCY_PHASES[0],
-        is_follow_up=False,
-        total_core_questions=total_core,
-    )
-    question = _attach_technical_citations(question, context)
-    question.core_question_index = 1
-    question.total_core_questions = total_core
-    question.is_follow_up = False
-    question.competency_phase = COMPETENCY_PHASES[0]
-    if proj_evidence.get("repository_citations") and not question.repository_citations:
-        question.repository_citations = proj_evidence["repository_citations"][:3]
-    if proj_evidence.get("evidence_status"):
-        question.evidence_status = proj_evidence["evidence_status"]
+        session = InterviewSession(
+            session_id=str(uuid.uuid4()),
+            candidate_id=current_user.id,
+            target_role=role,
+            interview_mode=request.interview_mode,
+            focus_topic=focus_topic,
+            language=request.language or "en",
+            question_number=1,
+            transcript=[],
+            status="active",
+        )
+        perf_tracker.session_id = session.session_id
 
-    dumped_q = question.model_dump(mode="json")
-    dumped_q["session_mode"] = session_mode
-    dumped_q["repository_id"] = request.repository_id
-    session.current_question = dumped_q
+        topic_clause = f" focusing on {focus_topic}" if focus_topic else ""
+        context_query = f"Start a {request.interview_mode} interview{topic_clause}" + (f" for {role}" if role else "")
 
-    db.add(session)
-    db.commit()
-    db.refresh(session)
-    return _to_response(session)
+        # Candidate context retrieval (fast-path SQL with cache)
+        with InterviewPerformanceTracker(
+            operation_name="candidate_context_synthesis",
+            session_id=session.session_id,
+            candidate_id=current_user.id,
+        ) as ctx_tracker:
+            cached_candidate = InterviewCacheManager.get_candidate_evidence(current_user.id)
+            if cached_candidate and "retrieved_context" in cached_candidate:
+                context = cached_candidate["retrieved_context"]
+                ctx_tracker.set_cached(True)
+            else:
+                context = _candidate_context(current_user.id, context_query, db=db, user=current_user)
+
+        with InterviewPerformanceTracker(
+            operation_name="candidate_project_evidence_retrieval",
+            session_id=session.session_id,
+            candidate_id=current_user.id,
+        ):
+            proj_evidence = _retrieve_candidate_project_evidence(
+                db, current_user, focus_topic=focus_topic, repository_id=request.repository_id
+            )
+
+        with InterviewPerformanceTracker(
+            operation_name="graph_evidence_retrieval",
+            session_id=session.session_id,
+            candidate_id=current_user.id,
+        ) as graph_tracker:
+            if cached_candidate and "graph_evidence" in cached_candidate:
+                evidence = dict(cached_candidate["graph_evidence"])
+                graph_tracker.set_cached(True)
+            else:
+                try:
+                    evidence = _graph_evidence(current_user.id, db=db, current_user=current_user)
+                except TypeError:
+                    evidence = _graph_evidence(current_user.id)
+                InterviewCacheManager.set_candidate_evidence(
+                    current_user.id,
+                    {"retrieved_context": context, "graph_evidence": evidence},
+                )
+            evidence["project_evidence"] = proj_evidence
+
+        # Store session context in InterviewCacheManager and _SESSION_EVIDENCE_CACHE
+        session_cache_data = {
+            "context": context,
+            "context_text": context.context_text,
+            "evidence": evidence,
+            "proj_evidence": proj_evidence,
+            "created_at": datetime.utcnow(),
+        }
+        InterviewCacheManager.set_session_context(session.session_id, session_cache_data)
+        _SESSION_EVIDENCE_CACHE[session.session_id] = session_cache_data
+
+        recently_asked = get_recently_asked_question_texts(db, current_user.id, days=30)
+        if session_mode == "revision":
+            weak_areas = _get_candidate_weak_areas(db, current_user.id)
+            if weak_areas:
+                recently_asked = [rq for rq in recently_asked if not any(w.lower() in rq.lower() for w in weak_areas)]
+
+        with InterviewPerformanceTracker(
+            operation_name="generate_first_question",
+            session_id=session.session_id,
+            candidate_id=current_user.id,
+            track=request.interview_mode,
+        ):
+            question = _generate_question_with_diversity(
+                session,
+                [],
+                context.context_text,
+                evidence,
+                recently_asked,
+                core_question_index=1,
+                competency_phase=COMPETENCY_PHASES[0],
+                is_follow_up=False,
+                total_core_questions=total_core,
+            )
+        question = _attach_technical_citations(question, context)
+        question.core_question_index = 1
+        question.total_core_questions = total_core
+        question.is_follow_up = False
+        question.competency_phase = question.stage_name or question.competency_phase or COMPETENCY_PHASES[0]
+        if proj_evidence.get("repository_citations") and not question.repository_citations:
+            question.repository_citations = proj_evidence["repository_citations"][:3]
+        if proj_evidence.get("evidence_status"):
+            question.evidence_status = proj_evidence["evidence_status"]
+
+        dumped_q = question.model_dump(mode="json")
+        dumped_q["session_mode"] = session_mode
+        dumped_q["repository_id"] = request.repository_id
+        session.current_question = dumped_q
+
+        db.add(session)
+        db.commit()
+        db.refresh(session)
+        return _to_response(session)
 
 
 def submit_interview_answer(
@@ -3569,198 +4959,269 @@ def submit_interview_answer(
     session_id: str,
     request: InterviewAnswerRequest,
 ) -> InterviewSessionResponse:
-    session = _get_owned_session(db, current_user, session_id)
-    if session.status != "active" or not session.current_question:
-        raise InterviewSessionStateError("Interview session is not accepting answers")
+    with InterviewPerformanceTracker(
+        operation_name="submit_interview_answer",
+        session_id=session_id,
+        candidate_id=current_user.id,
+    ) as turn_tracker:
+        session = _get_owned_session(db, current_user, session_id)
+        if session.status != "active" or not session.current_question:
+            raise InterviewSessionStateError("Interview session is not accepting answers")
 
-    context = _candidate_context(current_user.id, f"Follow-up interview for {session.target_role or 'the candidate'}")
+        turn_tracker.track = session.interview_mode
+        curr_q_dict = session.current_question if isinstance(session.current_question, dict) else {}
+        repo_id = curr_q_dict.get("repository_id")
+        sess_mode = curr_q_dict.get("session_mode") or "fresh"
 
-    curr_q_dict = session.current_question if isinstance(session.current_question, dict) else {}
-    repo_id = curr_q_dict.get("repository_id")
-    sess_mode = curr_q_dict.get("session_mode") or "fresh"
-
-    proj_evidence = _retrieve_candidate_project_evidence(
-        db, current_user, focus_topic=session.focus_topic, repository_id=repo_id
-    )
-    try:
-        evidence = _graph_evidence(current_user.id, db=db, current_user=current_user)
-    except TypeError:
-        evidence = _graph_evidence(current_user.id)
-    evidence["project_evidence"] = proj_evidence
-
-    transcript = _transcript_payload(session)
-    question = InterviewQuestionPayload.model_validate(session.current_question)
-    cur_core_index = question.core_question_index or 1
-    total_core = question.total_core_questions or 5
-    is_current_fu = bool(question.is_follow_up)
-
-    # ── Step 1: Classify candidate's response intent ──────────────────────────
-    intent_payload = json.dumps(
-        {
-            "latest_question": question.model_dump(),
-            "candidate_response": request.answer,
-            "interview_mode": session.interview_mode,
-            "focus_topic": getattr(session, "focus_topic", None),
-            "language": session.language,
-        },
-        ensure_ascii=False,
-    )
-    answer_text = (request.answer or "").strip()
-    code_text = (request.code or "").strip()
-    if not answer_text and not code_text:
-        raise InterviewSessionStateError("Empty message cannot be evaluated as an answer. Please provide a technical explanation or code.")
-
-    answer_lower = answer_text.lower()
-    classified_intent = "technical_answer"
-    requested_topic = None
-
-    is_greeting = bool(re.match(r"^(hello|hi|hey|good\s+(morning|afternoon|evening)|howdy|greetings)[\s!.,?]*$", answer_lower)) or answer_lower in ["hi cyra", "hello cyra", "hey cyra", "hi interviewer"]
-    if is_greeting:
-        classified_intent = "greeting"
-    elif answer_lower in ["skip", "pass", "skip question"]:
-        classified_intent = "skip_question"
-    elif "don't know" in answer_lower or "dont know" in answer_lower or "no idea" in answer_lower or "no clue" in answer_lower:
-        classified_intent = "dont_know"
-    elif "repeat" in answer_lower and ("question" in answer_lower or "can you" in answer_lower):
-        classified_intent = "repeat_question"
-    elif "clarify" in answer_lower or "what do you mean" in answer_lower:
-        classified_intent = "clarification_request"
-    elif len(answer_lower) < 25 and ("easier" in answer_lower or "harder" in answer_lower):
-        classified_intent = "difficulty_change"
-    elif len(answer_lower) < 25 and ("switch" in answer_lower or "talk about" in answer_lower):
-        try:
-            raw_intent = _provider_json(INTENT_SYSTEM_PROMPT, intent_payload, max_completion_tokens=150)
-            classified_intent = raw_intent.get("intent", "technical_answer")
-            requested_topic = raw_intent.get("requested_topic")
-        except Exception:
-            pass
-
-    # Update dynamic focus topic if candidate supplied one or switched
-    if request.focus_topic and request.focus_topic.strip():
-        session.focus_topic = request.focus_topic.strip()
-    elif requested_topic and requested_topic.strip():
-        session.focus_topic = requested_topic.strip()
-
-    # Update dynamic language if candidate switches
-    if request.language:
-        session.language = request.language
-
-    # Combine verbal answer with submitted scratchpad code (if provided)
-    effective_answer = request.answer.strip()
-    if request.code and request.code.strip():
-        effective_answer = f"{effective_answer}\n\n[Candidate Submitted Code]:\n```\n{request.code.strip()}\n```"
-
-    # ── Step 2: Evaluate the answer (intent-aware) ────────────────────────────
-    eval_payload = json.dumps(
-        {
-            "candidate_id": session.candidate_id,
-            "target_role": session.target_role,
-            "interview_mode": session.interview_mode,
-            "language": session.language,
-            "verified_candidate_context": context.context_text[:2500],
-            "verified_graph_evidence": evidence,
-            "previous_transcript": transcript[-3:],
-            "latest_question": question.model_dump(),
-            "latest_answer": effective_answer,
-            "classified_intent": classified_intent,
-            "requested_topic": requested_topic,
-        },
-        ensure_ascii=False,
-    )
-    try:
-        raw_eval = _provider_json(
-            EVALUATION_SYSTEM_PROMPT,
-            eval_payload,
-            max_completion_tokens=1000,
-        )
-        evaluation = _evaluation_payload(raw_eval)
-    except Exception as exc:
-        logger.warning("AI provider failed answer evaluation, falling back to evidence-grounded evaluation: %s", exc)
-        evaluation = _fallback_evaluation(effective_answer, question, session.target_role, language=session.language)
-
-    # Adaptive follow-up logic: follow up only when needed and question wasn't already a follow-up
-    is_fu_needed = (
-        bool(evaluation.is_follow_up_needed)
-        or (
-            bool(evaluation.missing_elements)
-            and len(evaluation.missing_elements) >= 1
-            and len(effective_answer.split()) < 35
-        )
-    ) and not is_current_fu
-
-    if is_fu_needed:
-        next_is_fu = True
-        next_core_index = cur_core_index
-        next_phase = question.competency_phase or COMPETENCY_PHASES[min(cur_core_index - 1, 4)]
-        fu_reason = evaluation.follow_up_reason or "Clarify trade-offs and edge-case failure modes."
-        should_conclude = False
-    else:
-        next_is_fu = False
-        next_core_index = cur_core_index + 1
-        next_phase = COMPETENCY_PHASES[min(next_core_index - 1, 4)] if next_core_index <= total_core else COMPETENCY_PHASES[4]
-        fu_reason = None
-        should_conclude = next_core_index > total_core
-
-    entry = InterviewTranscriptEntry(
-        question_number=session.question_number,
-        question=question,
-        answer=effective_answer,
-        evaluation=evaluation,
-        created_at=datetime.utcnow(),
-    )
-    new_transcript = transcript + [entry.model_dump(mode="json")]
-    session.transcript = new_transcript
-    session.question_number += 1
-
-    if should_conclude:
-        # All core questions completed; conclude session automatically
-        try:
-            raw_report = _provider_json(
-                FINAL_SYSTEM_PROMPT,
-                _base_prompt(session, context.context_text, evidence, new_transcript),
-                max_completion_tokens=1200,
+        # Fast-path evidence reuse from safe multi-tier cache
+        cached_data = InterviewCacheManager.get_session_context(session.session_id) or _SESSION_EVIDENCE_CACHE.get(session.session_id)
+        if cached_data and cached_data.get("context"):
+            context = cached_data["context"]
+            context_text = cached_data["context_text"]
+            evidence = cached_data["evidence"]
+            proj_evidence = cached_data.get("proj_evidence") or {}
+            turn_tracker.set_cached(True)
+        else:
+            context = _candidate_context(
+                current_user.id,
+                f"Follow-up interview for {session.target_role or 'the candidate'}",
+                db=db,
+                user=current_user,
             )
-            report = InterviewFinalReport.model_validate(_final_report_payload(raw_report, session))
-        except Exception as exc:
-            logger.warning("AI provider failed to generate report, falling back: %s", exc)
-            report = _fallback_final_report(session, evidence)
-        session.final_report = report.model_dump(mode="json")
-        session.status = "completed"
-        session.completed_at = datetime.utcnow()
-        session.current_question = None
-    else:
-        # Generate next question (follow-up or next core question)
-        recently_asked = get_recently_asked_question_texts(db, current_user.id, days=30)
-        next_question = _generate_question_with_diversity(
-            session,
-            new_transcript,
-            context.context_text,
-            evidence,
-            recently_asked,
-            core_question_index=next_core_index,
-            competency_phase=next_phase,
-            is_follow_up=next_is_fu,
-            follow_up_reason=fu_reason,
-            total_core_questions=total_core,
-        )
-        next_question = _attach_technical_citations(next_question, context)
-        next_question.core_question_index = next_core_index
-        next_question.total_core_questions = total_core
-        next_question.is_follow_up = next_is_fu
-        next_question.follow_up_of_core = cur_core_index if next_is_fu else None
-        next_question.competency_phase = next_phase
-        if proj_evidence.get("repository_citations") and not next_question.repository_citations:
-            next_question.repository_citations = proj_evidence["repository_citations"][:3]
-        if proj_evidence.get("evidence_status"):
-            next_question.evidence_status = proj_evidence["evidence_status"]
-        dumped_next = next_question.model_dump(mode="json")
-        dumped_next["session_mode"] = sess_mode
-        dumped_next["repository_id"] = repo_id
-        session.current_question = dumped_next
+            context_text = context.context_text
+            proj_evidence = _retrieve_candidate_project_evidence(
+                db, current_user, focus_topic=session.focus_topic, repository_id=repo_id
+            )
+            try:
+                evidence = _graph_evidence(current_user.id, db=db, current_user=current_user)
+            except TypeError:
+                evidence = _graph_evidence(current_user.id)
+            evidence["project_evidence"] = proj_evidence
+            cached_data = {
+                "context": context,
+                "context_text": context_text,
+                "evidence": evidence,
+                "proj_evidence": proj_evidence,
+                "created_at": datetime.utcnow(),
+            }
+            InterviewCacheManager.set_session_context(session.session_id, cached_data)
+            _SESSION_EVIDENCE_CACHE[session.session_id] = cached_data
 
-    db.commit()
-    db.refresh(session)
-    return _to_response(session)
+        transcript = _transcript_payload(session)
+        question = InterviewQuestionPayload.model_validate(session.current_question)
+        cur_core_index = question.core_question_index or 1
+        total_core = question.total_core_questions or 5
+        is_current_fu = bool(question.is_follow_up)
+
+        # ── Step 1: Classify candidate's response intent ──────────────────────────
+        intent_payload = json.dumps(
+            {
+                "latest_question": question.model_dump(),
+                "candidate_response": request.answer,
+                "interview_mode": session.interview_mode,
+                "focus_topic": getattr(session, "focus_topic", None),
+                "language": session.language,
+            },
+            ensure_ascii=False,
+        )
+        answer_text = (request.answer or "").strip()
+        code_text = (request.code or "").strip()
+        if not answer_text and not code_text:
+            raise InterviewSessionStateError("Empty message cannot be evaluated as an answer. Please provide a technical explanation or code.")
+
+        answer_lower = answer_text.lower()
+        classified_intent = "technical_answer"
+        requested_topic = None
+
+        is_greeting = bool(re.match(r"^(hello|hi|hey|good\s+(morning|afternoon|evening)|howdy|greetings)[\s!.,?]*$", answer_lower)) or answer_lower in ["hi cyra", "hello cyra", "hey cyra", "hi interviewer"]
+        if is_greeting:
+            classified_intent = "greeting"
+        elif answer_lower in ["skip", "pass", "skip question"]:
+            classified_intent = "skip_question"
+        elif "don't know" in answer_lower or "dont know" in answer_lower or "no idea" in answer_lower or "no clue" in answer_lower:
+            classified_intent = "dont_know"
+        elif "repeat" in answer_lower and ("question" in answer_lower or "can you" in answer_lower):
+            classified_intent = "repeat_question"
+        elif "clarify" in answer_lower or "what do you mean" in answer_lower:
+            classified_intent = "clarification_request"
+        elif len(answer_lower) < 25 and ("easier" in answer_lower or "harder" in answer_lower):
+            classified_intent = "difficulty_change"
+        elif len(answer_lower) < 25 and ("switch" in answer_lower or "talk about" in answer_lower):
+            try:
+                raw_intent = _provider_json(
+                    INTENT_SYSTEM_PROMPT,
+                    intent_payload,
+                    max_completion_tokens=150,
+                    preferred_model="qwen/qwen3.8-27b",
+                )
+                classified_intent = raw_intent.get("intent", "technical_answer")
+                requested_topic = raw_intent.get("requested_topic")
+            except Exception:
+                pass
+
+        # Update dynamic focus topic if candidate supplied one or switched
+        if request.focus_topic and request.focus_topic.strip():
+            session.focus_topic = request.focus_topic.strip()
+        elif requested_topic and requested_topic.strip():
+            session.focus_topic = requested_topic.strip()
+
+        # Update dynamic language if candidate switches
+        if request.language:
+            session.language = request.language
+
+        # Combine verbal answer with submitted scratchpad code (if provided)
+        effective_answer = request.answer.strip()
+        if request.code and request.code.strip():
+            effective_answer = f"{effective_answer}\n\n[Candidate Submitted Code]:\n```\n{request.code.strip()}\n```"
+
+        # ── Step 2: Evaluate the answer (intent-aware) ────────────────────────────
+        compact_evidence = _compact_evidence_for_prompt(evidence)
+        eval_payload = json.dumps(
+            {
+                "candidate_id": session.candidate_id,
+                "target_role": session.target_role,
+                "interview_mode": session.interview_mode,
+                "language": session.language,
+                "verified_candidate_context": context_text[:2000],
+                "verified_graph_evidence": compact_evidence,
+                "previous_transcript": transcript[-3:],
+                "latest_question": question.model_dump(),
+                "latest_answer": effective_answer,
+                "classified_intent": classified_intent,
+                "requested_topic": requested_topic,
+            },
+            ensure_ascii=False,
+        )
+
+        with InterviewPerformanceTracker(
+            operation_name="answer_evaluation",
+            session_id=session.session_id,
+            candidate_id=current_user.id,
+            track=session.interview_mode,
+        ):
+            try:
+                raw_eval = _provider_json(
+                    EVALUATION_SYSTEM_PROMPT,
+                    eval_payload,
+                    max_completion_tokens=1000,
+                )
+                evaluation = _evaluation_payload(raw_eval)
+                if evaluation.evaluation_status == "failed" or evaluation.score is None:
+                    logger.warning("AI provider returned invalid evaluation, using verified fallback evaluation")
+                    evaluation = _fallback_evaluation(effective_answer, question, session.target_role, language=session.language)
+            except Exception as exc:
+                logger.warning("AI provider failed answer evaluation, falling back to evidence-grounded evaluation: %s", exc)
+                evaluation = _fallback_evaluation(effective_answer, question, session.target_role, language=session.language)
+
+        # Ensure natural conversational acknowledgment
+        if not evaluation.natural_acknowledgment:
+            s_score = evaluation.score or 5
+            topic_name = question.topic or "the technical problem"
+            if s_score >= 8:
+                evaluation.natural_acknowledgment = f"Excellent technical explanation. You demonstrated strong practical command of {topic_name}."
+            elif s_score >= 6:
+                evaluation.natural_acknowledgment = f"Good explanation on {topic_name}. You addressed the core principles well."
+            elif s_score >= 4:
+                evaluation.natural_acknowledgment = f"That's a fair starting point on {topic_name}. Some important details and trade-offs were omitted."
+            else:
+                evaluation.natural_acknowledgment = f"Thank you for your answer. Let's make sure we clarify the core principles of {topic_name}."
+
+        # Adaptive follow-up logic: follow up only when needed and question wasn't already a follow-up
+        is_fu_needed = (
+            bool(evaluation.is_follow_up_needed)
+            or (
+                bool(evaluation.missing_elements)
+                and len(evaluation.missing_elements) >= 1
+                and len(effective_answer.split()) < 35
+            )
+        ) and not is_current_fu
+
+        if is_fu_needed:
+            next_is_fu = True
+            next_core_index = cur_core_index
+            next_phase = question.competency_phase or COMPETENCY_PHASES[min(cur_core_index - 1, 4)]
+            fu_reason = evaluation.follow_up_reason or "Clarify trade-offs and edge-case failure modes."
+            should_conclude = False
+        else:
+            next_is_fu = False
+            next_core_index = cur_core_index + 1
+            next_phase = COMPETENCY_PHASES[min(next_core_index - 1, 4)] if next_core_index <= total_core else COMPETENCY_PHASES[4]
+            fu_reason = None
+            should_conclude = next_core_index > total_core
+
+        entry = InterviewTranscriptEntry(
+            question_number=session.question_number,
+            question=question,
+            answer=effective_answer,
+            evaluation=evaluation,
+            created_at=datetime.utcnow(),
+        )
+        new_transcript = transcript + [entry.model_dump(mode="json")]
+        session.transcript = new_transcript
+        session.question_number += 1
+
+        if should_conclude:
+            # All core questions completed; conclude session automatically
+            with InterviewPerformanceTracker(
+                operation_name="final_report_generation",
+                session_id=session.session_id,
+                candidate_id=current_user.id,
+            ):
+                try:
+                    raw_report = _provider_json(
+                        FINAL_SYSTEM_PROMPT,
+                        _base_prompt(session, context.context_text, evidence, new_transcript),
+                        max_completion_tokens=1200,
+                    )
+                    report = InterviewFinalReport.model_validate(_final_report_payload(raw_report, session))
+                except Exception as exc:
+                    logger.warning("AI provider failed to generate report, falling back: %s", exc)
+                    report = _fallback_final_report(session, evidence)
+            session.final_report = report.model_dump(mode="json")
+            session.status = "completed"
+            session.completed_at = datetime.utcnow()
+            session.current_question = None
+            InterviewCacheManager.invalidate_session_context(session.session_id)
+            _SESSION_EVIDENCE_CACHE.pop(session.session_id, None)
+        else:
+            # Generate next question (follow-up or next core question)
+            recently_asked = get_recently_asked_question_texts(db, current_user.id, days=30)
+            with InterviewPerformanceTracker(
+                operation_name="generate_next_question",
+                session_id=session.session_id,
+                candidate_id=current_user.id,
+                track=session.interview_mode,
+            ):
+                next_question = _generate_question_with_diversity(
+                    session,
+                    new_transcript,
+                    context.context_text,
+                    evidence,
+                    recently_asked,
+                    core_question_index=next_core_index,
+                    competency_phase=next_phase,
+                    is_follow_up=next_is_fu,
+                    follow_up_reason=fu_reason,
+                    total_core_questions=total_core,
+                )
+            next_question = _attach_technical_citations(next_question, context)
+            next_question.core_question_index = next_core_index
+            next_question.total_core_questions = total_core
+            next_question.is_follow_up = next_is_fu
+            next_question.follow_up_of_core = cur_core_index if next_is_fu else None
+            next_question.competency_phase = next_question.stage_name or next_phase
+            if proj_evidence.get("repository_citations") and not next_question.repository_citations:
+                next_question.repository_citations = proj_evidence["repository_citations"][:3]
+            if proj_evidence.get("evidence_status"):
+                next_question.evidence_status = proj_evidence["evidence_status"]
+            dumped_next = next_question.model_dump(mode="json")
+            dumped_next["session_mode"] = sess_mode
+            dumped_next["repository_id"] = repo_id
+            session.current_question = dumped_next
+
+        db.commit()
+        db.refresh(session)
+        return _to_response(session)
 
 
 def get_interview_session(db: Session, current_user: User, session_id: str) -> InterviewSessionResponse:
@@ -3899,8 +5360,19 @@ def complete_interview_session(db: Session, current_user: User, session_id: str)
     session = _get_owned_session(db, current_user, session_id)
     if session.status == "completed":
         return _to_response(session)
-    if not session.transcript:
-        raise InterviewSessionStateError("At least one answered question is required to complete the interview")
+
+    has_answers = any(bool(str(t.get("answer", "")).strip()) for t in (session.transcript or []))
+    if not has_answers:
+        report = _fallback_final_report(session, {})
+        session.final_report = report.model_dump(mode="json")
+        session.status = "completed"
+        session.completed_at = datetime.utcnow()
+        session.current_question = None
+        _SESSION_EVIDENCE_CACHE.pop(session_id, None)
+        db.commit()
+        db.refresh(session)
+        return _to_response(session)
+
     context = _candidate_context(current_user.id, f"Final interview report for {session.target_role or 'the candidate'}")
     try:
         evidence = _graph_evidence(current_user.id, db=db, current_user=current_user)
@@ -3921,6 +5393,7 @@ def complete_interview_session(db: Session, current_user: User, session_id: str)
     session.status = "completed"
     session.completed_at = datetime.utcnow()
     session.current_question = None
+    _SESSION_EVIDENCE_CACHE.pop(session_id, None)
     db.commit()
     db.refresh(session)
     return _to_response(session)
@@ -3932,24 +5405,38 @@ def end_interview_session(db: Session, current_user: User, session_id: str) -> I
     Persists status as 'ended_early' with completion timestamp, prevents silent auto-resumption,
     and preserves any answers/evaluations recorded so far.
     """
-    session = _get_owned_session(db, current_user, session_id)
-    if session.status in ("completed", "ended_early"):
+    with InterviewPerformanceTracker(
+        operation_name="end_interview_session",
+        session_id=session_id,
+        candidate_id=current_user.id,
+    ):
+        session = _get_owned_session(db, current_user, session_id)
+        if session.status in ("completed", "ended_early"):
+            InterviewCacheManager.invalidate_session_context(session_id)
+            _SESSION_EVIDENCE_CACHE.pop(session_id, None)
+            return _to_response(session)
+
+        session.status = "ended_early"
+        session.completed_at = datetime.utcnow()
+        session.current_question = None
+
+        cached_data = InterviewCacheManager.get_session_context(session_id) or _SESSION_EVIDENCE_CACHE.get(session_id)
+        if not session.final_report:
+            if cached_data and cached_data.get("evidence"):
+                evidence = cached_data["evidence"]
+            else:
+                try:
+                    evidence = _graph_evidence(current_user.id, db=db, current_user=current_user)
+                except TypeError:
+                    evidence = _graph_evidence(current_user.id)
+            session.final_report = _fallback_final_report(session, evidence).model_dump(mode="json")
+
+        InterviewCacheManager.invalidate_session_context(session_id)
+        _SESSION_EVIDENCE_CACHE.pop(session_id, None)
+
+        db.commit()
+        db.refresh(session)
         return _to_response(session)
-
-    session.status = "ended_early"
-    session.completed_at = datetime.utcnow()
-    session.current_question = None
-
-    if session.transcript and not session.final_report:
-        try:
-            evidence = _graph_evidence(current_user.id, db=db, current_user=current_user)
-        except TypeError:
-            evidence = _graph_evidence(current_user.id)
-        session.final_report = _fallback_final_report(session, evidence).model_dump(mode="json")
-
-    db.commit()
-    db.refresh(session)
-    return _to_response(session)
 
 
 

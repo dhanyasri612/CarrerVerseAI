@@ -8,7 +8,16 @@ const api = axios.create({
 });
 
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem("cv_token");
+  let token = localStorage.getItem("cv_token");
+  if (!token && typeof window !== "undefined") {
+    try {
+      const qToken = new URLSearchParams(window.location.search).get("token");
+      if (qToken) {
+        token = qToken;
+        localStorage.setItem("cv_token", qToken);
+      }
+    } catch (_e) {}
+  }
 
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;

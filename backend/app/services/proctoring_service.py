@@ -73,12 +73,40 @@ def record_proctoring_event(
     # Classify severity and action neutrally
     severity = "info"
     action = "logged"
-    if event_type in {"visibility_hidden", "window_blur", "fullscreen_exit"}:
+    escalation_level = "normal"
+
+    # Count prior warnings for this session to determine escalation
+    prior_warnings = (
+        db.query(ProctoringEvent)
+        .filter(
+            ProctoringEvent.session_id == session_id,
+            ProctoringEvent.severity == "warning",
+        )
+        .count()
+    )
+
+    if event_type in {"visibility_hidden", "window_blur", "fullscreen_exit", "face_not_detected", "multiple_faces_detected"}:
         severity = "warning"
         action = "warning_issued"
+        curr_warning_num = prior_warnings + 1
+        if curr_warning_num == 1:
+            escalation_level = "notice"
+        elif curr_warning_num <= 3:
+            escalation_level = "repeated_warning"
+        else:
+            escalation_level = "session_flagged"
     elif event_type in {"camera_interrupted", "mic_interrupted", "connection_offline"}:
         severity = "warning"
         action = "reconnect_prompt"
+        escalation_level = "technical_interruption"
+    elif event_type in {"session_paused"}:
+        severity = "warning"
+        action = "paused"
+        escalation_level = "paused"
+    elif event_type in {"face_restored", "camera_restored", "mic_restored", "connection_online", "visibility_visible", "window_focus", "fullscreen_enter", "session_resumed"}:
+        severity = "info"
+        action = "restored"
+        escalation_level = "normal"
     elif event_type in {"timing_anomaly"}:
         severity = "info"
         action = "logged"
@@ -86,6 +114,8 @@ def record_proctoring_event(
     meta: Dict[str, Any] = req.metadata or {}
     if req.duration_ms is not None:
         meta["duration_ms"] = req.duration_ms
+    meta["escalation_level"] = escalation_level
+    meta["warning_number"] = prior_warnings + (1 if severity == "warning" else 0)
 
     event_record = ProctoringEvent(
         event_id=str(uuid.uuid4()),
@@ -103,7 +133,10 @@ def record_proctoring_event(
     db.commit()
     db.refresh(event_record)
 
-    return ProctoringEventResponse.model_validate(event_record)
+    resp = ProctoringEventResponse.model_validate(event_record)
+    resp.warning_count = prior_warnings + (1 if severity == "warning" else 0)
+    resp.escalation_level = escalation_level
+    return resp
 
 
 def get_session_proctoring_summary(

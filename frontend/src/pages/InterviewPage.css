@@ -449,12 +449,12 @@
 /* ── LIVE INTERVIEW STUDIO LAYOUT ────────────────────────────────────────── */
 .interview-studio-layout {
   flex: 1;
-  padding: 16px 24px;
+  padding: 18px 28px;
   display: grid;
-  grid-template-columns: 290px minmax(0, 1fr) 340px;
-  gap: 16px;
+  grid-template-columns: minmax(0, 1fr) 350px;
+  gap: 20px;
   box-sizing: border-box;
-  max-width: 1800px;
+  max-width: 1720px;
   width: 100%;
   margin: 0 auto;
   align-items: start;
@@ -622,12 +622,11 @@
 }
 
 /* ── RESPONSIVE ADAPTATIONS ──────────────────────────────────────────────── */
-@media (max-width: 1200px) {
+@media (max-width: 1080px) {
   .interview-studio-layout {
-    grid-template-columns: 260px minmax(0, 1fr);
-  }
-  .interview-panel-right {
-    grid-column: 1 / -1;
+    grid-template-columns: 1fr;
+    padding: 16px;
+    gap: 16px;
   }
 }
 

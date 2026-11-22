@@ -27,15 +27,19 @@ export default function ProctoringReadinessModal({
   const [errorMsg, setErrorMsg] = useState("");
   const videoRef = useRef(null);
   const mediaStreamRef = useRef(null);
+  const hasHandedOffStreamRef = useRef(false);
 
   useEffect(() => {
     if (!isOpen) {
-      if (mediaStreamRef.current) {
+      if (mediaStreamRef.current && !hasHandedOffStreamRef.current) {
         mediaStreamRef.current.getTracks().forEach((t) => t.stop());
         mediaStreamRef.current = null;
       }
+      hasHandedOffStreamRef.current = false;
       return;
     }
+
+    hasHandedOffStreamRef.current = false;
 
     // Attempt camera/mic permission check
     async function checkPeripherals() {
@@ -63,7 +67,7 @@ export default function ProctoringReadinessModal({
     checkPeripherals();
 
     return () => {
-      if (mediaStreamRef.current) {
+      if (mediaStreamRef.current && !hasHandedOffStreamRef.current) {
         mediaStreamRef.current.getTracks().forEach((t) => t.stop());
         mediaStreamRef.current = null;
       }
@@ -95,16 +99,15 @@ export default function ProctoringReadinessModal({
   };
 
   const handleStartProctored = () => {
-    if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
-      mediaStreamRef.current = null;
-    }
+    hasHandedOffStreamRef.current = true;
+    const stream = mediaStreamRef.current;
     onProceed({
       unproctored: false,
       cameraConsent: cameraGranted,
       micConsent: micGranted,
       browserMonitoringConsent,
       screenShareConsent,
+      stream: stream,
     });
   };
 

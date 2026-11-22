@@ -68,33 +68,42 @@
 ```
 CarrerVerseAI/
 ├── README.md                      # Master repository documentation (this file)
-├── TESTING_AUDIT_REPORT.md        # Comprehensive QA audit & verification report
+├── Embedding-Driven Career Intelligence (Springer format).docx  # ⭐ Final Research Paper Manuscript
+│
+├── paper/                         # 📄 Research Paper Package & Figures
+│   ├── Embedding-Driven Career Intelligence (Springer format).docx
+│   ├── Final References.docx      # 27 Academic references cited in paper
+│   ├── figures/                   # All 5 paper figures (High-Res PNG & Vector PDF)
+│   ├── scripts/                   # Figure & manuscript generation scripts
+│   └── data/                      # Raw empirical benchmark & table audit datasets
+│
 ├── backend/                       # FastAPI backend application
 │   ├── README.md                  # Backend architecture & configuration guide
-│   ├── app/
-│   │   ├── ai/                    # Core AI engine
-│   │   │   ├── README.md          # AI system architecture overview
-│   │   │   ├── agents/            # LangGraph multi-agent workflows
-│   │   │   ├── knowledge_graph/   # Neo4j graph schemas, builder & Cypher queries
-│   │   │   ├── rag/               # Hybrid context fusion & RAG generators
-│   │   │   ├── vector_store/      # ChromaDB client & semantic similarity search
-│   │   │   ├── embeddings/        # SentenceTransformers dense 384-D vector encoders
-│   │   │   └── language/          # Multilingual adaptation (English, Tanglish, Hindi)
-│   │   ├── routers/               # FastAPI route controllers
-│   │   │   └── README.md          # Complete REST API reference
-│   │   ├── services/              # Business logic & profile synthesis
-│   │   │   └── README.md          # Service contracts & cache policies
-│   │   ├── models/                # SQLAlchemy ORM models
-│   │   └── schemas/               # Pydantic v2 validation contracts
-│   └── tests/                     # 83 automated backend pytest suites
-└── frontend/                      # React 18 + Vite frontend application
-    ├── README.md                  # Frontend architecture & design system guide
-    ├── src/
-    │   ├── pages/                 # Editorial chapter pages
-    │   │   └── README.md          # Page routes & editorial view guides
-    │   ├── components/            # Reusable UI & visualization components
-    │   ├── design-system/         # Editorial design tokens & typography
-    │   └── test/                  # 86 automated Vitest integration tests
+│   ├── app/                       # Core AI engine, routers, services, models
+│   └── tests/                     # Automated backend pytest suites
+│
+├── frontend/                      # React 18 + Vite frontend application
+│   ├── README.md                  # Frontend architecture & design system guide
+│   ├── src/                       # Editorial chapter pages, components, design system
+│   └── src/test/                  # Automated Vitest integration tests
+│
+├── docs/                          # 📚 Comprehensive system & audit documentation
+│   ├── PROJECT_UNDERSTANDING.md   # Deep architectural deep dive
+│   ├── TESTING_AUDIT_REPORT.md    # Comprehensive QA audit & verification report
+│   └── voice-interview-manual-checklist.md
+│
+├── scripts/                       # 🛠️ System evaluation & benchmark scripts
+│   ├── capture_all_screenshots.py
+│   ├── evaluate_all_tables_empirically.py
+│   └── run_real_empirical_benchmark.py
+│
+├── media/                         # 🖼️ Platform screenshots, charts, and media assets
+│   ├── paper_screenshots/         # UI feature screenshots
+│   ├── screenshots/               # Application walkthrough captures
+│   └── charts/                    # High-res performance & ablation charts
+│
+├── archives/                      # 📦 Legacy code & data archives
+└── uploads/                       # 📁 Candidate resume & certification uploads
 ```
 
 ---
@@ -147,7 +156,7 @@ cd frontend && npm test
 cd frontend && npm run build
 ```
 
-See [TESTING_AUDIT_REPORT.md](file:///Users/dhanyasrik/Projects/CarrerVerseAI/TESTING_AUDIT_REPORT.md) for full audit metrics and live verification evidence.
+See [TESTING_AUDIT_REPORT.md](file:///Users/dhanyasrik/Projects/CarrerVerseAI/docs/TESTING_AUDIT_REPORT.md) for full audit metrics and live verification evidence.
 
 ---
 
