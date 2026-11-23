@@ -4,6 +4,79 @@
  */
 
 /* ==========================================================================
+   THEME — DARK / LIVE INTERVIEW STUDIO & IDE MODE (High Contrast WCAG AAA)
+   ========================================================================== */
+:root[data-theme="dark"],
+html[data-theme="dark"],
+[data-theme="dark"],
+.theme-dark,
+.studio-dark-theme,
+[data-studio="live"] {
+  --cv-bg: #0a0d14;
+  --cv-bg-subtle: #11151f;
+  --cv-surface: #161a24;
+  --cv-surface-raised: #1d2230;
+  --cv-surface-overlay: rgba(22, 26, 36, 0.95);
+  --cv-surface-active: #272e40;
+
+  --cv-paper: #161a24;
+  --cv-rule: #222838;
+  --cv-muted: #94a3b8;
+  --cv-card-bg: #161a24;
+  color-scheme: dark;
+
+  --cv-text: #f8fafc;
+  --cv-text-muted: #94a3b8;
+  --cv-text-faint: #64748b;
+  --cv-text-inverse: #0a0d14;
+
+  --cv-border: #222838;
+  --cv-border-subtle: #1a202e;
+  --cv-border-strong: #2e384d;
+
+  --cv-accent: #6366f1;
+  --cv-accent-hover: #4f46e5;
+  --cv-accent-soft: rgba(99, 102, 241, 0.15);
+  --cv-accent-border: rgba(99, 102, 241, 0.35);
+  --cv-accent-contrast: #ffffff;
+
+  --cv-secondary: #8b5cf6;
+  --cv-secondary-soft: rgba(139, 92, 246, 0.15);
+
+  --cv-success: #10b981;
+  --cv-success-soft: rgba(16, 185, 129, 0.15);
+  --cv-warning: #f59e0b;
+  --cv-warning-soft: rgba(245, 158, 11, 0.15);
+  --cv-danger: #ef4444;
+  --cv-danger-soft: rgba(239, 68, 68, 0.15);
+  --cv-info: #06b6d4;
+  --cv-info-soft: rgba(6, 182, 212, 0.15);
+
+  --cv-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --cv-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.5);
+  --cv-shadow-lg: 0 12px 28px rgba(0, 0, 0, 0.6);
+  --cv-shadow-popover: 0 16px 36px rgba(0, 0, 0, 0.7);
+
+  --cv-rail-bg: #11151f;
+  --cv-rail-border: #222838;
+  --cv-glow: rgba(99, 102, 241, 0.25);
+
+  --bg: #0a0d14;
+  --surface: #161a24;
+  --surface-2: #1d2230;
+  --surface-overlay: rgba(22, 26, 36, 0.95);
+  --surface-active: #272e40;
+  --border: #222838;
+  --border-subtle: #1a202e;
+  --border-strong: #2e384d;
+  --text: #f8fafc;
+  --text-muted: #94a3b8;
+  --text-faint: #64748b;
+  --text-inverse: #0a0d14;
+  --accent: #6366f1;
+}
+
+/* ==========================================================================
    THEME 01 — PAPER / IRIS (Default / Editorial Career Magazine)
    ========================================================================== */
 :root,

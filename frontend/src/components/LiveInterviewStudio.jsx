@@ -325,7 +325,7 @@ export default function LiveInterviewStudio({
   };
 
   return (
-    <div className="interview-page-wrapper" data-page-type="software" data-theme="dark">
+    <div className="interview-page-wrapper studio-dark-theme" data-page-type="software" data-theme="dark" data-studio="live">
       {/* ── TOP NAV HEADER ──────────────────────────────────────────────── */}
       <header className="interview-header">
         <div className="interview-header-brand">
@@ -358,10 +358,11 @@ export default function LiveInterviewStudio({
             <div>
               <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                 <h2
+                  className="studio-heading"
                   style={{
-                    fontSize: "1.05rem",
+                    fontSize: "1.08rem",
                     fontWeight: 700,
-                    color: "var(--cv-text, #f3f4f6)",
+                    color: "#f8fafc",
                     margin: 0,
                     letterSpacing: "-0.01em",
                   }}
@@ -382,7 +383,7 @@ export default function LiveInterviewStudio({
                   {isFollowUp ? "Follow-Up Deep Dive" : `Question ${effectiveCoreIndex} of ${effectiveTotalQuestions}`}
                 </span>
               </div>
-              <div style={{ fontSize: "0.74rem", color: "var(--cv-muted, #9ca3af)", marginTop: "2px" }}>
+              <div className="studio-subtext" style={{ fontSize: "0.76rem", color: "#94a3b8", marginTop: "2px" }}>
                 {role} • Dr. Cyra Vance Technical Assessment
               </div>
             </div>
@@ -402,11 +403,11 @@ export default function LiveInterviewStudio({
                   : setSelectedLanguage(e.target.value)
               }
               style={{
-                background: "transparent",
+                background: "#161a24",
                 border: "none",
                 fontSize: "0.82rem",
                 fontWeight: 700,
-                color: "var(--cv-text, #f3f4f6)",
+                color: "#f8fafc",
                 cursor: "pointer",
                 outline: "none",
               }}
@@ -417,7 +418,7 @@ export default function LiveInterviewStudio({
                 { code: "ta", label: "Tamil" },
                 { code: "hi", label: "Hindi" },
               ]).map((l) => (
-                <option key={l.code} value={l.code}>
+                <option key={l.code} value={l.code} style={{ background: "#161a24", color: "#f8fafc" }}>
                   {l.label}
                 </option>
               ))}
@@ -432,14 +433,14 @@ export default function LiveInterviewStudio({
                 style={{
                   fontSize: "0.92rem",
                   fontWeight: 800,
-                  color: "var(--cv-text, #f3f4f6)",
+                  color: "#f8fafc",
                   fontVariantNumeric: "tabular-nums",
                   lineHeight: 1.1,
                 }}
               >
                 {formatTime(timeLeft)}
               </span>
-              <span style={{ fontSize: "0.62rem", color: "var(--cv-muted, #9ca3af)", fontWeight: 600 }}>
+              <span style={{ fontSize: "0.62rem", color: "#94a3b8", fontWeight: 600 }}>
                 Remaining
               </span>
             </div>
@@ -580,7 +581,7 @@ export default function LiveInterviewStudio({
                 >
                   Stage {stageNumber} / 7
                 </span>
-                <span style={{ fontWeight: 700, fontSize: "0.88rem", color: "var(--cv-text, #f3f4f6)" }}>
+                <span style={{ fontWeight: 700, fontSize: "0.88rem", color: "#f8fafc" }}>
                   {comprehensiveStage}
                 </span>
               </div>
@@ -607,16 +608,16 @@ export default function LiveInterviewStudio({
                         background: isCurrent
                           ? "var(--cv-accent, #6366f1)"
                           : isPast
-                          ? "rgba(16, 185, 129, 0.15)"
-                          : "rgba(255, 255, 255, 0.05)",
+                          ? "rgba(16, 185, 129, 0.18)"
+                          : "rgba(255, 255, 255, 0.08)",
                         color: isCurrent
                           ? "#ffffff"
                           : isPast
                           ? "#10b981"
-                          : "var(--cv-muted, #9ca3af)",
+                          : "#cbd5e1",
                         border: isCurrent
                           ? "1px solid var(--cv-accent, #6366f1)"
-                          : "1px solid transparent",
+                          : "1px solid rgba(255, 255, 255, 0.12)",
                       }}
                     >
                       {st}
@@ -711,14 +712,15 @@ export default function LiveInterviewStudio({
               </button>
             </div>
 
-            {/* Question Text */}
+            {/* Question Text - Explicit High Contrast Pure White */}
             <div
+              className="interview-question-content studio-question-body"
               style={{
-                fontSize: "1.05rem",
-                lineHeight: "1.6",
+                fontSize: "1.08rem",
+                lineHeight: "1.7",
                 fontWeight: 600,
-                color: "var(--cv-text, #f3f4f6)",
-                marginBottom: "14px",
+                color: "#f8fafc",
+                marginBottom: "16px",
               }}
               dangerouslySetInnerHTML={{
                 __html: renderMarkdown(questionText || "Loading question from Cyra…"),
@@ -727,43 +729,33 @@ export default function LiveInterviewStudio({
 
             {/* Evidence Citation Tag */}
             {qObj.evidence_source || qObj.grounding_summary ? (
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "6px",
-                  fontSize: "0.74rem",
-                  color: "var(--cv-muted, #9ca3af)",
-                  background: "rgba(255, 255, 255, 0.03)",
-                  padding: "6px 10px",
-                  borderRadius: "6px",
-                  border: "1px solid var(--cv-border, #2d313f)",
-                }}
-              >
-                <Zap size={13} color="var(--cv-accent, #6366f1)" />
-                <span style={{ fontWeight: 600 }}>Grounding Evidence:</span>
-                <span>{qObj.evidence_source || qObj.grounding_summary}</span>
+              <div className="studio-evidence-strip">
+                <Zap size={14} color="#818cf8" />
+                <span style={{ fontWeight: 700, color: "#f8fafc" }}>Grounding Evidence:</span>
+                <span style={{ color: "#cbd5e1" }}>{qObj.evidence_source || qObj.grounding_summary}</span>
               </div>
             ) : null}
 
             {/* Constraints & Invariants Accordion / Tabs if available */}
             {qObj.constraints && qObj.constraints.length > 0 && (
-              <div style={{ marginTop: "12px", borderTop: "1px solid var(--cv-border, #2d313f)", paddingTop: "10px" }}>
-                <div style={{ fontSize: "0.75rem", fontWeight: 700, color: "var(--cv-muted, #9ca3af)", marginBottom: "6px" }}>
+              <div style={{ marginTop: "14px", borderTop: "1px solid rgba(255, 255, 255, 0.1)", paddingTop: "12px" }}>
+                <div className="studio-subtext" style={{ fontSize: "0.78rem", fontWeight: 700, color: "#94a3b8", marginBottom: "8px" }}>
                   Constraints &amp; Invariants:
                 </div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
                   {qObj.constraints.map((c, cIdx) => (
                     <span
                       key={cIdx}
+                      className="studio-invariant-tag"
                       style={{
-                        fontFamily: "monospace",
-                        fontSize: "0.74rem",
-                        background: "rgba(255, 255, 255, 0.04)",
-                        border: "1px solid var(--cv-border, #2d313f)",
-                        padding: "2px 8px",
-                        borderRadius: "4px",
-                        color: "var(--cv-text, #f3f4f6)",
+                        fontFamily: "var(--font-mono, monospace)",
+                        fontSize: "0.78rem",
+                        background: "rgba(255, 255, 255, 0.06)",
+                        border: "1px solid rgba(255, 255, 255, 0.15)",
+                        padding: "3px 10px",
+                        borderRadius: "6px",
+                        color: "#e2e8f0",
+                        fontWeight: 600,
                       }}
                     >
                       {c}
@@ -835,7 +827,7 @@ export default function LiveInterviewStudio({
               >
                 <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
                   <Code2 size={16} color="var(--cv-accent, #6366f1)" />
-                  <span style={{ fontWeight: 700, fontSize: "0.82rem", color: "var(--cv-text, #f3f4f6)" }}>
+                  <span style={{ fontWeight: 700, fontSize: "0.82rem", color: "#f8fafc" }}>
                     Code Solution
                   </span>
 
@@ -844,9 +836,9 @@ export default function LiveInterviewStudio({
                     value={selectedDomainKey}
                     onChange={(e) => handleDomainChange(e.target.value)}
                     style={{
-                      background: "var(--cv-surface, #1e212b)",
-                      border: "1px solid var(--cv-border, #2d313f)",
-                      color: "var(--cv-text, #f3f4f6)",
+                      background: "#161a24",
+                      border: "1px solid #2e384d",
+                      color: "#f8fafc",
                       fontSize: "0.78rem",
                       fontWeight: 700,
                       borderRadius: "6px",
@@ -1088,7 +1080,7 @@ export default function LiveInterviewStudio({
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                   <GitBranch size={16} color="var(--cv-accent, #6366f1)" />
-                  <span style={{ fontWeight: 700, fontSize: "0.92rem", color: "var(--cv-text, #f3f4f6)" }}>
+                  <span style={{ fontWeight: 700, fontSize: "0.92rem", color: "#f8fafc" }}>
                     Repository Architecture &amp; Code Critique
                   </span>
                 </div>
@@ -1112,17 +1104,18 @@ export default function LiveInterviewStudio({
                 value={candidateAnswer}
                 onChange={(e) => setCandidateAnswer(e.target.value)}
                 placeholder="Explain the architectural design, modular boundaries, trade-offs, and technical decisions made in this repository..."
+                className="studio-textarea"
                 style={{
                   width: "100%",
                   minHeight: "220px",
                   padding: "14px",
-                  background: "var(--cv-bg-subtle, #14171f)",
-                  border: "1px solid var(--cv-border, #2d313f)",
+                  background: "#0d1117",
+                  border: "1px solid #222838",
                   borderRadius: "8px",
-                  color: "var(--cv-text, #f3f4f6)",
+                  color: "#f8fafc",
                   fontFamily: "var(--font-sans, inherit)",
-                  fontSize: "0.9rem",
-                  lineHeight: "1.55",
+                  fontSize: "0.95rem",
+                  lineHeight: "1.6",
                   outline: "none",
                   resize: "vertical",
                   boxSizing: "border-box",
@@ -1136,8 +1129,8 @@ export default function LiveInterviewStudio({
                   onClick={toggleListening}
                   style={{
                     background: isListening ? "rgba(239, 68, 68, 0.15)" : "rgba(255, 255, 255, 0.05)",
-                    border: `1px solid ${isListening ? "#ef4444" : "var(--cv-border, #2d313f)"}`,
-                    color: isListening ? "#ef4444" : "var(--cv-text, #f3f4f6)",
+                    border: `1px solid ${isListening ? "#ef4444" : "#2e384d"}`,
+                    color: isListening ? "#ef4444" : "#f8fafc",
                     borderRadius: "6px",
                     padding: "6px 12px",
                     fontSize: "0.78rem",
@@ -1194,7 +1187,7 @@ export default function LiveInterviewStudio({
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                   <FileText size={16} color="var(--cv-accent, #6366f1)" />
-                  <span style={{ fontWeight: 700, fontSize: "0.92rem", color: "var(--cv-text, #f3f4f6)" }}>
+                  <span style={{ fontWeight: 700, fontSize: "0.92rem", color: "#f8fafc" }}>
                     Resume Experience &amp; Technical Ownership
                   </span>
                 </div>
@@ -1217,17 +1210,18 @@ export default function LiveInterviewStudio({
                 value={candidateAnswer}
                 onChange={(e) => setCandidateAnswer(e.target.value)}
                 placeholder="Detail your personal contributions, architectural challenges overcome, team collaborations, and production impact from this role..."
+                className="studio-textarea"
                 style={{
                   width: "100%",
                   minHeight: "220px",
                   padding: "14px",
-                  background: "var(--cv-bg-subtle, #14171f)",
-                  border: "1px solid var(--cv-border, #2d313f)",
+                  background: "#0d1117",
+                  border: "1px solid #222838",
                   borderRadius: "8px",
-                  color: "var(--cv-text, #f3f4f6)",
+                  color: "#f8fafc",
                   fontFamily: "var(--font-sans, inherit)",
-                  fontSize: "0.9rem",
-                  lineHeight: "1.55",
+                  fontSize: "0.95rem",
+                  lineHeight: "1.6",
                   outline: "none",
                   resize: "vertical",
                   boxSizing: "border-box",
@@ -1240,8 +1234,8 @@ export default function LiveInterviewStudio({
                   onClick={toggleListening}
                   style={{
                     background: isListening ? "rgba(239, 68, 68, 0.15)" : "rgba(255, 255, 255, 0.05)",
-                    border: `1px solid ${isListening ? "#ef4444" : "var(--cv-border, #2d313f)"}`,
-                    color: isListening ? "#ef4444" : "var(--cv-text, #f3f4f6)",
+                    border: `1px solid ${isListening ? "#ef4444" : "#2e384d"}`,
+                    color: isListening ? "#ef4444" : "#f8fafc",
                     borderRadius: "6px",
                     padding: "6px 12px",
                     fontSize: "0.78rem",
@@ -1298,7 +1292,7 @@ export default function LiveInterviewStudio({
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                   <MessageSquare size={16} color="var(--cv-accent, #6366f1)" />
-                  <span style={{ fontWeight: 700, fontSize: "0.92rem", color: "var(--cv-text, #f3f4f6)" }}>
+                  <span style={{ fontWeight: 700, fontSize: "0.92rem", color: "#f8fafc" }}>
                     STAR Framework Leadership Response
                   </span>
                 </div>
@@ -1314,9 +1308,9 @@ export default function LiveInterviewStudio({
                       type="button"
                       onClick={() => setStarTab(s.id)}
                       style={{
-                        background: starTab === s.id ? "var(--cv-accent, #6366f1)" : "rgba(255, 255, 255, 0.05)",
-                        color: starTab === s.id ? "#ffffff" : "var(--cv-muted, #9ca3af)",
-                        border: "none",
+                        background: starTab === s.id ? "var(--cv-accent, #6366f1)" : "rgba(255, 255, 255, 0.08)",
+                        color: starTab === s.id ? "#ffffff" : "#cbd5e1",
+                        border: "1px solid rgba(255, 255, 255, 0.12)",
                         borderRadius: "4px",
                         padding: "3px 8px",
                         fontSize: "0.72rem",
@@ -1333,9 +1327,9 @@ export default function LiveInterviewStudio({
               {/* STAR Guidance helper text */}
               <div
                 style={{
-                  fontSize: "0.76rem",
-                  color: "var(--cv-muted, #9ca3af)",
-                  background: "rgba(255, 255, 255, 0.03)",
+                  fontSize: "0.78rem",
+                  color: "#cbd5e1",
+                  background: "rgba(255, 255, 255, 0.05)",
                   padding: "8px 12px",
                   borderRadius: "6px",
                   borderLeft: "3px solid var(--cv-accent, #6366f1)",
@@ -1351,17 +1345,18 @@ export default function LiveInterviewStudio({
                 value={candidateAnswer}
                 onChange={(e) => setCandidateAnswer(e.target.value)}
                 placeholder="Structure your answer using the STAR framework: Situation, Task, Action, and Result..."
+                className="studio-textarea"
                 style={{
                   width: "100%",
                   minHeight: "220px",
                   padding: "14px",
-                  background: "var(--cv-bg-subtle, #14171f)",
-                  border: "1px solid var(--cv-border, #2d313f)",
+                  background: "#0d1117",
+                  border: "1px solid #222838",
                   borderRadius: "8px",
-                  color: "var(--cv-text, #f3f4f6)",
+                  color: "#f8fafc",
                   fontFamily: "var(--font-sans, inherit)",
-                  fontSize: "0.9rem",
-                  lineHeight: "1.55",
+                  fontSize: "0.95rem",
+                  lineHeight: "1.6",
                   outline: "none",
                   resize: "vertical",
                   boxSizing: "border-box",
@@ -1374,8 +1369,8 @@ export default function LiveInterviewStudio({
                   onClick={toggleListening}
                   style={{
                     background: isListening ? "rgba(239, 68, 68, 0.15)" : "rgba(255, 255, 255, 0.05)",
-                    border: `1px solid ${isListening ? "#ef4444" : "var(--cv-border, #2d313f)"}`,
-                    color: isListening ? "#ef4444" : "var(--cv-text, #f3f4f6)",
+                    border: `1px solid ${isListening ? "#ef4444" : "#2e384d"}`,
+                    color: isListening ? "#ef4444" : "#f8fafc",
                     borderRadius: "6px",
                     padding: "6px 12px",
                     fontSize: "0.78rem",
@@ -1432,7 +1427,7 @@ export default function LiveInterviewStudio({
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                   <Layers size={16} color="var(--cv-accent, #6366f1)" />
-                  <span style={{ fontWeight: 700, fontSize: "0.92rem", color: "var(--cv-text, #f3f4f6)" }}>
+                  <span style={{ fontWeight: 700, fontSize: "0.92rem", color: "#f8fafc" }}>
                     {getCategoryTitle()} Technical Solution
                   </span>
                 </div>
@@ -1442,17 +1437,18 @@ export default function LiveInterviewStudio({
                 value={candidateAnswer}
                 onChange={(e) => setCandidateAnswer(e.target.value)}
                 placeholder="Write your technical explanation, architectural trade-offs, code/SQL snippets, or design solution..."
+                className="studio-textarea"
                 style={{
                   width: "100%",
                   minHeight: "240px",
                   padding: "14px",
-                  background: "var(--cv-bg-subtle, #14171f)",
-                  border: "1px solid var(--cv-border, #2d313f)",
+                  background: "#0d1117",
+                  border: "1px solid #222838",
                   borderRadius: "8px",
-                  color: "var(--cv-text, #f3f4f6)",
+                  color: "#f8fafc",
                   fontFamily: "var(--font-sans, inherit)",
-                  fontSize: "0.9rem",
-                  lineHeight: "1.55",
+                  fontSize: "0.95rem",
+                  lineHeight: "1.6",
                   outline: "none",
                   resize: "vertical",
                   boxSizing: "border-box",
@@ -1634,10 +1630,10 @@ export default function LiveInterviewStudio({
               />
             </div>
 
-            <div style={{ fontWeight: 800, fontSize: "0.95rem", color: "var(--cv-text, #f3f4f6)" }}>
+            <div style={{ fontWeight: 800, fontSize: "0.95rem", color: "#f8fafc" }}>
               Dr. Cyra Vance
             </div>
-            <div style={{ fontSize: "0.74rem", color: "var(--cv-muted, #9ca3af)", marginBottom: "12px" }}>
+            <div style={{ fontSize: "0.74rem", color: "#94a3b8", marginBottom: "12px" }}>
               Lead AI Technical Interviewer &amp; Proctor
             </div>
 
@@ -1655,8 +1651,8 @@ export default function LiveInterviewStudio({
                   ? "rgba(16, 185, 129, 0.15)"
                   : isListening
                   ? "rgba(239, 68, 68, 0.15)"
-                  : "rgba(255, 255, 255, 0.05)",
-                color: isAgentSpeaking ? "#10b981" : isListening ? "#ef4444" : "var(--cv-muted, #9ca3af)",
+                  : "rgba(255, 255, 255, 0.08)",
+                color: isAgentSpeaking ? "#10b981" : isListening ? "#ef4444" : "#cbd5e1",
                 marginBottom: "12px",
               }}
             >
@@ -1673,20 +1669,20 @@ export default function LiveInterviewStudio({
                 gap: "8px",
                 width: "100%",
                 paddingTop: "10px",
-                borderTop: "1px solid var(--cv-border, #2d313f)",
+                borderTop: "1px solid #262d3d",
               }}
             >
               <button
                 type="button"
                 onClick={handleSpeakAgain}
                 style={{
-                  background: "transparent",
-                  border: "1px solid var(--cv-border, #2d313f)",
+                  background: "rgba(255, 255, 255, 0.05)",
+                  border: "1px solid #2e384d",
                   borderRadius: "6px",
                   padding: "5px 10px",
                   fontSize: "0.74rem",
                   fontWeight: 600,
-                  color: "var(--cv-text, #f3f4f6)",
+                  color: "#f8fafc",
                   cursor: "pointer",
                   display: "inline-flex",
                   alignItems: "center",
@@ -1699,7 +1695,7 @@ export default function LiveInterviewStudio({
               </button>
 
               {/* Speech rate selector */}
-              <div style={{ display: "flex", gap: "2px", background: "var(--cv-bg-subtle, #14171f)", padding: "2px", borderRadius: "6px" }}>
+              <div style={{ display: "flex", gap: "2px", background: "#11151f", padding: "2px", borderRadius: "6px" }}>
                 {[0.8, 1.0, 1.2].map((rate) => (
                   <button
                     key={rate}
@@ -1707,7 +1703,7 @@ export default function LiveInterviewStudio({
                     onClick={() => onChangeSpeechRate(rate)}
                     style={{
                       background: speechRate === rate ? "var(--cv-accent, #6366f1)" : "transparent",
-                      color: speechRate === rate ? "#ffffff" : "var(--cv-muted, #9ca3af)",
+                      color: speechRate === rate ? "#ffffff" : "#94a3b8",
                       border: "none",
                       borderRadius: "4px",
                       padding: "3px 6px",
@@ -1729,9 +1725,9 @@ export default function LiveInterviewStudio({
                   marginTop: "10px",
                   padding: "8px 10px",
                   borderRadius: "6px",
-                  background: "rgba(0, 0, 0, 0.2)",
+                  background: "rgba(0, 0, 0, 0.35)",
                   fontSize: "0.74rem",
-                  color: "var(--cv-text, #f3f4f6)",
+                  color: "#f8fafc",
                   lineHeight: "1.4",
                   fontStyle: "italic",
                 }}
@@ -1754,7 +1750,7 @@ export default function LiveInterviewStudio({
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "10px" }}>
               <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                 <Camera size={15} color="var(--cv-accent, #6366f1)" />
-                <span style={{ fontWeight: 700, fontSize: "0.82rem", color: "var(--cv-text, #f3f4f6)" }}>
+                <span style={{ fontWeight: 700, fontSize: "0.82rem", color: "#f8fafc" }}>
                   Candidate Video Feed
                 </span>
               </div>
@@ -1807,7 +1803,7 @@ export default function LiveInterviewStudio({
                 }}
               />
               {!cameraActive && (
-                <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "6px", color: "var(--cv-muted, #9ca3af)" }}>
+                <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "6px", color: "#94a3b8" }}>
                   <VideoOff size={24} />
                   <span style={{ fontSize: "0.75rem", fontWeight: 600 }}>Webcam Inactive</span>
                 </div>

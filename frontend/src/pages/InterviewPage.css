@@ -628,6 +628,176 @@
   overflow: hidden;
 }
 
+/* ==========================================================================
+   IMMERSIVE LIVE INTERVIEW STUDIO — HIGH CONTRAST DARK IDE THEME (WCAG AAA)
+   ========================================================================== */
+.studio-dark-theme,
+.interview-page-wrapper[data-theme="dark"],
+.interview-page-wrapper[data-studio="live"],
+[data-studio="live"] {
+  --cv-bg: #0a0d14 !important;
+  --cv-bg-subtle: #11151f !important;
+  --cv-surface: #161a24 !important;
+  --cv-surface-raised: #1d2230 !important;
+  --cv-surface-active: #272e40 !important;
+  --cv-text: #f8fafc !important;
+  --cv-text-muted: #94a3b8 !important;
+  --cv-text-faint: #64748b !important;
+  --cv-muted: #94a3b8 !important;
+  --cv-border: #222838 !important;
+  --cv-border-subtle: #1a202e !important;
+  --cv-border-strong: #2e384d !important;
+  --cv-accent: #6366f1 !important;
+  --cv-accent-soft: rgba(99, 102, 241, 0.15) !important;
+  --cv-accent-border: rgba(99, 102, 241, 0.35) !important;
+  --text: #f8fafc !important;
+  --text-muted: #94a3b8 !important;
+  --surface: #161a24 !important;
+  --surface-2: #1d2230 !important;
+  --border: #222838 !important;
+  background: #0a0d14 !important;
+  color: #f8fafc !important;
+  color-scheme: dark !important;
+}
+
+/* Header in Studio */
+.studio-dark-theme .interview-header,
+.interview-page-wrapper[data-theme="dark"] .interview-header,
+[data-studio="live"] .interview-header {
+  background: #10141d !important;
+  border-bottom: 1px solid #222838 !important;
+  color: #f8fafc !important;
+}
+
+.studio-dark-theme .interview-header-brand h2,
+.interview-page-wrapper[data-theme="dark"] .interview-header-brand h2,
+[data-studio="live"] .interview-header-brand h2 {
+  color: #f8fafc !important;
+}
+
+.studio-dark-theme .interview-back-btn,
+.interview-page-wrapper[data-theme="dark"] .interview-back-btn,
+[data-studio="live"] .interview-back-btn {
+  background: #161a24 !important;
+  border-color: #222838 !important;
+  color: #cbd5e1 !important;
+}
+
+.studio-dark-theme .interview-back-btn:hover,
+.interview-page-wrapper[data-theme="dark"] .interview-back-btn:hover,
+[data-studio="live"] .interview-back-btn:hover {
+  background: #1f2433 !important;
+  color: #ffffff !important;
+}
+
+/* Studio Cards */
+.studio-dark-theme .interview-studio-card,
+.interview-page-wrapper[data-theme="dark"] .interview-studio-card,
+[data-studio="live"] .interview-studio-card {
+  background: #161a24 !important;
+  border-color: #262d3d !important;
+  color: #f8fafc !important;
+}
+
+/* Crystal Clear Question Content & Typography */
+.studio-question-body,
+.interview-question-content,
+.interview-question-content p,
+.studio-dark-theme .interview-question-content p,
+.interview-page-wrapper[data-theme="dark"] .interview-question-content p {
+  color: #f8fafc !important;
+  font-size: 1.08rem !important;
+  line-height: 1.7 !important;
+  margin-bottom: 12px;
+}
+
+.studio-question-body strong,
+.interview-question-content strong {
+  color: #ffffff !important;
+  font-weight: 700 !important;
+}
+
+.studio-question-body code,
+.interview-question-content code {
+  background: rgba(99, 102, 241, 0.22) !important;
+  color: #c7d2fe !important;
+  padding: 2px 6px !important;
+  border-radius: 4px !important;
+  font-family: var(--font-mono, monospace) !important;
+}
+
+.studio-question-body ul,
+.studio-question-body ol,
+.interview-question-content ul,
+.interview-question-content ol {
+  color: #f8fafc !important;
+  padding-left: 20px;
+}
+
+.studio-question-body li,
+.interview-question-content li {
+  color: #f8fafc !important;
+  margin-bottom: 6px;
+}
+
+/* Constraints & Invariant Badges */
+.studio-invariant-tag {
+  background: rgba(255, 255, 255, 0.06) !important;
+  border: 1px solid rgba(255, 255, 255, 0.15) !important;
+  color: #e2e8f0 !important;
+  font-family: var(--font-mono, monospace) !important;
+  font-size: 0.78rem !important;
+  padding: 3px 10px !important;
+  border-radius: 6px !important;
+  font-weight: 600 !important;
+}
+
+.studio-evidence-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  color: #cbd5e1 !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+}
+
+/* Studio Workspace Textareas */
+.studio-textarea {
+  width: 100% !important;
+  min-height: 220px !important;
+  padding: 14px !important;
+  background: #0d1117 !important;
+  border: 1px solid #222838 !important;
+  border-radius: 8px !important;
+  color: #f8fafc !important;
+  font-size: 0.95rem !important;
+  line-height: 1.6 !important;
+  outline: none !important;
+  resize: vertical !important;
+  box-sizing: border-box !important;
+}
+
+.studio-textarea::placeholder {
+  color: #64748b !important;
+}
+
+.studio-textarea:focus {
+  border-color: #6366f1 !important;
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.25) !important;
+}
+
+.studio-subtext {
+  color: #94a3b8 !important;
+}
+
+.studio-heading {
+  color: #f8fafc !important;
+  font-weight: 700 !important;
+}
+
 /* ── TIMER BOX ───────────────────────────────────────────────────────────── */
 .interview-timer-badge {
   display: inline-flex;
