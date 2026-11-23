@@ -3574,6 +3574,34 @@ def get_candidate_connected_resources(db: Optional[Session] = None, user: Option
         except Exception as exc:
             logger.debug("Failed querying Certifications: %s", exc)
 
+    # Query CandidateProfile and ParsedResume for personalized signals
+    cand_profile = None
+    skills_list = []
+    projects_list = []
+    target_role = "Software Engineer (SDE)"
+    if db and user:
+        try:
+            cand_profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == user.id).first()
+            if cand_profile:
+                if cand_profile.skills:
+                    skills_list = cand_profile.skills if isinstance(cand_profile.skills, list) else []
+                if cand_profile.projects:
+                    projects_list = cand_profile.projects if isinstance(cand_profile.projects, list) else []
+        except Exception as exc:
+            logger.debug("Failed querying CandidateProfile: %s", exc)
+
+        try:
+            resume = db.query(Resume).filter(Resume.user_id == user.id).order_by(Resume.created_at.desc()).first()
+            if resume:
+                parsed = db.query(ParsedResume).filter(ParsedResume.resume_id == resume.id).first()
+                if parsed:
+                    if not skills_list and parsed.skills:
+                        skills_list = parsed.skills if isinstance(parsed.skills, list) else []
+                    if not projects_list and parsed.projects:
+                        projects_list = parsed.projects if isinstance(parsed.projects, list) else []
+        except Exception as exc:
+            logger.debug("Failed querying ParsedResume: %s", exc)
+
     # Dynamic Category Synthesis grounded in verified candidate profile & resources
     dsa_platforms = []
     dsa_badges = []
@@ -3588,25 +3616,45 @@ def get_candidate_connected_resources(db: Optional[Session] = None, user: Option
         dsa_badges = ["Standard Problem Solving Bank"]
 
     top_repo = repos_list[0]["name"] if repos_list else "CareerVerseAI"
+    top_repo_lang = repos_list[0]["language"] if repos_list and repos_list[0].get("language") else "Python/React"
+
+    # Identify candidate skill clusters for personalization
+    backend_skills = [
+        str(s) for s in skills_list
+        if any(k in str(s).lower() for k in ["python", "fastapi", "django", "flask", "node", "express", "go", "java", "spring", "sql", "postgres", "redis", "api", "microservice"])
+    ]
+    frontend_skills = [
+        str(s) for s in skills_list
+        if any(k in str(s).lower() for k in ["react", "javascript", "typescript", "vue", "angular", "next", "html", "css", "tailwind", "redux", "ui", "dom"])
+    ]
+    top_proj_obj = projects_list[0] if projects_list else None
+    top_proj_name = None
+    if top_proj_obj:
+        if isinstance(top_proj_obj, dict):
+            top_proj_name = top_proj_obj.get("title") or top_proj_obj.get("name")
+        else:
+            top_proj_name = str(top_proj_obj)
 
     categories = [
         {
             "id": "comprehensive",
-            "title": "Comprehensive Full-Stack Onsite (All-in-One)",
-            "subtitle": "Complete multi-stage technical round spanning Resume, Coding, GitHub, and STAR leadership",
+            "title": f"Comprehensive Full-Stack Onsite ({top_repo} + SDE Bank)",
+            "subtitle": "Complete 7-stage technical round spanning Resume, Coding, GitHub, and STAR leadership",
             "badge": "⭐ Flagship Preparation Track",
             "role": "Full-Stack Engineer",
             "status": "ready",
+            "is_recommended": True,
             "evidence_source": "All Connected Platforms",
-            "grounding_summary": "Unified 7-stage evaluation: Resume → LeetCode → HackerRank → GitHub → Projects → Tech → STAR",
-            "description": "A realistic multi-phase technical round that dynamically adapts difficulty and systematically verifies your full engineering breadth across all dimensions.",
+            "grounding_summary": f"Unified 7-stage evaluation grounded in {top_repo}, {len(skills_list)} verified skills & coding bank",
+            "description": f"A realistic multi-phase technical round that dynamically adapts difficulty across your real repository ({top_repo}), verified projects, and algorithmic problem-solving breadth.",
             "topics": ["Resume Architecture", "Algorithmic Code", "Repository Review", "Distributed Design", "STAR Leadership"],
             "connected_platforms": [
                 *dsa_platforms,
-                "GitHub Repositories",
+                f"GitHub: {top_repo}",
                 "Resume & Projects",
                 "System Architecture & STAR",
             ],
+            "evidence_badges": ["7-Stage Onsite", top_repo, "Adaptive Difficulty", "STAR Leadership"],
             "tags": ["Full-Stack", "7-Stage", "All Platforms", "Adaptive"],
             "color": "#4f46e5",
             "icon": "sparkles",
@@ -3615,7 +3663,7 @@ def get_candidate_connected_resources(db: Optional[Session] = None, user: Option
         {
             "id": "dsa",
             "title": "DSA & Algorithmic Problem Solving",
-            "subtitle": "Sliding window, binary trees, dynamic programming, and live compiler execution",
+            "subtitle": f"Sliding window, binary trees, dynamic programming, and live compiler in {top_repo_lang.split('/')[0]}",
             "badge": f"LeetCode Connected ({lc_data['total_solved']} Solved)" if lc_data and lc_data.get("connected") else "Algorithm Bank",
             "role": "Software Engineer (SDE / Algorithms)",
             "status": "connected" if (lc_data and lc_data.get("connected")) or (hr_data and hr_data.get("connected")) else "ready",
@@ -3624,50 +3672,97 @@ def get_candidate_connected_resources(db: Optional[Session] = None, user: Option
             "description": "Algorithmic challenges with live code execution, test cases, and time/space complexity Big-O invariant analysis.",
             "topics": ["Sliding Window & Pointers", "Trees & Graph Traversals", "Dynamic Programming", "Big-O Invariant Proofs"],
             "connected_platforms": dsa_platforms,
+            "evidence_badges": [
+                f"{lc_data.get('total_solved', 0)} LeetCode Solved" if lc_data and lc_data.get("connected") else "Problem Bank",
+                "Live Compiler",
+                "Big-O Analysis",
+            ],
             "tags": ["Coding", "Problem Solving", "Big-O Analysis", "Live Execution"],
             "color": "#6366f1",
             "icon": "code",
             "button_text": "Start DSA Interview →",
         },
         {
-            "id": "frontend",
-            "title": "Frontend Engineering & UI Architecture",
-            "subtitle": "React 19, DOM lifecycle, custom hooks, memory leaks, virtualization, and Web Vitals",
-            "badge": "Frontend Track",
-            "role": "Frontend Engineer",
+            "id": "github",
+            "title": f"Codebase Review: {top_repo} Architecture",
+            "subtitle": f"Production code review and architectural critique of {top_repo}",
+            "badge": f"Verified Repo: {top_repo}",
+            "role": "Full-Stack / Systems Engineer",
+            "status": "connected" if repos_list else "ready",
+            "evidence_source": f"GitHub: {top_repo}",
+            "grounding_summary": f"{len(repos_list)} Repositories • Primary: {top_repo} ({top_repo_lang})",
+            "description": f"Deep dive into your real codebase {top_repo}. Cyra evaluates code design, repository modularity, API contracts, schema models, and production trade-offs.",
+            "topics": ["Repository Architecture", "API Contracts & Modularity", "Refactoring & Technical Debt", "Production Hardening"],
+            "connected_platforms": [f"GitHub: {top_repo}"],
+            "evidence_badges": [top_repo, top_repo_lang, f"{len(repos_list)} Repositories"],
+            "tags": ["GitHub", "Code Review", "Production Code", top_repo],
+            "color": "#f97316",
+            "icon": "github",
+            "repositories": repos_list,
+            "button_text": "Start GitHub Interview →",
+        },
+        {
+            "id": "resume",
+            "title": f"Resume Deep Dive: {top_proj_name[:32]} & Ownership" if top_proj_name else "Resume Deep Dive & Technical Experience",
+            "subtitle": "Examine production deployments, technical stack choices, and measurable impact",
+            "badge": f"Verified Profile ({len(skills_list)} Skills)" if skills_list else "Resume Grounded",
+            "role": "Software Engineer",
             "status": "ready",
-            "evidence_source": "Client-Side Engineering Standards",
-            "grounding_summary": "React Hooks, Virtualization, Web Vitals, SSR Hydration",
-            "description": "Deep dive into React 19, custom hooks, rendering lifecycles, memory leaks, virtualization, and Core Web Vitals performance.",
-            "topics": ["React 19 & Custom Hooks", "DOM Rendering & Web Vitals", "State Management & Memoization", "Hydration & SSR"],
-            "connected_platforms": ["React Architecture", "Web Standards"],
-            "tags": ["React 19", "Performance", "Web Vitals", "Architecture"],
-            "color": "#0ea5e9",
-            "icon": "layers",
-            "button_text": "Start Frontend Interview →",
+            "evidence_source": "Parsed Resume & Verified Work History",
+            "grounding_summary": f"Verified Projects: {top_proj_name or 'Portfolio Projects'} • {len(skills_list)} Verified Skills",
+            "description": "Questions exploring your actual resume achievements, production deployments, technical stack choices, and project outcomes.",
+            "topics": ["Production Incident Handling", "Architecture Tradeoffs", "Cross-Functional Impact", "Technology Migration"],
+            "connected_platforms": ["Resume", "Work History", "Certifications"],
+            "evidence_badges": [
+                top_proj_name[:24] if top_proj_name else "Project Portfolio",
+                f"{len(skills_list)} Verified Skills" if skills_list else "Verified Experience",
+            ],
+            "tags": ["Resume", "Experience", "Career Achievements", "Impact"],
+            "color": "#14b8a6",
+            "icon": "file-text",
+            "button_text": "Start Resume Interview →",
         },
         {
             "id": "backend",
-            "title": "Backend Engineering & Distributed APIs",
+            "title": f"Backend Engineering & Distributed APIs ({', '.join(backend_skills[:2]) if backend_skills else 'FastAPI, PostgreSQL'})",
             "subtitle": "FastAPI, async I/O, connection pool sizing, cache invalidation, and idempotent APIs",
-            "badge": "Backend Track",
+            "badge": "Backend Systems",
             "role": "Backend Systems Engineer",
             "status": "ready",
             "evidence_source": "Backend Systems & Concurrency",
-            "grounding_summary": "FastAPI, Connection Pooling, Async IO, Redis Caching",
+            "grounding_summary": f"Verified Skills: {', '.join(backend_skills[:3]) if backend_skills else 'FastAPI, Connection Pooling, Async IO, Redis'}",
             "description": "Assess API contracts, async worker pools, connection pool sizing, cache invalidation strategies, and idempotent endpoints.",
             "topics": ["Connection Pooling & Timeouts", "Redis Caching Strategies", "Idempotency & Transactions", "Async Concurrency"],
             "connected_platforms": ["FastAPI", "PostgreSQL", "Redis"],
+            "evidence_badges": backend_skills[:3] if backend_skills else ["FastAPI", "PostgreSQL", "Redis"],
             "tags": ["FastAPI", "APIs", "Concurrency", "PostgreSQL"],
             "color": "#10b981",
             "icon": "server",
             "button_text": "Start Backend Interview →",
         },
         {
+            "id": "frontend",
+            "title": f"Frontend Engineering & UI Architecture ({', '.join(frontend_skills[:2]) if frontend_skills else 'React 19'})",
+            "subtitle": "React 19, DOM lifecycle, custom hooks, memory leaks, virtualization, and Web Vitals",
+            "badge": "Frontend Architecture",
+            "role": "Frontend Engineer",
+            "status": "ready",
+            "evidence_source": "Client-Side Engineering Standards",
+            "grounding_summary": f"Verified Skills: {', '.join(frontend_skills[:3]) if frontend_skills else 'React Hooks, Virtualization, Web Vitals, SSR'}",
+            "description": "Deep dive into React 19, custom hooks, rendering lifecycles, memory leaks, virtualization, and Core Web Vitals performance.",
+            "topics": ["React 19 & Custom Hooks", "DOM Rendering & Web Vitals", "State Management & Memoization", "Hydration & SSR"],
+            "connected_platforms": ["React Architecture", "Web Standards"],
+            "evidence_badges": frontend_skills[:3] if frontend_skills else ["React 19", "Performance", "Web Vitals"],
+            "tags": ["React 19", "Performance", "Web Vitals", "Architecture"],
+            "color": "#0ea5e9",
+            "icon": "layers",
+            "button_text": "Start Frontend Interview →",
+        },
+        {
             "id": "database",
             "title": "Database Architecture, SQL & Transactions",
             "subtitle": "B-Tree vs Hash indexing, deadlock prevention, ACID isolation levels, and query plans",
-            "badge": f"HackerRank SQL ({hr_data['total_solved']} Solved)" if hr_data and hr_data.get("connected") else "Database Track",
+            "badge": f"HackerRank SQL ({hr_data['total_solved']} Solved)" if hr_data and hr_data.get("connected") else "Database Systems",
             "role": "Database & Backend Engineer",
             "status": "connected" if hr_data and hr_data.get("connected") else "ready",
             "evidence_source": "HackerRank SQL & Schema Engine",
@@ -3675,6 +3770,7 @@ def get_candidate_connected_resources(db: Optional[Session] = None, user: Option
             "description": "Master SQL query plans, B-Tree vs Hash indexes, deadlock prevention, write amplification, and ACID isolation levels.",
             "topics": ["B-Tree Indexing & Scans", "ACID Isolation Levels", "Deadlock Prevention", "Sharding & Partitioning"],
             "connected_platforms": ["PostgreSQL", "MySQL", "HackerRank SQL"],
+            "evidence_badges": ["PostgreSQL", "B-Tree Indexing", "ACID", "Transactions"],
             "tags": ["SQL", "Indexing", "ACID", "Transactions"],
             "color": "#8b5cf6",
             "icon": "database",
@@ -3684,7 +3780,7 @@ def get_candidate_connected_resources(db: Optional[Session] = None, user: Option
             "id": "system_design",
             "title": "System Design & Distributed Scalability",
             "subtitle": "Petabyte-scale distributed systems, database sharding, caching tiers, and rate limiters",
-            "badge": "Architecture Track",
+            "badge": "Distributed Scale",
             "role": "Distributed Systems Architect",
             "status": "ready",
             "evidence_source": "Distributed Systems Patterns",
@@ -3692,51 +3788,17 @@ def get_candidate_connected_resources(db: Optional[Session] = None, user: Option
             "description": "Design petabyte-scale distributed systems, database sharding, caching tiers (Redis), microservice resilience, and rate limiters.",
             "topics": ["Distributed Caching & Invalidation", "Sharding & Replication", "Rate Limiters & Queues", "CAP Theorem & Fault Tolerance"],
             "connected_platforms": ["Role Standards", "Cloud Frameworks"],
+            "evidence_badges": ["Scalability", "Microservices", "Partitioning", "High Throughput"],
             "tags": ["Scalability", "Microservices", "Partitioning", "High Throughput"],
             "color": "#ef4444",
             "icon": "server",
             "button_text": "Start System Design →",
         },
         {
-            "id": "github",
-            "title": "GitHub Architecture & Codebase Review",
-            "subtitle": "Production code review and architectural critique of your real repositories",
-            "badge": f"GitHub Connected ({len(repos_list)} Repositories)" if repos_list else "Codebase Track",
-            "role": "Full-Stack / Systems Engineer",
-            "status": "connected" if repos_list else "ready",
-            "evidence_source": f"GitHub: {top_repo}",
-            "grounding_summary": f"{len(repos_list)} Repositories: {', '.join([r['name'] for r in repos_list[:3]])}" if repos_list else "Repository & Codebase Architecture",
-            "description": f"Deep dive into your real codebases like {top_repo}. Cyra evaluates code design, repository modularity, API contracts, and production trade-offs.",
-            "topics": ["Repository Architecture", "API Contracts & Modularity", "Refactoring & Technical Debt", "Production Hardening"],
-            "connected_platforms": ["GitHub Repositories"] if gh_data else ["Project Portfolio"],
-            "tags": ["GitHub", "Code Review", "Production Code", top_repo],
-            "color": "#f97316",
-            "icon": "github",
-            "repositories": repos_list,
-            "button_text": "Start GitHub Interview →",
-        },
-        {
-            "id": "resume",
-            "title": "Resume Deep Dive & Technical Experience",
-            "subtitle": "Examine production deployments, technical stack choices, and measurable impact",
-            "badge": "Resume Grounded",
-            "role": "Software Engineer",
-            "status": "ready",
-            "evidence_source": "Parsed Resume & Verified Work History",
-            "grounding_summary": f"{len(certs_list)} Certifications • Verified Project Portfolio & Career History",
-            "description": "Questions exploring your actual resume achievements, production deployments, technical stack choices, and project outcomes.",
-            "topics": ["Production Incident Handling", "Architecture Tradeoffs", "Cross-Functional Impact", "Technology Migration"],
-            "connected_platforms": ["Resume", "Work History", "Certifications"],
-            "tags": ["Resume", "Experience", "Career Achievements", "Impact"],
-            "color": "#14b8a6",
-            "icon": "file-text",
-            "button_text": "Start Resume Interview →",
-        },
-        {
             "id": "behavioral",
             "title": "Behavioral & STAR Leadership Round",
             "subtitle": "Evaluate teamwork, ownership, conflict resolution, and incidents using STAR",
-            "badge": "Leadership Track",
+            "badge": "Leadership & STAR",
             "role": "Software Engineer",
             "status": "ready",
             "evidence_source": "STAR Framework & Leadership Principles",
@@ -3744,6 +3806,7 @@ def get_candidate_connected_resources(db: Optional[Session] = None, user: Option
             "description": "Scenario questions using the STAR framework (Situation, Task, Action, Result) evaluating teamwork, ownership, and engineering incidents.",
             "topics": ["Ownership & Bias for Action", "Conflict Resolution", "Disagreement & Commitment", "Production Outages"],
             "connected_platforms": ["STAR Method", "Leadership Frameworks"],
+            "evidence_badges": ["Situation", "Task", "Action", "Result"],
             "tags": ["Behavioral", "STAR Method", "Leadership", "Teamwork"],
             "color": "#10b981",
             "icon": "message-square",
@@ -3751,14 +3814,22 @@ def get_candidate_connected_resources(db: Optional[Session] = None, user: Option
         },
     ]
 
+    # Personalized Recommended Spotlight Track
+    recommended_track = categories[0]
+
     return {
         "connected_resources": {
             "hackerrank": hr_data,
             "leetcode": lc_data,
             "github": gh_data,
             "certifications": certs_list,
+            "skills": skills_list,
+            "projects": projects_list,
+            "target_role": target_role,
         },
+        "recommended_track": recommended_track,
         "available_modes": categories,
+        "categories": categories,
     }
 
 
