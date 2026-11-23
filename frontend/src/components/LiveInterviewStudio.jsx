@@ -158,7 +158,14 @@ export default function LiveInterviewStudio({
 
   // Comprehensive 7-Stage dynamic tracking
   const comprehensiveStage = qObj.stage_name || session?.comprehensive_stage || qObj.competency_phase || "Resume & Experience";
-  const stageNumber = qObj.stage_index || 1;
+  const stageNumber = qObj.stage_id || session?.current_stage_id || qObj.stage_index || 1;
+
+  // Socratic Adaptive state and educational guidance from Cyra Vance
+  const lastTranscriptEntry = session?.transcript?.length ? session.transcript[session.transcript.length - 1] : null;
+  const educationalGuidance = lastTranscriptEntry?.evaluation?.educational_guidance;
+  const activeProbingConcept = qObj.probing_concept || session?.probing_concept;
+  const activeFollowUpDepth = qObj.follow_up_depth || session?.follow_up_depth || (qObj.is_follow_up ? 1 : 0);
+  const activeProficiencyTier = qObj.difficulty_tier || session?.difficulty_tier || "mid";
 
   // Category layout determination (conditional rendering)
   // In Comprehensive mode, the workspace dynamically adapts to the current stage!
@@ -648,7 +655,7 @@ export default function LiveInterviewStudio({
                 gap: "8px",
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                 <span
                   style={{
                     fontSize: "0.72rem",
@@ -686,6 +693,56 @@ export default function LiveInterviewStudio({
                 >
                   {difficulty}
                 </span>
+                {isFollowUp && (
+                  <span
+                    style={{
+                      fontSize: "0.72rem",
+                      fontWeight: 700,
+                      padding: "3px 8px",
+                      borderRadius: "4px",
+                      background: "rgba(245, 158, 11, 0.15)",
+                      color: "#f59e0b",
+                      border: "1px solid rgba(245, 158, 11, 0.3)",
+                    }}
+                  >
+                    Follow-up {activeFollowUpDepth}/2
+                  </span>
+                )}
+                {activeProbingConcept && (
+                  <span
+                    style={{
+                      fontSize: "0.72rem",
+                      fontWeight: 700,
+                      padding: "3px 8px",
+                      borderRadius: "4px",
+                      background: "rgba(99, 102, 241, 0.15)",
+                      color: "#818cf8",
+                      border: "1px solid rgba(99, 102, 241, 0.3)",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "4px",
+                    }}
+                    title="Targeted Socratic concept being evaluated"
+                  >
+                    <span>🎯 Probing:</span>
+                    <span>{activeProbingConcept}</span>
+                  </span>
+                )}
+                <span
+                  style={{
+                    fontSize: "0.72rem",
+                    fontWeight: 700,
+                    textTransform: "capitalize",
+                    padding: "3px 8px",
+                    borderRadius: "4px",
+                    background: "rgba(148, 163, 184, 0.12)",
+                    color: "#cbd5e1",
+                    border: "1px solid rgba(148, 163, 184, 0.25)",
+                  }}
+                  title="Dynamic candidate proficiency tier"
+                >
+                  Proficiency: {activeProficiencyTier}
+                </span>
               </div>
 
               {/* Socratic Hint Trigger */}
@@ -711,6 +768,28 @@ export default function LiveInterviewStudio({
                 <span>{requestingHint ? "Thinking…" : "Get Socratic Hint"}</span>
               </button>
             </div>
+
+            {/* Educational Guidance from Cyra Vance if Candidate Struggled on Prior Turn */}
+            {educationalGuidance && (
+              <div
+                style={{
+                  marginBottom: "16px",
+                  padding: "12px 16px",
+                  borderRadius: "8px",
+                  background: "rgba(99, 102, 241, 0.1)",
+                  border: "1px solid rgba(99, 102, 241, 0.3)",
+                  color: "#e2e8f0",
+                  fontSize: "0.86rem",
+                  lineHeight: "1.5",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: "6px", fontWeight: 700, color: "#818cf8", marginBottom: "4px" }}>
+                  <Sparkles size={14} />
+                  <span>Dr. Cyra Vance's Socratic Synthesis</span>
+                </div>
+                <div>{educationalGuidance}</div>
+              </div>
+            )}
 
             {/* Question Text - Explicit High Contrast Pure White */}
             <div

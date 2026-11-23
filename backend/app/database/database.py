@@ -56,6 +56,21 @@ def ensure_proctoring_table() -> None:
         ProctoringEvent.__table__.create(bind=engine, checkfirst=True)
 
 
+def ensure_interview_session_columns() -> None:
+    """Ensure the adaptive_state column exists on interview_sessions table."""
+    inspector = inspect(engine)
+    if "interview_sessions" not in inspector.get_table_names():
+        return
+    existing_cols = {c["name"] for c in inspector.get_columns("interview_sessions")}
+    if "adaptive_state" not in existing_cols:
+        col_type = "JSON" if not DATABASE_URL.startswith("sqlite") else "TEXT"
+        with engine.begin() as conn:
+            try:
+                conn.execute(text(f"ALTER TABLE interview_sessions ADD COLUMN adaptive_state {col_type}"))
+            except Exception:
+                pass
+
+
 def ensure_roadmap_tables() -> None:
     """Ensure the career roadmap tables and columns exist safely without touching existing database tables."""
     from app.models.career_roadmap import (

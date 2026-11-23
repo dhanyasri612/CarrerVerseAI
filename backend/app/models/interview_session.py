@@ -18,6 +18,7 @@ class InterviewSession(Base):
     question_number = Column(Integer, nullable=False, default=1)
     transcript = Column(JSON, nullable=False, default=list)
     final_report = Column(JSON, nullable=True)
+    adaptive_state = Column(JSON, nullable=True, default=dict)
     status = Column(String(20), nullable=False, default="active")
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     completed_at = Column(DateTime, nullable=True)

@@ -332,6 +332,12 @@ def _question_payload(raw: Dict[str, Any]) -> InterviewQuestionPayload:
         competency_phase=str(raw.get("competency_phase") or COMPETENCY_PHASES[0]),
         repository_citations=citations,
         evidence_status=str(raw.get("evidence_status") or "grounded"),
+        follow_up_depth=int(raw.get("follow_up_depth") or 0),
+        probing_concept=str(raw.get("probing_concept")) if raw.get("probing_concept") else None,
+        difficulty_tier=str(raw.get("difficulty_tier") or "mid"),
+        follow_up_motivation=str(raw.get("follow_up_motivation")) if raw.get("follow_up_motivation") else None,
+        stage_id=int(raw.get("stage_id")) if raw.get("stage_id") is not None else None,
+        stage_name=str(raw.get("stage_name")) if raw.get("stage_name") else None,
     )
 
 
@@ -468,6 +474,37 @@ def _evaluation_payload(raw: Dict[str, Any]) -> InterviewAnswerEvaluation:
     is_fu = bool(raw.get("is_follow_up_needed", False))
     fu_prompt = raw.get("follow_up_question_prompt")
 
+    raw_gaps = raw.get("identified_knowledge_gaps") or missing_elements
+    if isinstance(raw_gaps, str):
+        raw_gaps = [raw_gaps]
+    elif not isinstance(raw_gaps, list):
+        raw_gaps = []
+    cleaned_gaps = [str(g).strip() for g in raw_gaps if g and str(g).strip()]
+
+    # Multi-dimensional difficulty adjustment
+    diff_adj = str(raw.get("difficulty_adjustment") or "").lower()
+    if diff_adj not in ["escalate", "maintain", "scaffold"]:
+        tech_score = (rubric or {}).get("technical_correctness", calc_score or 5)
+        depth_score = (rubric or {}).get("completeness_depth", calc_score or 5)
+        trade_score = (rubric or {}).get("tradeoff_analysis", calc_score or 5)
+        if tech_score >= 8 and depth_score >= 7 and trade_score >= 7 and len(cleaned_gaps) == 0:
+            diff_adj = "escalate"
+        elif tech_score <= 4 or depth_score <= 4:
+            diff_adj = "scaffold"
+        else:
+            diff_adj = "maintain"
+
+    prof_tier = str(raw.get("candidate_proficiency_tier") or "").lower()
+    if prof_tier not in ["junior", "mid", "senior", "staff"]:
+        if diff_adj == "escalate":
+            prof_tier = "senior"
+        elif diff_adj == "scaffold":
+            prof_tier = "junior"
+        else:
+            prof_tier = "mid"
+
+    edu_guidance = raw.get("educational_guidance")
+
     return InterviewAnswerEvaluation(
         assessment=str(assessment),
         strengths=[str(s) for s in strengths if s],
@@ -488,6 +525,10 @@ def _evaluation_payload(raw: Dict[str, Any]) -> InterviewAnswerEvaluation:
         evaluation_status=eval_status,
         is_follow_up_needed=is_fu,
         follow_up_question_prompt=str(fu_prompt) if fu_prompt else None,
+        identified_knowledge_gaps=cleaned_gaps,
+        difficulty_adjustment=diff_adj,
+        candidate_proficiency_tier=prof_tier,
+        educational_guidance=str(edu_guidance) if edu_guidance else None,
     )
 
 
@@ -1085,7 +1126,8 @@ CATEGORY_COMPETENCY_RULES: Dict[str, Dict[str, List[str]]] = {
         "required_indicators": [
             "array", "tree", "graph", "dynamic programming", "hash", "pointer",
             "window", "stack", "queue", "complexity", "search", "sort", "algorithm",
-            "heap", "string", "binary search", "recursion", "nums", "dp"
+            "heap", "string", "binary search", "recursion", "nums", "dp",
+            "rate limiter", "token bucket", "design", "data structure", "structure", "lru", "cache"
         ],
     },
     "database": {
@@ -4089,6 +4131,9 @@ def _base_prompt(
     is_follow_up: bool = False,
     follow_up_reason: Optional[str] = None,
     total_core_questions: int = 5,
+    probing_concept: Optional[str] = None,
+    follow_up_depth: int = 0,
+    difficulty_tier: str = "mid",
 ) -> str:
     proj_evidence = evidence.get("project_evidence") or {}
     has_repo = proj_evidence.get("has_repository", False)
@@ -4107,6 +4152,9 @@ def _base_prompt(
             "competency_phase": competency_phase,
             "is_follow_up": is_follow_up,
             "follow_up_reason": follow_up_reason,
+            "probing_concept": probing_concept,
+            "follow_up_depth": follow_up_depth,
+            "difficulty_tier": difficulty_tier,
             "evidence_status": ev_status,
             "repository_name": proj_evidence.get("repository_name"),
             "repository_language": proj_evidence.get("repository_language"),
@@ -4127,28 +4175,47 @@ def _provider_json(
     max_completion_tokens: Optional[int] = None,
     preferred_model: Optional[str] = None,
 ) -> Dict[str, Any]:
-    response = get_model_provider().generate_text(
-        system_prompt=system_prompt,
-        user_message=user_payload,
-        temperature=0.2,
-        max_completion_tokens=max_completion_tokens,
-        preferred_model=preferred_model,
-    )
+    provider = get_model_provider()
+    call_kwargs = {
+        "system_prompt": system_prompt,
+        "user_message": user_payload,
+        "temperature": 0.2,
+        "max_completion_tokens": max_completion_tokens,
+    }
+    try:
+        import inspect
+        sig = inspect.signature(provider.generate_text)
+        has_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+        if "preferred_model" in sig.parameters or has_kwargs:
+            if preferred_model:
+                call_kwargs["preferred_model"] = preferred_model
+    except Exception:
+        pass
+
+    response = provider.generate_text(**call_kwargs)
     try:
         return _parse_json(response.content)
     except ValueError as parse_error:
         tokens_for_repair = max_completion_tokens or 800
+        repair_kwargs = {
+            "system_prompt": (
+                "Return only one compact valid JSON object. Do not use markdown, commentary, "
+                "or additional text. Preserve the requested schema exactly."
+            ),
+            "user_message": f"Repair this malformed JSON into the requested schema:\n{response.content}",
+            "temperature": 0.0,
+            "max_completion_tokens": tokens_for_repair,
+        }
         try:
-            repair = get_model_provider().generate_text(
-                system_prompt=(
-                    "Return only one compact valid JSON object. Do not use markdown, commentary, "
-                    "or additional text. Preserve the requested schema exactly."
-                ),
-                user_message=f"Repair this malformed JSON into the requested schema:\n{response.content}",
-                temperature=0.0,
-                max_completion_tokens=tokens_for_repair,
-                preferred_model="qwen/qwen3.8-27b",
-            )
+            import inspect
+            sig = inspect.signature(provider.generate_text)
+            has_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+            if "preferred_model" in sig.parameters or has_kwargs:
+                repair_kwargs["preferred_model"] = "qwen/qwen3.8-27b"
+        except Exception:
+            pass
+        try:
+            repair = provider.generate_text(**repair_kwargs)
             return _parse_json(repair.content)
         except ValueError as repair_error:
             raise InterviewSessionStateError("AI provider returned an invalid interview response") from repair_error
@@ -4382,6 +4449,13 @@ Return ONLY JSON:
     "Key concept omitted (e.g., database index scan, concurrency lock)",
     "Missing error handling or retry policy"
   ],
+  "identified_knowledge_gaps": [
+    "Specific technical invariant or omitted concept to probe in follow-up"
+  ],
+  "is_follow_up_needed": true,
+  "difficulty_adjustment": "escalate | maintain | scaffold",
+  "candidate_proficiency_tier": "junior | mid | senior | staff",
+  "educational_guidance": "Concise Socratic explanation of the principle if candidate struggled",
   "how_to_explain": "Step-by-step framework: 1) Clarify constraints. 2) Propose core architecture or write the core query/function. 3) Explain trade-offs and edge cases.",
   "ideal_pitch_script": "\"Here is how to answer: In our architecture, I would...\" (Verbatim senior-level model answer)",
   "structural_framework": "Architecture-Tradeoff / STAR / Edge-Case Framework",
@@ -4449,6 +4523,23 @@ def _to_response(session: InterviewSession) -> InterviewSessionResponse:
     comp_stages = getattr(cur_q, "completed_stages", []) if cur_q else []
     pend_stages = getattr(cur_q, "pending_stages", []) if cur_q else []
 
+    if session.interview_mode in ["comprehensive", "all_in_one", "mastery"]:
+        if not stage_name or stage_id is None:
+            stage_inf = get_comprehensive_stage_info(session.transcript or [], total_core)
+            stage_name = stage_inf["stage_name"]
+            stage_id = stage_inf["stage_id"]
+            comp_stages = stage_inf["completed_stages"]
+            pend_stages = stage_inf["pending_stages"]
+
+    adapt = session.adaptive_state if isinstance(session.adaptive_state, dict) else {}
+    fu_depth = getattr(cur_q, "follow_up_depth", None) if cur_q else None
+    if fu_depth is None:
+        fu_depth = int(adapt.get("follow_up_depth", 0))
+    probing_concept = getattr(cur_q, "probing_concept", None) or adapt.get("probing_concept")
+    diff_tier = getattr(cur_q, "difficulty_tier", None) or adapt.get("proficiency_tier", "mid")
+    covered_concepts = list(adapt.get("covered_concepts", []))
+    unresolved_gaps = list(adapt.get("unresolved_gaps", []))
+
     return InterviewSessionResponse(
         session_id=session.session_id,
         candidate_id=session.candidate_id,
@@ -4466,6 +4557,12 @@ def _to_response(session: InterviewSession) -> InterviewSessionResponse:
         current_stage_id=stage_id,
         completed_stages=comp_stages,
         pending_stages=pend_stages,
+        adaptive_state=adapt,
+        follow_up_depth=fu_depth,
+        probing_concept=probing_concept,
+        difficulty_tier=diff_tier,
+        covered_concepts=covered_concepts,
+        unresolved_gaps=unresolved_gaps,
         transcript=transcript,
         status=session.status,
         created_at=session.created_at,
@@ -4733,6 +4830,10 @@ def _generate_question_with_diversity(
     is_follow_up: bool = False,
     follow_up_reason: Optional[str] = None,
     total_core_questions: int = 5,
+    probing_concept: Optional[str] = None,
+    follow_up_depth: int = 0,
+    difficulty_tier: str = "mid",
+    follow_up_stage_info: Optional[Dict[str, Any]] = None,
 ) -> InterviewQuestionPayload:
     """
     Guarantees diverse, non-repetitive question generation by:
@@ -4772,7 +4873,10 @@ def _generate_question_with_diversity(
 
     stage_info = None
     if session.interview_mode in ["comprehensive", "all_in_one", "mastery"]:
-        stage_info = get_comprehensive_stage_info(transcript, total_core_questions, evidence)
+        if is_follow_up and follow_up_stage_info:
+            stage_info = follow_up_stage_info
+        else:
+            stage_info = get_comprehensive_stage_info(transcript, total_core_questions, evidence)
         target_category = stage_info["category"]
         effective_phase = stage_info["stage_name"]
     else:
@@ -4788,6 +4892,13 @@ def _generate_question_with_diversity(
         competency_phase=effective_phase,
         is_follow_up=is_follow_up,
     )
+    if is_follow_up and probing_concept:
+        targeted_prompt += (
+            f"\n\nCRITICAL SOCRATIC DIRECTIVE: Follow up directly on the candidate's omitted or shallow concept: "
+            f"'{probing_concept}'. Follow-up depth level: {follow_up_depth}/2. Target difficulty tier: {difficulty_tier}. "
+            f"Probe their practical architecture or code execution understanding of {probing_concept}. "
+            f"Do NOT invent ungrounded repositories, files, or commits."
+        )
 
     max_retries = 3
     for attempt in range(max_retries):
@@ -4806,6 +4917,9 @@ def _generate_question_with_diversity(
                     is_follow_up=is_follow_up,
                     follow_up_reason=follow_up_reason,
                     total_core_questions=total_core_questions,
+                    probing_concept=probing_concept,
+                    follow_up_depth=follow_up_depth,
+                    difficulty_tier=difficulty_tier,
                 ),
                 max_completion_tokens=900,
             )
@@ -4821,6 +4935,11 @@ def _generate_question_with_diversity(
             question.total_core_questions = total_core_questions
             question.is_follow_up = is_follow_up
             question.competency_phase = effective_phase
+            question.follow_up_depth = follow_up_depth if is_follow_up else 0
+            question.probing_concept = probing_concept if is_follow_up else None
+            question.difficulty_tier = difficulty_tier
+            if is_follow_up and probing_concept:
+                question.follow_up_motivation = f"Probing depth on {probing_concept}"
             if stage_info:
                 question.stage_id = stage_info["stage_id"]
                 question.stage_name = stage_info["stage_name"]
@@ -4879,6 +4998,11 @@ def _generate_question_with_diversity(
         fallback.completed_stages = stage_info["completed_stages"]
         fallback.pending_stages = stage_info["pending_stages"]
         fallback.competency_phase = stage_info["stage_name"]
+    fallback.follow_up_depth = follow_up_depth if is_follow_up else 0
+    fallback.probing_concept = probing_concept if is_follow_up else None
+    fallback.difficulty_tier = difficulty_tier
+    if is_follow_up and probing_concept:
+        fallback.follow_up_motivation = f"Probing depth on {probing_concept}"
     return localize_question_payload(fallback, session.language)
 
 
@@ -4912,6 +5036,16 @@ def create_interview_session(db: Session, current_user: User, request: Interview
 
         focus_topic = request.focus_topic or CATEGORY_DEFAULT_TOPICS.get(request.interview_mode, "General Software Engineering Round")
 
+        initial_adaptive = {
+            "follow_up_depth": 0,
+            "probing_concept": None,
+            "proficiency_tier": "mid",
+            "consecutive_strong": 0,
+            "consecutive_struggling": 0,
+            "covered_concepts": [],
+            "unresolved_gaps": [],
+        }
+
         session = InterviewSession(
             session_id=str(uuid.uuid4()),
             candidate_id=current_user.id,
@@ -4922,6 +5056,7 @@ def create_interview_session(db: Session, current_user: User, request: Interview
             question_number=1,
             transcript=[],
             status="active",
+            adaptive_state=initial_adaptive,
         )
         perf_tracker.session_id = session.session_id
 
@@ -4935,11 +5070,14 @@ def create_interview_session(db: Session, current_user: User, request: Interview
             candidate_id=current_user.id,
         ) as ctx_tracker:
             cached_candidate = InterviewCacheManager.get_candidate_evidence(current_user.id)
-            if cached_candidate and "retrieved_context" in cached_candidate:
+            if cached_candidate and "retrieved_context" in cached_candidate and session_mode != "fresh":
                 context = cached_candidate["retrieved_context"]
                 ctx_tracker.set_cached(True)
             else:
-                context = _candidate_context(current_user.id, context_query, db=db, user=current_user)
+                try:
+                    context = _candidate_context(current_user.id, context_query, db=db, user=current_user)
+                except TypeError:
+                    context = _candidate_context(current_user.id, context_query)
 
         with InterviewPerformanceTracker(
             operation_name="candidate_project_evidence_retrieval",
@@ -5197,28 +5335,140 @@ def submit_interview_answer(
             else:
                 evaluation.natural_acknowledgment = f"Thank you for your answer. Let's make sure we clarify the core principles of {topic_name}."
 
-        # Adaptive follow-up logic: follow up only when needed and question wasn't already a follow-up
-        is_fu_needed = (
-            bool(evaluation.is_follow_up_needed)
-            or (
-                bool(evaluation.missing_elements)
-                and len(evaluation.missing_elements) >= 1
-                and len(effective_answer.split()) < 35
-            )
-        ) and not is_current_fu
+        # ── Step 3: Socratic Multi-Turn Adaptive Engine ──────────────────────────
+        adaptive_state = dict(session.adaptive_state or {})
+        covered_concepts = list(adaptive_state.get("covered_concepts", []))
+        unresolved_gaps = list(adaptive_state.get("unresolved_gaps", []))
+        current_proficiency = adaptive_state.get("proficiency_tier", "mid")
+        consecutive_strong = int(adaptive_state.get("consecutive_strong", 0))
+        consecutive_struggling = int(adaptive_state.get("consecutive_struggling", 0))
+        active_probing_concept = adaptive_state.get("probing_concept")
+        current_fu_depth = int(question.follow_up_depth or adaptive_state.get("follow_up_depth", 0)) if is_current_fu else 0
 
-        if is_fu_needed:
+        eval_score = evaluation.score or 0
+        new_gaps = evaluation.identified_knowledge_gaps or evaluation.missing_elements or []
+
+        # Gap resolution & tracking
+        if is_current_fu and active_probing_concept:
+            if eval_score >= 7:
+                if active_probing_concept not in covered_concepts:
+                    covered_concepts.append(active_probing_concept)
+                if active_probing_concept in unresolved_gaps:
+                    unresolved_gaps.remove(active_probing_concept)
+            else:
+                if active_probing_concept not in unresolved_gaps:
+                    unresolved_gaps.append(active_probing_concept)
+
+        for gap in new_gaps:
+            gap_str = str(gap).strip()
+            if gap_str and gap_str not in unresolved_gaps and gap_str not in covered_concepts:
+                unresolved_gaps.append(gap_str)
+
+        # Multi-dimensional difficulty adjustment:
+        # Evaluates technical correctness, conceptual depth, trade-off analysis, not just raw score
+        rubric = getattr(evaluation, "rubric_scores", {}) or getattr(evaluation, "scoring_rubric", {})
+        if isinstance(rubric, dict):
+            tech_score = rubric.get("technical_correctness", eval_score)
+            depth_score = rubric.get("completeness_depth", eval_score)
+            trade_score = rubric.get("tradeoff_analysis", eval_score)
+        else:
+            tech_score = getattr(rubric, "technical_correctness", eval_score)
+            depth_score = getattr(rubric, "completeness_depth", eval_score)
+            trade_score = getattr(rubric, "tradeoff_analysis", eval_score)
+
+        is_strong_turn = (
+            tech_score >= 8
+            and depth_score >= 7
+            and eval_score >= 8
+            and classified_intent == "technical_answer"
+        )
+        is_struggling_turn = (
+            tech_score <= 4
+            or depth_score <= 4
+            or eval_score <= 4
+        ) and classified_intent not in ["greeting", "repeat_question", "clarification_request"]
+
+        if is_strong_turn:
+            consecutive_strong += 1
+            consecutive_struggling = 0
+        elif is_struggling_turn:
+            consecutive_struggling += 1
+            consecutive_strong = 0
+        else:
+            consecutive_strong = max(0, consecutive_strong - 1)
+            consecutive_struggling = max(0, consecutive_struggling - 1)
+
+        tier_order = ["junior", "mid", "senior", "staff"]
+        cur_tier_idx = tier_order.index(current_proficiency) if current_proficiency in tier_order else 1
+        next_proficiency = current_proficiency
+
+        if consecutive_strong >= 2:
+            if cur_tier_idx < len(tier_order) - 1:
+                next_proficiency = tier_order[cur_tier_idx + 1]
+                consecutive_strong = 0
+        elif consecutive_struggling >= 2:
+            if cur_tier_idx > 0:
+                next_proficiency = tier_order[cur_tier_idx - 1]
+                consecutive_struggling = 0
+
+        # Socratic follow-up decision:
+        # 1. Max 2 follow-ups per core question.
+        # 2. Advance immediately if candidate demonstrated mastery (eval_score >= 8 and no critical gaps).
+        # 3. If candidate struggled through 2 follow-ups, attach educational guidance and advance to next core question.
+        # 4. Skip/greeting/clarification never triggers technical follow-up.
+        has_unresolved_gaps = len(unresolved_gaps) > 0
+        can_follow_up = current_fu_depth < 2
+        is_substantive = classified_intent in ["technical_answer", "dont_know"] and len(effective_answer.split()) >= 3
+        needs_probing = (eval_score < 8 or has_unresolved_gaps) and is_substantive
+
+        should_follow_up = can_follow_up and needs_probing and has_unresolved_gaps
+
+        if should_follow_up:
             next_is_fu = True
+            next_fu_depth = current_fu_depth + 1
             next_core_index = cur_core_index
+            target_probing_concept = unresolved_gaps[0]
             next_phase = question.competency_phase or COMPETENCY_PHASES[min(cur_core_index - 1, 4)]
-            fu_reason = evaluation.follow_up_reason or "Clarify trade-offs and edge-case failure modes."
+            fu_reason = f"Probing depth on {target_probing_concept}"
             should_conclude = False
         else:
             next_is_fu = False
+            next_fu_depth = 0
             next_core_index = cur_core_index + 1
+            target_probing_concept = None
             next_phase = COMPETENCY_PHASES[min(next_core_index - 1, 4)] if next_core_index <= total_core else COMPETENCY_PHASES[4]
             fu_reason = None
             should_conclude = next_core_index > total_core
+
+            if current_fu_depth >= 2 and eval_score < 6:
+                if not evaluation.educational_guidance:
+                    concept_label = active_probing_concept or question.topic or "the core system component"
+                    evaluation.educational_guidance = (
+                        f"In production architectures, {concept_label} is implemented with idempotency guards, "
+                        f"resilient connection pools, and circuit breakers to isolate failure cascades."
+                    )
+
+        # Pin stage info for Comprehensive rounds so follow-ups never increment the stage index!
+        follow_up_stage_info = None
+        if session.interview_mode in ["comprehensive", "all_in_one", "mastery"]:
+            follow_up_stage_info = {
+                "stage_id": getattr(question, "stage_id", None) or 1,
+                "stage_name": getattr(question, "stage_name", None) or question.competency_phase or "Core Competency",
+                "category": question.track or session.interview_mode,
+                "total_stages": getattr(question, "total_stages", 7) or 7,
+                "completed_stages": getattr(question, "completed_stages", []) or [],
+                "pending_stages": getattr(question, "pending_stages", []) or [],
+            }
+
+        # Update and persist adaptive state in database session
+        adaptive_state["follow_up_depth"] = next_fu_depth
+        adaptive_state["probing_concept"] = target_probing_concept
+        adaptive_state["proficiency_tier"] = next_proficiency
+        adaptive_state["consecutive_strong"] = consecutive_strong
+        adaptive_state["consecutive_struggling"] = consecutive_struggling
+        adaptive_state["covered_concepts"] = covered_concepts
+        adaptive_state["unresolved_gaps"] = unresolved_gaps
+        session.adaptive_state = adaptive_state
 
         entry = InterviewTranscriptEntry(
             question_number=session.question_number,
@@ -5274,6 +5524,10 @@ def submit_interview_answer(
                     is_follow_up=next_is_fu,
                     follow_up_reason=fu_reason,
                     total_core_questions=total_core,
+                    probing_concept=target_probing_concept,
+                    follow_up_depth=next_fu_depth,
+                    difficulty_tier=next_proficiency,
+                    follow_up_stage_info=follow_up_stage_info if next_is_fu else None,
                 )
             next_question = _attach_technical_citations(next_question, context)
             next_question.core_question_index = next_core_index
@@ -5285,6 +5539,11 @@ def submit_interview_answer(
                 next_question.repository_citations = proj_evidence["repository_citations"][:3]
             if proj_evidence.get("evidence_status"):
                 next_question.evidence_status = proj_evidence["evidence_status"]
+            next_question.follow_up_depth = next_fu_depth
+            next_question.probing_concept = target_probing_concept
+            next_question.difficulty_tier = next_proficiency
+            if next_is_fu and target_probing_concept:
+                next_question.follow_up_motivation = f"Probing depth on {target_probing_concept}"
             dumped_next = next_question.model_dump(mode="json")
             dumped_next["session_mode"] = sess_mode
             dumped_next["repository_id"] = repo_id

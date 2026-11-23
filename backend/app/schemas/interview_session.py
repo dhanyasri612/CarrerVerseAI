@@ -150,6 +150,10 @@ class InterviewQuestionPayload(BaseModel):
     total_stages: Optional[int] = None
     completed_stages: List[str] = Field(default_factory=list)
     pending_stages: List[str] = Field(default_factory=list)
+    follow_up_depth: int = 0
+    probing_concept: Optional[str] = None
+    difficulty_tier: str = "mid"
+    follow_up_motivation: Optional[str] = None
 
     def model_post_init(self, __context: Any) -> None:
         if not self.question_text and self.question:
@@ -200,6 +204,10 @@ class InterviewAnswerEvaluation(BaseModel):
     evaluation_status: str = Field(default="evaluated", description="'evaluated' | 'provisional' | 'failed' | 'unavailable'")
     is_follow_up_needed: bool = False
     follow_up_question_prompt: Optional[str] = None
+    identified_knowledge_gaps: List[str] = Field(default_factory=list, description="Specific technical invariants, edge cases, or concepts omitted")
+    difficulty_adjustment: str = Field(default="maintain", description="'escalate' | 'maintain' | 'scaffold'")
+    candidate_proficiency_tier: str = Field(default="mid", description="'junior' | 'mid' | 'senior' | 'staff'")
+    educational_guidance: Optional[str] = Field(default=None, description="Concise Socratic guidance if candidate struggled after maximum follow-up")
 
 
 class InterviewTranscriptEntry(BaseModel):
@@ -257,6 +265,12 @@ class InterviewSessionResponse(BaseModel):
     current_stage_id: Optional[int] = None
     completed_stages: List[str] = Field(default_factory=list)
     pending_stages: List[str] = Field(default_factory=list)
+    adaptive_state: Optional[Dict[str, Any]] = None
+    follow_up_depth: int = 0
+    probing_concept: Optional[str] = None
+    difficulty_tier: str = "mid"
+    covered_concepts: List[str] = Field(default_factory=list)
+    unresolved_gaps: List[str] = Field(default_factory=list)
     transcript: List[InterviewTranscriptEntry] = Field(default_factory=list)
     status: str
     created_at: datetime

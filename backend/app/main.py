@@ -14,6 +14,7 @@ from app.database.database import (
     ensure_course_document_table,
     ensure_proctoring_table,
     ensure_roadmap_tables,
+    ensure_interview_session_columns,
 )
 from app.core.config import CORS_ORIGINS
 from app.models.role import Role
@@ -62,6 +63,7 @@ ensure_resume_cache_columns()
 ensure_course_document_table()
 ensure_proctoring_table()
 ensure_roadmap_tables()
+ensure_interview_session_columns()
 app = FastAPI()
 app.add_middleware(
     CORSMiddleware,
