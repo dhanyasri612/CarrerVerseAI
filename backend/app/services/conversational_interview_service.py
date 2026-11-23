@@ -5388,40 +5388,45 @@ def submit_interview_answer(
             or eval_score <= 4
         ) and classified_intent not in ["greeting", "repeat_question", "clarification_request"]
 
-        if is_strong_turn:
-            consecutive_strong += 1
-            consecutive_struggling = 0
-        elif is_struggling_turn:
-            consecutive_struggling += 1
-            consecutive_strong = 0
-        else:
-            consecutive_strong = max(0, consecutive_strong - 1)
-            consecutive_struggling = max(0, consecutive_struggling - 1)
-
         tier_order = ["junior", "mid", "senior", "staff"]
         cur_tier_idx = tier_order.index(current_proficiency) if current_proficiency in tier_order else 1
         next_proficiency = current_proficiency
 
-        if consecutive_strong >= 2:
+        if is_strong_turn:
+            consecutive_strong += 1
+            consecutive_struggling = 0
             if cur_tier_idx < len(tier_order) - 1:
                 next_proficiency = tier_order[cur_tier_idx + 1]
-                consecutive_strong = 0
-        elif consecutive_struggling >= 2:
-            if cur_tier_idx > 0:
-                next_proficiency = tier_order[cur_tier_idx - 1]
-                consecutive_struggling = 0
+        elif is_struggling_turn:
+            consecutive_struggling += 1
+            consecutive_strong = 0
+            if consecutive_struggling >= 2:
+                if cur_tier_idx > 0:
+                    next_proficiency = tier_order[cur_tier_idx - 1]
+                    consecutive_struggling = 0
+        else:
+            consecutive_strong = max(0, consecutive_strong - 1)
+            consecutive_struggling = max(0, consecutive_struggling - 1)
 
         # Socratic follow-up decision:
         # 1. Max 2 follow-ups per core question.
-        # 2. Advance immediately if candidate demonstrated mastery (eval_score >= 8 and no critical gaps).
-        # 3. If candidate struggled through 2 follow-ups, attach educational guidance and advance to next core question.
-        # 4. Skip/greeting/clarification never triggers technical follow-up.
+        # 2. Advance immediately if candidate demonstrated mastery (eval_score >= 8).
+        # 3. If candidate answers correctly in the first follow-up (eval_score >= 7), move forward immediately.
+        # 4. If candidate struggled through 2 follow-ups, attach educational guidance and advance to next core question.
+        # 5. Skip/greeting/clarification never triggers technical follow-up.
         has_unresolved_gaps = len(unresolved_gaps) > 0
         can_follow_up = current_fu_depth < 2
         is_substantive = classified_intent in ["technical_answer", "dont_know"] and len(effective_answer.split()) >= 3
         needs_probing = (eval_score < 8 or has_unresolved_gaps) and is_substantive
 
-        should_follow_up = can_follow_up and needs_probing and has_unresolved_gaps
+        if is_current_fu and eval_score >= 7:
+            # User requirement: If the candidate answers correctly in the first follow-up, move forward immediately.
+            should_follow_up = False
+        elif not is_current_fu and eval_score >= 8:
+            # Candidate demonstrated mastery on core question; proceed to next core question.
+            should_follow_up = False
+        else:
+            should_follow_up = can_follow_up and needs_probing and has_unresolved_gaps
 
         if should_follow_up:
             next_is_fu = True
