@@ -2,116 +2,87 @@ import React, { createContext, useContext, useEffect, useState } from "react";
 
 export const THEMES = [
   {
-    id: "paper-iris",
-    name: "Paper / Iris",
-    personality: "Editorial Magazine",
-    description: "Warm paper ivory, deep charcoal typography, vibrant iris accent",
+    id: "light",
+    name: "Light Mode",
+    personality: "Clean & Focused",
+    description: "Clean white and soft neutral surfaces, deep charcoal typography, restrained teal accent",
     mode: "light",
-    preview: { bg: "#F9F8F5", surface: "#FFFFFF", accent: "#4F46E5", text: "#1C1C1E" }
+    preview: { bg: "#F8FAFC", surface: "#FFFFFF", accent: "#0D9488", text: "#0F172A" },
   },
   {
-    id: "midnight-nebula",
-    name: "Midnight / Nebula",
-    personality: "Deep AI Workspace",
-    description: "Near-black navy, electric indigo glow, crisp warm white typography",
+    id: "dark",
+    name: "Dark Mode",
+    personality: "Deep Slate & Teal",
+    description: "Deep slate navy surfaces, soft white typography, restrained teal accent",
     mode: "dark",
-    preview: { bg: "#0B0E14", surface: "#171B26", accent: "#6366F1", text: "#F1F3F9" }
-  },
-  {
-    id: "clay-sunrise",
-    name: "Clay / Sunrise",
-    personality: "Creative Studio",
-    description: "Warm cream, dark brown-charcoal, terracotta and coral warmth",
-    mode: "light",
-    preview: { bg: "#FAF6F0", surface: "#FFFFFF", accent: "#D9532F", text: "#261F1A" }
-  },
-  {
-    id: "moss-graphite",
-    name: "Moss / Graphite",
-    personality: "Technical & Mature",
-    description: "Soft graphite and stone, emerald moss accent, high clarity",
-    mode: "dark",
-    preview: { bg: "#181B1A", surface: "#252A28", accent: "#34D399", text: "#EDF2EE" }
-  },
-  {
-    id: "ocean-mist",
-    name: "Ocean / Mist",
-    personality: "Analytical & Focused",
-    description: "Misty white-blue, deep navy typography, deep teal accents",
-    mode: "light",
-    preview: { bg: "#F2F7FA", surface: "#FFFFFF", accent: "#0284C7", text: "#0E2233" }
-  },
-  {
-    id: "cinema-night",
-    name: "Cinema / Night",
-    personality: "Atmospheric & Reflective",
-    description: "Deep noir slate, warm amber gold accents, cinematic contrast",
-    mode: "dark",
-    preview: { bg: "#1C1B18", surface: "#25231E", accent: "#D4AD63", text: "#F0E8D7" }
-  },
-  {
-    id: "mono-graphite",
-    name: "Mono / Graphite",
-    personality: "Technical Precision",
-    description: "Precision graphite and stone, clean slate accents, high contrast",
-    mode: "light",
-    preview: { bg: "#E9E9E3", surface: "#F2F2EC", accent: "#414C49", text: "#292D2D" }
+    preview: { bg: "#0B111A", surface: "#131C2B", accent: "#14B8A6", text: "#F1F5F9" },
   },
 ];
 
 const ALIASES = {
-  paper: "paper-iris",
-  "paper-ink": "paper-iris",
-  editorial: "paper-iris",
-  black: "midnight-nebula",
-  "black-cobalt": "midnight-nebula",
-  midnight: "midnight-nebula",
-  clay: "clay-sunrise",
-  "clay-poster": "clay-sunrise",
-  botanical: "moss-graphite",
-  "botanical-moss": "moss-graphite",
-  graphite: "moss-graphite",
-  ocean: "ocean-mist",
-  cinema: "cinema-night",
-  mono: "mono-graphite",
+  light: "light",
+  paper: "light",
+  "paper-iris": "light",
+  "paper-ink": "light",
+  editorial: "light",
+  clay: "light",
+  "clay-sunrise": "light",
+  "clay-poster": "light",
+  ocean: "light",
+  "ocean-mist": "light",
+  mono: "light",
+  "mono-graphite": "light",
+  dark: "dark",
+  black: "dark",
+  "black-cobalt": "dark",
+  midnight: "dark",
+  "midnight-nebula": "dark",
+  botanical: "dark",
+  "botanical-moss": "dark",
+  graphite: "dark",
+  "moss-graphite": "dark",
+  cinema: "dark",
+  "cinema-night": "dark",
 };
 
 const ThemeContext = createContext({
-  theme: "paper-iris",
+  theme: "light",
   setTheme: () => {},
+  toggleTheme: () => {},
   themes: THEMES,
   currentThemeMeta: THEMES[0],
 });
 
 const THEME_STORAGE_KEY = "careerverse_theme_preference_v2";
 
+function resolveThemeId(raw) {
+  if (!raw) return null;
+  const key = String(raw).trim().toLowerCase();
+  const resolved = ALIASES[key] || key;
+  return resolved === "light" || resolved === "dark" ? resolved : null;
+}
+
 export function ThemeProvider({ children }) {
   const [theme, setThemeState] = useState(() => {
     try {
       if (typeof window !== "undefined") {
-        const queryTheme = new URLSearchParams(window.location.search).get("theme");
-        if (queryTheme) {
-          const resolved = ALIASES[queryTheme] || queryTheme;
-          if (THEMES.some((t) => t.id === resolved)) return resolved;
-        }
+        const queryTheme = resolveThemeId(new URLSearchParams(window.location.search).get("theme"));
+        if (queryTheme) return queryTheme;
       }
-      const saved = localStorage.getItem(THEME_STORAGE_KEY);
-      if (saved) {
-        const resolved = ALIASES[saved] || saved;
-        if (THEMES.some((t) => t.id === resolved)) return resolved;
-      }
+      const saved = resolveThemeId(localStorage.getItem(THEME_STORAGE_KEY));
+      if (saved) return saved;
     } catch {
       // localStorage not accessible
     }
     if (typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
-      return "midnight-nebula";
+      return "dark";
     }
-    return "paper-iris";
+    return "light";
   });
 
   const setTheme = (newTheme) => {
-    const resolved = ALIASES[newTheme] || newTheme;
-    if (THEMES.some((t) => t.id === resolved)) {
+    const resolved = resolveThemeId(newTheme);
+    if (resolved) {
       setThemeState(resolved);
       try {
         localStorage.setItem(THEME_STORAGE_KEY, resolved);
@@ -121,17 +92,20 @@ export function ThemeProvider({ children }) {
     }
   };
 
+  const toggleTheme = () => {
+    setTheme(theme === "dark" ? "light" : "dark");
+  };
+
   const currentThemeMeta = THEMES.find((t) => t.id === theme) || THEMES[0];
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
-    const isDark = currentThemeMeta.mode === "dark";
-    document.documentElement.setAttribute("data-color-mode", isDark ? "dark" : "light");
-    document.documentElement.style.colorScheme = isDark ? "dark" : "light";
-  }, [theme, currentThemeMeta]);
+    document.documentElement.setAttribute("data-color-mode", theme);
+    document.documentElement.style.colorScheme = theme;
+  }, [theme]);
 
   return (
-    <ThemeContext.Provider value={{ theme, setTheme, themes: THEMES, currentThemeMeta }}>
+    <ThemeContext.Provider value={{ theme, setTheme, toggleTheme, themes: THEMES, currentThemeMeta }}>
       {children}
     </ThemeContext.Provider>
   );

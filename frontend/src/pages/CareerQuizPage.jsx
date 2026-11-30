@@ -96,39 +96,34 @@ export default function CareerQuizPage() {
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "var(--cv-space-8)" }}>
-      {/* ─── CHAPTER INTRO ───────────────────────────────────────────────── */}
-      <header className="cv-chapter-intro">
-        <span className="cv-chapter-number">CHAPTER 03</span>
-        <div>
-          <div className="cv-chapter-kicker">03 &nbsp; / &nbsp; Career Compass</div>
-          <h1 className="cv-chapter-title">
-            A compass is useful<br /><span className="serif">when it listens.</span>
-          </h1>
-          <p className="cv-chapter-deck">
-            Take a reflective career assessment to map your working preferences, technical inclinations,
-            and leadership style to uncover where you excel most naturally.
-          </p>
-          {error && (
-            <div className="cv-note-block" style={{ borderColor: "var(--cv-danger)", color: "var(--cv-danger)", marginTop: "16px", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <AlertCircle size={16} />
-                <div><strong>AI Service Notice:</strong> {error}</div>
-              </div>
-              <button
-                type="button"
-                className="cv-text-button"
-                onClick={startQuiz}
-                style={{ cursor: "pointer", color: "var(--cv-accent)", fontWeight: 600 }}
-              >
-                Retry
-              </button>
-            </div>
-          )}
+    <div style={{ maxWidth: 960, margin: "0 auto", padding: "24px 24px 56px", display: "flex", flexDirection: "column", gap: "24px" }}>
+      {/* ─── HEADER ──────────────────────────────────────────────────────── */}
+      <header style={{ paddingBottom: "16px", borderBottom: "1px solid var(--cv-border)" }}>
+        <div style={{ fontSize: "0.72rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--cv-accent)", marginBottom: "4px" }}>
+          Career Compass
         </div>
-        <p className="cv-intro-aside">
-          All responses are evaluated against verified industry roles to suggest natural career trajectories.
+        <h1 style={{ margin: 0, fontSize: "1.65rem", fontWeight: 700, letterSpacing: "-0.02em", color: "var(--cv-text)" }}>
+          Engineering Alignment Assessment
+        </h1>
+        <p style={{ margin: "4px 0 0", fontSize: "0.9rem", color: "var(--cv-text-muted)" }}>
+          Map your working preferences, systems instincts, and leadership style to natural career trajectories.
         </p>
+        {error && (
+          <div className="cv-note-block" style={{ borderColor: "var(--cv-danger)", color: "var(--cv-danger)", marginTop: "14px", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <AlertCircle size={16} />
+              <div><strong>AI Service Notice:</strong> {error}</div>
+            </div>
+            <button
+              type="button"
+              className="cv-text-button"
+              onClick={startQuiz}
+              style={{ cursor: "pointer", color: "var(--cv-accent)", fontWeight: 600 }}
+            >
+              Retry
+            </button>
+          </div>
+        )}
       </header>
 
       {/* ─── PHASE: START QUIZ ───────────────────────────────────────────── */}

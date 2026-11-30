@@ -70,8 +70,9 @@ export const PREFERRED_VOICE_NAMES = [
  */
 export const SUPPORTED_INTERVIEW_LANGUAGES = [
   { code: "en", bcp47: "en-IN", fallbackBcp47: "en-US", label: "English", flag: "🇮🇳", native: "English (India / US)" },
-  { code: "ta", bcp47: "ta-IN", fallbackBcp47: "ta", label: "Tamil", flag: "🇮🇳", native: "தமிழ் / Tanglish" },
-  { code: "hi", bcp47: "hi-IN", fallbackBcp47: "hi", label: "Hindi", flag: "🇮🇳", native: "हिन्दी / Hinglish" },
+  { code: "ta", bcp47: "ta-IN", fallbackBcp47: "ta", label: "Tamil", flag: "🇮🇳", native: "தமிழ்" },
+  { code: "tanglish", bcp47: "en-US", fallbackBcp47: "en-IN", label: "Tanglish", flag: "🇮🇳", native: "Tanglish (Conversational Tamil)" },
+  { code: "hi", bcp47: "hi-IN", fallbackBcp47: "hi", label: "Hindi", flag: "🇮🇳", native: "हिन्दी" },
   { code: "te", bcp47: "te-IN", fallbackBcp47: "te", label: "Telugu", flag: "🇮🇳", native: "తెలుగు", limitedSupport: true, limitedSupportNote: "Voice: rare outside Android/ChromeOS" },
   { code: "kn", bcp47: "kn-IN", fallbackBcp47: "kn", label: "Kannada", flag: "🇮🇳", native: "ಕನ್ನಡ", limitedSupport: true, limitedSupportNote: "Beta — limited voice support on most platforms" },
   { code: "ml", bcp47: "ml-IN", fallbackBcp47: "ml", label: "Malayalam", flag: "🇮🇳", native: "മലയാളം", limitedSupport: true, limitedSupportNote: "Beta — limited voice support on most platforms" },
@@ -81,7 +82,10 @@ export const SUPPORTED_INTERVIEW_LANGUAGES = [
 ];
 
 export function getLanguageConfig(langCode = "en") {
-  const code = (langCode || "en").toLowerCase().slice(0, 2);
+  const raw = (langCode || "en").toLowerCase().trim();
+  const exact = SUPPORTED_INTERVIEW_LANGUAGES.find((l) => l.code === raw);
+  if (exact) return exact;
+  const code = raw.slice(0, 2);
   return (
     SUPPORTED_INTERVIEW_LANGUAGES.find((l) => l.code === code) ||
     SUPPORTED_INTERVIEW_LANGUAGES[0]
@@ -94,15 +98,17 @@ export function getLanguageConfig(langCode = "en") {
  * unnaturally fast and clipped at browser default 1.0; 0.85x provides clear mentor pacing.
  */
 export function getDefaultSpeechRate(langCode = "en") {
-  const code = (langCode || "en").toLowerCase().slice(0, 2);
+  const raw = (langCode || "en").toLowerCase().trim();
+  if (raw === "tanglish") return 0.84;
+  const code = raw.slice(0, 2);
   if (code === "ta" || code === "ml" || code === "te" || code === "kn") {
-    return 0.85;
+    return 0.78;
   }
   if (code === "hi") {
-    return 0.9;
+    return 0.82;
   }
   if (["es", "fr", "de"].includes(code)) {
-    return 0.9;
+    return 0.86;
   }
   return 1.0;
 }
@@ -135,7 +141,11 @@ export function containsIndicScript(text) {
  */
 export function isVoiceAvailableForLang(voices = [], langCode = "en") {
   if (!voices || voices.length === 0) return false;
-  const target = (langCode || "en").toLowerCase().slice(0, 2);
+  const raw = (langCode || "en").toLowerCase().trim();
+  if (raw === "tanglish") {
+    return voices.some((v) => v.lang && v.lang.toLowerCase().startsWith("en"));
+  }
+  const target = raw.slice(0, 2);
   if (target === "ta") {
     return voices.some(
       (v) => (v.lang && v.lang.toLowerCase().startsWith("ta")) || /vani|tamil/i.test(v.name)
@@ -202,7 +212,8 @@ export function getLanguageVoiceMatch(voices = [], langCode = "en", preferredUri
 export function findBestVoiceForLang(voices = [], langCode = "en", preferredUri = "", text = "") {
   if (!voices || voices.length === 0) return null;
 
-  const target = (langCode || "en").toLowerCase().slice(0, 2);
+  const raw = (langCode || "en").toLowerCase().trim();
+  const target = raw === "tanglish" ? "en" : raw.slice(0, 2);
 
   // 1. If user explicitly selected a voice URI that matches the target language
   if (preferredUri) {
@@ -348,6 +359,9 @@ export function cleanTextForSpeech(rawText) {
   if (!rawText) return "";
   let text = String(rawText);
 
+  // Strip internal system/evidence metadata brackets like [General Technical Practice Question ...]
+  text = text.replace(/\[(?:General Technical Practice|No Resume Uploaded|Candidate Submitted Code|Terminal Execution Output)[^\]]*\]\s*/gi, "");
+
   // If there is an "Example Schema:", "Example Scenario:", "Example:", "Example 1:", split and only speak the main question prompt
   const exampleMatch = text.search(
     /\b(?:Example(?:\s+Schema|\s+Scenario|\s+1|\s*:)?:|Input:|Goal:)/i
@@ -404,11 +418,15 @@ export function cleanTextForSpeech(rawText) {
   // Clean trailing punctuation
   mainPrompt = mainPrompt.replace(/[.:,;]+$/, "");
 
-  if (hasExample && !mainPrompt.toLowerCase().includes("screen") && !mainPrompt.includes("திரையில்") && !mainPrompt.includes("स्क्रीन")) {
+  if (hasExample && !mainPrompt.toLowerCase().includes("screen") && !mainPrompt.includes("திரையில்") && !mainPrompt.includes("स्क्रीन") && !mainPrompt.includes("സ്ക്രീനിൽ")) {
     if (/[\u0B80-\u0BFF]/.test(mainPrompt)) {
       mainPrompt += ". ஒரு மாதிரி உதாரணம் திரையில் காட்டப்பட்டுள்ளது.";
+    } else if (/[\u0D00-\u0D7F]/.test(mainPrompt)) {
+      mainPrompt += ". ഒരു ഉദാഹരണം സ്ക്രീനിൽ കാണിച്ചിട്ടുണ്ട്.";
     } else if (/[\u0900-\u097F]/.test(mainPrompt)) {
       mainPrompt += ". एक उदाहरण कोड स्क्रीन पर प्रदर्शित है.";
+    } else if (/\b(?:pannunga|irukku|indha|epdi|eppadi|sollunga|kelvi|unga)\b/i.test(mainPrompt)) {
+      mainPrompt += ". Oru example screen-la kaattappattulladhu.";
     } else {
       mainPrompt += ". A code example is displayed on your screen.";
     }

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, HTTPException
 from sqlalchemy.orm import Session
 
 from app.database.session import get_db
@@ -129,7 +129,13 @@ def evaluate_dsa_code(
     from app.schemas.dsa_practice import DsaCodeExecutionRequest
     from app.services.dsa_service import evaluate_dsa_code_submission
     parsed_req = DsaCodeExecutionRequest(**payload)
-    return evaluate_dsa_code_submission(parsed_req, current_user)
+    resp = evaluate_dsa_code_submission(parsed_req, current_user)
+    if getattr(resp, "status", None) == "Service Unavailable":
+        raise HTTPException(
+            status_code=503,
+            detail=getattr(resp, "stdout", None) or "Code execution sandbox service is currently unavailable.",
+        )
+    return resp
 
 
 

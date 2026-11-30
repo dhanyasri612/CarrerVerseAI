@@ -1,0 +1,602 @@
+/* CareerVerse AI – Sign-in & Registration Glassmorphism + 3D Cyra Scene */
+
+.cv-auth2-root {
+  min-height: 100vh;
+  width: 100%;
+  position: relative;
+  overflow-x: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px 24px;
+  background:
+    radial-gradient(circle at 18% 22%, rgba(167, 139, 250, 0.28) 0%, transparent 46%),
+    radial-gradient(circle at 82% 24%, rgba(129, 140, 248, 0.24) 0%, transparent 48%),
+    radial-gradient(circle at 78% 82%, rgba(56, 189, 248, 0.18) 0%, transparent 45%),
+    linear-gradient(128deg, #ece6ff 0%, #ede9fe 48%, #eaf3ff 100%);
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  color: #0f172a;
+}
+
+.cv-auth2-wave-bl {
+  position: fixed;
+  left: -40px;
+  bottom: -20px;
+  width: 420px;
+  height: 150px;
+  pointer-events: none;
+  opacity: 0.65;
+  z-index: 0;
+}
+
+.cv-auth2-stage {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: 1080px;
+  min-height: 600px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 12px 0;
+}
+
+/* Left Floating Glassmorphism Form Card */
+.cv-auth2-card-wrap {
+  position: relative;
+  z-index: 4;
+  width: 100%;
+  max-width: 472px;
+  margin-left: 86px;
+  animation: cvAuthSlideUp 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.cv-auth2-card {
+  position: relative;
+  width: 100%;
+  padding: 32px 34px 28px;
+  border-radius: 26px;
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.84) 0%, rgba(248, 246, 255, 0.72) 100%);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1.5px solid rgba(255, 255, 255, 0.94);
+  box-shadow:
+    0 28px 64px -18px rgba(79, 70, 229, 0.24),
+    0 10px 28px -8px rgba(15, 23, 42, 0.08),
+    inset 0 1px 1px rgba(255, 255, 255, 0.96);
+}
+
+.cv-auth2-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+  margin-bottom: 18px;
+}
+
+.cv-auth2-brand-name {
+  font-size: 1.08rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #0f172a;
+}
+
+.cv-auth2-title {
+  margin: 0 0 6px;
+  font-size: 1.76rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: #0f172a;
+  line-height: 1.15;
+}
+
+.cv-auth2-subtitle {
+  margin: 0 0 22px;
+  font-size: 0.92rem;
+  color: #475569;
+  line-height: 1.45;
+}
+
+.cv-auth2-form {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+
+.cv-auth2-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cv-auth2-label {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #1e293b;
+}
+
+.cv-auth2-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.cv-auth2-input-icon {
+  position: absolute;
+  left: 14px;
+  color: #6d28d9;
+  opacity: 0.72;
+  display: inline-flex;
+  pointer-events: none;
+}
+
+.cv-auth2-input {
+  width: 100%;
+  height: 44px;
+  padding: 0 42px 0 44px !important;
+  border-radius: 12px;
+  border: 1.5px solid rgba(139, 92, 246, 0.24) !important;
+  background: rgba(250, 248, 255, 0.92) !important;
+  color: #0f172a !important;
+  font-size: 0.9rem;
+  font-weight: 500;
+  outline: none;
+  box-shadow: 0 2px 6px rgba(79, 70, 229, 0.04);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+}
+
+.cv-auth2-input::placeholder {
+  color: #94a3b8;
+}
+
+.cv-auth2-input:focus {
+  border-color: #6366f1 !important;
+  background: #ffffff !important;
+  box-shadow: 0 0 0 3.5px rgba(99, 102, 241, 0.16);
+}
+
+.cv-auth2-eye-btn {
+  position: absolute;
+  right: 10px;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: #64748b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.cv-auth2-eye-btn:hover {
+  color: #4f46e5;
+  background: rgba(99, 102, 241, 0.08);
+}
+
+.cv-auth2-eye-btn:focus-visible {
+  outline: 2px solid #6366f1;
+}
+
+.cv-auth2-row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 2px;
+}
+
+.cv-auth2-check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #334155;
+  cursor: pointer;
+  user-select: none;
+  position: relative;
+}
+
+.cv-auth2-check-native {
+  position: absolute;
+  opacity: 0;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.cv-auth2-check-box {
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  border: 1.5px solid rgba(124, 58, 237, 0.45);
+  background: rgba(250, 248, 255, 0.96);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+  flex-shrink: 0;
+}
+
+.cv-auth2-check-native:checked + .cv-auth2-check-box {
+  background: linear-gradient(135deg, #6d28d9 0%, #5b46f6 100%);
+  border-color: #6d28d9;
+  box-shadow: 0 3px 8px rgba(109, 40, 217, 0.32);
+}
+
+.cv-auth2-check-native:focus-visible + .cv-auth2-check-box {
+  box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.24);
+}
+
+.cv-auth2-link-btn {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #5b46f6;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.cv-auth2-link-btn:hover {
+  text-decoration: underline;
+}
+
+.cv-auth2-submit {
+  margin-top: 6px;
+  width: 100%;
+  height: 46px;
+  border-radius: 12px;
+  border: none;
+  background: linear-gradient(135deg, #5b46f6 0%, #7c3aed 100%);
+  color: #ffffff;
+  font-size: 0.94rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  box-shadow: 0 12px 24px -8px rgba(91, 70, 246, 0.52);
+  transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+}
+
+.cv-auth2-submit:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 16px 28px -8px rgba(91, 70, 246, 0.62);
+}
+
+.cv-auth2-submit:disabled {
+  opacity: 0.68;
+  cursor: not-allowed;
+}
+
+.cv-auth2-submit:focus-visible {
+  outline: 3px solid rgba(99, 102, 241, 0.45);
+  outline-offset: 2px;
+}
+
+.cv-auth2-footer-link {
+  margin: 18px 0 0;
+  text-align: center;
+  font-size: 0.84rem;
+  color: #475569;
+  font-weight: 500;
+}
+
+.cv-auth2-footer-link a {
+  margin-left: 6px;
+  font-weight: 700;
+  color: #5b46f6;
+  text-decoration: none;
+}
+
+.cv-auth2-footer-link a:hover {
+  text-decoration: underline;
+}
+
+.cv-auth2-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  margin-bottom: 14px;
+  line-height: 1.4;
+}
+
+.cv-auth2-alert-error {
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.32);
+  color: #b91c1c;
+}
+
+.cv-auth2-alert-success {
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.34);
+  color: #047857;
+}
+
+/* Password Requirements Box */
+.cv-auth2-reqs {
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: rgba(248, 246, 255, 0.82);
+  border: 1px solid rgba(139, 92, 246, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cv-auth2-reqs-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #1e293b;
+  margin-bottom: 2px;
+}
+
+.cv-auth2-req-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #64748b;
+  transition: color 0.15s ease;
+}
+
+.cv-auth2-req-item.met {
+  color: #059669;
+}
+
+/* Right 3D Cyra Robot Stage seamlessly integrated with form card */
+.cv-auth2-robot-wrap {
+  position: absolute;
+  right: 68px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 790px;
+  max-width: 74%;
+  z-index: 3;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.cv-auth2-robot-img {
+  width: 100%;
+  height: auto;
+  display: block;
+  -webkit-mask-image: radial-gradient(ellipse 72% 76% at 60% 50%, #000 42%, transparent 92%);
+  mask-image: radial-gradient(ellipse 72% 76% at 60% 50%, #000 42%, transparent 92%);
+  animation: cvRobotFloat 5.5s ease-in-out infinite;
+}
+
+@keyframes cvAuthSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes cvRobotFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+/* Forgot Password Inline Modal */
+.cv-auth2-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(15, 23, 42, 0.42);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.cv-auth2-modal {
+  width: 100%;
+  max-width: 420px;
+  background: #ffffff;
+  border-radius: 20px;
+  padding: 24px;
+  box-shadow: 0 24px 56px rgba(15, 23, 42, 0.25);
+  border: 1px solid #e2e8f0;
+}
+
+/* Tablet & Mobile Responsive */
+@media (max-width: 960px) {
+  .cv-auth2-stage {
+    flex-direction: column-reverse;
+    justify-content: center;
+    min-height: auto;
+    gap: 8px;
+  }
+
+  .cv-auth2-card-wrap {
+    margin-left: 0;
+    max-width: 480px;
+  }
+
+  .cv-auth2-robot-wrap {
+    position: relative;
+    right: auto;
+    top: auto;
+    transform: none;
+    width: 320px;
+    max-width: 92%;
+    margin-bottom: -16px;
+  }
+
+  .cv-auth2-robot-img {
+    height: 210px;
+    object-fit: cover;
+    object-position: 80% 24%;
+    -webkit-mask-image: radial-gradient(ellipse 68% 72% at 56% 48%, #000 38%, transparent 88%);
+    mask-image: radial-gradient(ellipse 68% 72% at 56% 48%, #000 38%, transparent 88%);
+  }
+}
+
+@media (max-width: 540px) {
+  .cv-auth2-root {
+    padding: 16px 14px 28px;
+  }
+
+  .cv-auth2-card {
+    padding: 24px 20px 22px;
+    border-radius: 20px;
+  }
+
+  .cv-auth2-robot-wrap {
+    width: 260px;
+    margin-bottom: -10px;
+  }
+
+  .cv-auth2-robot-img {
+    height: 170px;
+  }
+
+  .cv-auth2-title {
+    font-size: 1.5rem;
+  }
+}
+
+/* ── DARK MODE (syncs with LandingPage & Dashboard data-theme="dark") ──── */
+html[data-theme="dark"] .cv-auth2-root,
+[data-theme="dark"] .cv-auth2-root {
+  background:
+    radial-gradient(circle at 18% 22%, rgba(124, 58, 237, 0.22) 0%, transparent 46%),
+    radial-gradient(circle at 82% 28%, rgba(56, 189, 248, 0.14) 0%, transparent 48%),
+    radial-gradient(circle at 76% 82%, rgba(99, 102, 241, 0.16) 0%, transparent 45%),
+    linear-gradient(135deg, #070b14 0%, #0b1120 50%, #0f172a 100%);
+  color: #f8fafc;
+}
+
+html[data-theme="dark"] .cv-auth2-wave-bl path,
+[data-theme="dark"] .cv-auth2-wave-bl path {
+  fill: rgba(99, 102, 241, 0.14);
+}
+
+html[data-theme="dark"] .cv-auth2-card,
+[data-theme="dark"] .cv-auth2-card {
+  background: linear-gradient(155deg, rgba(15, 23, 42, 0.84) 0%, rgba(19, 28, 49, 0.78) 100%);
+  border-color: rgba(148, 163, 184, 0.2);
+  box-shadow:
+    0 28px 64px -18px rgba(0, 0, 0, 0.65),
+    inset 0 1px 1px rgba(255, 255, 255, 0.08);
+}
+
+html[data-theme="dark"] .cv-auth2-brand-name,
+[data-theme="dark"] .cv-auth2-brand-name,
+html[data-theme="dark"] .cv-auth2-title,
+[data-theme="dark"] .cv-auth2-title {
+  color: #f8fafc;
+}
+
+html[data-theme="dark"] .cv-auth2-subtitle,
+[data-theme="dark"] .cv-auth2-subtitle,
+html[data-theme="dark"] .cv-auth2-footer-link,
+[data-theme="dark"] .cv-auth2-footer-link {
+  color: #94a3b8;
+}
+
+html[data-theme="dark"] .cv-auth2-label,
+[data-theme="dark"] .cv-auth2-label,
+html[data-theme="dark"] .cv-auth2-check-label,
+[data-theme="dark"] .cv-auth2-check-label,
+html[data-theme="dark"] .cv-auth2-reqs-title,
+[data-theme="dark"] .cv-auth2-reqs-title {
+  color: #e2e8f0;
+}
+
+html[data-theme="dark"] .cv-auth2-input,
+[data-theme="dark"] .cv-auth2-input {
+  background: rgba(15, 23, 42, 0.75) !important;
+  border-color: rgba(139, 92, 246, 0.34) !important;
+  color: #f8fafc !important;
+}
+
+html[data-theme="dark"] .cv-auth2-input::placeholder,
+[data-theme="dark"] .cv-auth2-input::placeholder {
+  color: #64748b;
+}
+
+html[data-theme="dark"] .cv-auth2-input:focus,
+[data-theme="dark"] .cv-auth2-input:focus {
+  background: rgba(15, 23, 42, 0.95) !important;
+  border-color: #8b5cf6 !important;
+  box-shadow: 0 0 0 3.5px rgba(139, 92, 246, 0.25);
+}
+
+html[data-theme="dark"] .cv-auth2-input-icon,
+[data-theme="dark"] .cv-auth2-input-icon {
+  color: #a78bfa;
+  opacity: 0.9;
+}
+
+html[data-theme="dark"] .cv-auth2-eye-btn,
+[data-theme="dark"] .cv-auth2-eye-btn {
+  color: #94a3b8;
+}
+
+html[data-theme="dark"] .cv-auth2-check-box,
+[data-theme="dark"] .cv-auth2-check-box {
+  background: rgba(15, 23, 42, 0.85);
+  border-color: rgba(167, 139, 250, 0.5);
+}
+
+html[data-theme="dark"] .cv-auth2-link-btn,
+[data-theme="dark"] .cv-auth2-link-btn,
+html[data-theme="dark"] .cv-auth2-footer-link a,
+[data-theme="dark"] .cv-auth2-footer-link a {
+  color: #a78bfa;
+}
+
+html[data-theme="dark"] .cv-auth2-reqs,
+[data-theme="dark"] .cv-auth2-reqs {
+  background: rgba(15, 23, 42, 0.65);
+  border-color: rgba(139, 92, 246, 0.26);
+}
+
+html[data-theme="dark"] .cv-auth2-req-item,
+[data-theme="dark"] .cv-auth2-req-item {
+  color: #94a3b8;
+}
+
+html[data-theme="dark"] .cv-auth2-req-item.met,
+[data-theme="dark"] .cv-auth2-req-item.met {
+  color: #34d399;
+}
+
+html[data-theme="dark"] .cv-auth2-robot-img,
+[data-theme="dark"] .cv-auth2-robot-img {
+  -webkit-mask-image: radial-gradient(ellipse 60% 66% at 62% 50%, #000 32%, transparent 84%);
+  mask-image: radial-gradient(ellipse 60% 66% at 62% 50%, #000 32%, transparent 84%);
+  filter: drop-shadow(0 0 36px rgba(124, 58, 237, 0.35));
+}
+
+html[data-theme="dark"] .cv-auth2-modal,
+[data-theme="dark"] .cv-auth2-modal {
+  background: #0f172a;
+  border-color: rgba(148, 163, 184, 0.24);
+  color: #f8fafc;
+}

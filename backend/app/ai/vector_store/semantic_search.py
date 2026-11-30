@@ -61,11 +61,14 @@ class SemanticSearchEngine:
         Queries ChromaDB directly with a pre-computed 384-D query embedding vector.
         """
         collection = self.vector_store.collection
+        if collection is None:
+            logger.info("ChromaDB collection unavailable; skipping semantic vector query.")
+            return SemanticSearchResponse(query=query, top_k=top_k, total_results=0, results=[])
 
         # Ensure collection is not empty
         count = collection.count()
         if count == 0:
-            logger.warning("ChromaDB candidate collection is empty.")
+            logger.info("ChromaDB candidate collection is empty; relying on structured database/graph sources.")
             return SemanticSearchResponse(query=query, top_k=top_k, total_results=0, results=[])
 
         # Limit top_k to existing collection size to prevent out of bounds query

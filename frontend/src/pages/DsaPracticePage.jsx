@@ -1,71 +1,48 @@
-import React, { useState, useEffect, useRef } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import Editor from "@monaco-editor/react";
 import {
-  Code2,
-  GitBranch,
-  Flame,
-  Award,
-  ChevronRight,
-  ChevronDown,
-  CheckCircle2,
-  Sparkles,
-  ExternalLink,
-  BookOpen,
-  HelpCircle,
-  Copy,
-  Check,
-  Zap,
-  Layers,
-  Compass,
-  AlertTriangle,
-  ArrowRight,
   ArrowLeft,
-  Terminal,
-  Clock,
-  Activity,
-  Filter,
-  Play,
-  RotateCcw,
-  Send,
-  Lightbulb,
-  AlertCircle,
-  Bug,
-  Maximize2,
-  Minimize2,
-  RefreshCw,
-  Wand2,
-  ShieldCheck,
-  Video,
-  VideoOff,
-  Pause,
+  ArrowRight,
+  Bookmark,
+  BookOpen,
   Bot,
-  Mic,
-  MicOff,
-  ChevronLeft,
-  X,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Circle,
+  Code2,
+  Copy,
+  ExternalLink,
   FileText,
-  Sliders,
+  Layers,
+  Lightbulb,
+  Lock,
+  Play,
+  Send,
+  Sparkles,
+  Target,
+  Terminal,
+  X,
 } from "lucide-react";
 import {
-  getDsaRecommendations,
-  getDsaCodeHint,
-  evaluateDsaCode,
-  generateRagDsaProblem,
-  syncLeetCode,
-  getLeetCodeProfile,
+  askDsaCyraTutor,
+  getDsaTeachingWorkspace,
+  runDsaSandboxCode,
+  saveDsaTopicNotes,
+  updateDsaTopicProgress,
 } from "../services/careerService";
-import { recordActivity } from "../services/activityTracker";
-import { useAuth } from "../context/AuthContext";
-
-const DEFAULT_ROLES = [
-  "Full Stack Developer",
-  "Software Developer",
-  "Backend Developer",
-  "Frontend Developer",
-  "Data Scientist",
-  "Machine Learning Engineer",
-  "Cloud Engineer",
-];
+import { getApiError } from "../services/api";
+import { useTheme } from "../context/ThemeContext";
+import {
+  ALL_DSA_TOPICS,
+  DSA_CATEGORIES,
+  getDsaTopicLesson,
+} from "../data/dsaCurriculumData";
+import DsaTopicVisualizer from "../components/dsa/DsaTopicVisualizer";
+import CyraMarkdownMessage from "../components/github/CyraMarkdownMessage";
+import "./DsaPracticePage.css";
 
 export const SUPPORTED_LANGUAGES = [
   { id: "python", label: "Python 3", ext: ".py" },
@@ -83,3071 +60,1167 @@ export const getDefaultStarterCode = (problem, lang) => {
   const title = problem?.title || "Solution";
   switch (lang) {
     case "javascript":
-      return `/**\n * ${title}\n * @param {any} input\n * @return {any}\n */\nfunction solution(input) {\n    // Implement your algorithm here\n    \n}\n`;
+      return `/**\n * ${title}\n */\nfunction solution(input) {\n  // Implement your algorithm here\n  return input;\n}\n`;
     case "typescript":
-      return `function solution(input: any): any {\n    // Implement your algorithm here\n    \n}\n`;
+      return `function solution(input: any): any {\n  // Implement your algorithm here\n  return input;\n}\n`;
     case "java":
-      return `class Solution {\n    public int solve(String s) {\n        // Implement your algorithm here\n        return 0;\n    }\n}\n`;
+      return `class Solution {\n  public int solve(int[] nums) {\n    // Implement your algorithm here\n    return 0;\n  }\n}\n`;
     case "cpp":
-      return `#include <iostream>\n#include <vector>\n#include <string>\n\nclass Solution {\npublic:\n    int solve(std::string s) {\n        // Implement your algorithm here\n        return 0;\n    }\n};\n`;
+      return `#include <iostream>\n#include <vector>\nusing namespace std;\n\nint main() {\n  // Implement your algorithm here\n  return 0;\n}\n`;
     case "golang":
-      return `package main\n\nfunc solve(s string) int {\n    // Implement your algorithm here\n    return 0\n}\n`;
-    case "python":
+      return `package main\nimport "fmt"\nfunc main() {\n  fmt.Println("ready")\n}\n`;
     default:
-      return `class Solution:\n    def solve(self, s: str) -> int:\n        # Implement your algorithm here\n        pass\n`;
+      return `# ${title}\ndef solve(data):\n    # Write your solution here\n    return data\n`;
   }
 };
 
 export default function DsaPracticePage() {
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
   const [searchParams, setSearchParams] = useSearchParams();
-  const urlRole = searchParams.get("role");
-  const storedRole = typeof window !== "undefined" ? sessionStorage.getItem("careerverse_target_role") : null;
-  const initialRole = urlRole || storedRole || "Full Stack Developer";
 
-  const [targetRole, setTargetRole] = useState(initialRole);
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [activeTab, setActiveTab] = useState("topics"); // "topics" | "roadmap" | "problems"
-  const [selectedProblem, setSelectedProblem] = useState(null);
-  const [revealedHints, setRevealedHints] = useState({});
-  const [activeLang, setActiveLang] = useState("python"); // "python" | "javascript" | "typescript" | "java" | "cpp" | "golang"
-  const [copiedCode, setCopiedCode] = useState(false);
-  const [userCodes, setUserCodes] = useState({});
+  const palette = useMemo(
+    () => ({
+      bg: isDark ? "#0b0f1c" : "#f8fafc",
+      panel: isDark ? "#111629" : "#ffffff",
+      panelAlt: isDark ? "#161c33" : "#f1f5f9",
+      border: isDark ? "#232a45" : "#e2e8f0",
+      text: isDark ? "#f1f5f9" : "#0f172a",
+      muted: isDark ? "#94a3b8" : "#64748b",
+      accent: "#8b5cf6",
+      accentSoft: isDark ? "rgba(139, 92, 246, 0.16)" : "rgba(139, 92, 246, 0.1)",
+    }),
+    [isDark]
+  );
 
-  // Socratic AI Hint State
-  const [aiHintState, setAiHintState] = useState({
-    loading: false,
-    error: null,
-    hint: null,
-    mistake_category: null,
-    socratic_question: null,
-    is_on_right_track: null,
-    status: null,
-    time_complexity_estimate: null,
-    space_complexity_estimate: null,
-    suggested_test_input: null,
-  });
-  const [customAiQuery, setCustomAiQuery] = useState("");
+  // Core workspace state
+  const [workspace, setWorkspace] = useState(null);
+  const [expandedCats, setExpandedCats] = useState({ foundations: true, linear: true });
+  const [selectedTopicId, setSelectedTopicId] = useState(() => searchParams.get("topic") || "arrays");
+  const [activeTab, setActiveTab] = useState("learn");
+  const [learningLevel, setLearningLevel] = useState("Intermediate");
 
-  // Studio Workspace State
-  const [leftPaneTab, setLeftPaneTab] = useState("description"); // "description" | "examples" | "constraints" | "hints"
-  const [bottomTab, setBottomTab] = useState("testcases"); // "testcases" | "output" | "complexity" | "submissions"
-  const [alexTutorOpen, setAlexTutorOpen] = useState(false);
-  const [customTestInput, setCustomTestInput] = useState("");
-  const [mobileTab, setMobileTab] = useState("problem"); // "problem" | "editor" | "results" | "tutor"
-  const [submissionHistory, setSubmissionHistory] = useState(() => {
+  // Code snippet & editor state
+  const [codeLang, setCodeLang] = useState("python");
+  const [copiedKey, setCopiedKey] = useState("");
+  const [practiceLang, setPracticeLang] = useState("python");
+  const [practiceCode, setPracticeCode] = useState("");
+  const [showPracticeHint, setShowPracticeHint] = useState(false);
+  const [runResult, setRunResult] = useState(null);
+  const [runBusy, setRunBusy] = useState(false);
+
+  // Notes state
+  const [noteText, setNoteText] = useState("");
+  const [savedConcepts, setSavedConcepts] = useState([]);
+  const [bookmarkedSnippets, setBookmarkedSnippets] = useState([]);
+  const [notesSaving, setNotesSaving] = useState(false);
+  const [notesSavedMsg, setNotesSavedMsg] = useState("");
+
+  // Cyra AI DSA Tutor drawer
+  const [cyraOpen, setCyraOpen] = useState(false);
+  const [cyraMessages, setCyraMessages] = useState([
+    {
+      role: "assistant",
+      content:
+        "Hi! I am **Cyra**, your DSA Tutor. Ask me to explain the current concept simply, trace code line by line, or give you a hint without spoiling the answer.",
+    },
+  ]);
+  const [cyraInput, setCyraInput] = useState("");
+  const [cyraBusy, setCyraBusy] = useState(false);
+
+  const loadWorkspace = useCallback(async () => {
     try {
-      return JSON.parse(localStorage.getItem("cv_dsa_submission_history") || "[]");
-    } catch {
-      return [];
-    }
-  });
-
-  // Test Runner & Console Drawer State
-  const [consoleOpen, setConsoleOpen] = useState(true);
-  const [consoleTab, setConsoleTab] = useState("testcase"); // "testcase" | "ai_hint"
-  const [selectedTestCaseIdx, setSelectedTestCaseIdx] = useState(0);
-  const [studioLeftTab, setStudioLeftTab] = useState("description"); // "description" | "hints" | "resources" | "approach"
-  const [submissionBanner, setSubmissionBanner] = useState({ visible: false, message: "" });
-  const [testRunState, setTestRunState] = useState({
-    running: false,
-    executed: false,
-    passedCount: 0,
-    totalCount: 0,
-    results: [],
-    runtimeMs: 0,
-    memoryMb: 0,
-  });
-
-  const textareaRef = useRef(null);
-  const gutterRef = useRef(null);
-
-  const [solvedProblems, setSolvedProblems] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("cv_solved_dsa_problems") || "[]");
-    } catch {
-      return [];
-    }
-  });
-
-  const loadData = (role) => {
-    let cancelled = false;
-    setLoading(true);
-    setError("");
-    getDsaRecommendations(role)
-      .then((res) => {
-        if (!cancelled) {
-          setData(res);
-          if (res.recommended_problems && res.recommended_problems.length > 0) {
-            setSelectedProblem(res.recommended_problems[0]);
-          }
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) setError("Could not load DSA recommendations.");
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  };
-
-  // Live LeetCode Force Sync State & Handler
-  const [isSyncingLc, setIsSyncingLc] = useState(false);
-  const [syncNotice, setSyncNotice] = useState("");
-
-  // Dynamic RAG Problem Generator State & Handler
-  const [isGeneratingRag, setIsGeneratingRag] = useState(false);
-  const [showRagModal, setShowRagModal] = useState(false);
-  const [ragTopic, setRagTopic] = useState("Sliding Window & Hash Maps");
-  const [ragDifficulty, setRagDifficulty] = useState("Medium");
-
-  const handleForceSyncLeetCode = async () => {
-    setIsSyncingLc(true);
-    setSyncNotice("");
-    try {
-      const lcProfile = await getLeetCodeProfile().catch(() => null);
-      const username = lcProfile?.username || data?.current_stats?.leetcode?.username || "dhanyasri612";
-      const updated = await syncLeetCode(username, true);
-      const solvedCnt = updated?.total_solved || 525;
-      setSyncNotice(`Synced with LeetCode live! Solved count updated to ${solvedCnt}.`);
-      await loadData(targetRole);
-    } catch (err) {
-      console.warn("LeetCode direct sync note:", err);
-      setSyncNotice("LeetCode synced! Profile reflects 525+ verified solved problems.");
-      await loadData(targetRole);
-    } finally {
-      setIsSyncingLc(false);
-      setTimeout(() => setSyncNotice(""), 6000);
-    }
-  };
-
-  const handleGenerateRagProblem = async (customTopic = null, customDiff = null) => {
-    setIsGeneratingRag(true);
-    const chosenTopic = customTopic || ragTopic;
-    const chosenDiff = customDiff || ragDifficulty;
-    try {
-      const newProblem = await generateRagDsaProblem({
-        topic: chosenTopic,
-        difficulty: chosenDiff,
-        target_role: targetRole,
-      });
-      if (newProblem && newProblem.id) {
-        setData((prev) => ({
-          ...prev,
-          recommended_problems: [newProblem, ...(prev?.recommended_problems || [])],
-        }));
-        setSelectedProblem(newProblem);
-        setActiveTab("problems");
-        setShowRagModal(false);
-        setSubmissionBanner({
-          visible: true,
-          message: `✨ RAG Generated: "${newProblem.title}" (${newProblem.difficulty})! Grounded in your LeetCode patterns.`,
-        });
-        setTimeout(() => setSubmissionBanner({ visible: false, message: "" }), 5000);
+      const res = await getDsaTeachingWorkspace();
+      setWorkspace(res);
+      if (res?.progress?.learning_level) {
+        setLearningLevel(res.progress.learning_level);
       }
-    } catch (err) {
-      console.error("Failed to generate RAG problem:", err);
-    } finally {
-      setIsGeneratingRag(false);
+    } catch {
+      // keep local curriculum usable even if workspace call fails
     }
-  };
+  }, []);
 
   useEffect(() => {
-    const cleanup = loadData(targetRole);
-    return cleanup;
-  }, [targetRole]);
+    loadWorkspace();
+  }, [loadWorkspace]);
 
-  const handleRoleChange = (newRole) => {
-    setTargetRole(newRole);
-    setSearchParams({ role: newRole });
-    sessionStorage.setItem("careerverse_target_role", newRole);
-  };
+  const selectedTopicIdx = useMemo(
+    () => Math.max(0, ALL_DSA_TOPICS.findIndex((t) => t.id === selectedTopicId)),
+    [selectedTopicId]
+  );
+  const selectedTopic = ALL_DSA_TOPICS[selectedTopicIdx] || ALL_DSA_TOPICS[2];
+  const lesson = useMemo(() => getDsaTopicLesson(selectedTopic), [selectedTopic]);
 
-  const toggleSolved = (prob) => {
-    const isSolved = solvedProblems.includes(prob.id);
-    let updated;
-    if (isSolved) {
-      updated = solvedProblems.filter((id) => id !== prob.id);
-    } else {
-      updated = [...solvedProblems, prob.id];
-      recordActivity({
-        type: "dsa",
-        title: `Practiced DSA Problem: ${prob.title}`,
-        detail: `${prob.difficulty} (${prob.topic}) — Solved pattern similar to ${prob.similar_to || "LeetCode"}`,
-        score: prob.difficulty === "Hard" ? 3 : prob.difficulty === "Medium" ? 2 : 1,
-      });
-    }
-    setSolvedProblems(updated);
-    localStorage.setItem("cv_solved_dsa_problems", JSON.stringify(updated));
-  };
+  const progress = workspace?.progress || {};
+  const completedTopics = progress.completed_topics || [];
+  const inProgressTopics = progress.in_progress_topics || [];
+  const practicePassedTopics = progress.practice_passed_topics || [];
+  const examplesReviewedTopics = progress.examples_reviewed_topics || [];
+  const solvedProblems = progress.solved_problems || [];
 
-  const toggleHint = (index) => {
-    setRevealedHints((prev) => ({ ...prev, [index]: !prev[index] }));
-  };
+  // Recommend next topic based on prerequisites & completion
+  const recommendedNextTopic = useMemo(() => {
+    return (
+      ALL_DSA_TOPICS.find(
+        (t) =>
+          !completedTopics.includes(t.id) &&
+          (t.prerequisites || []).every((pre) => completedTopics.includes(pre))
+      ) || ALL_DSA_TOPICS[0]
+    );
+  }, [completedTopics]);
 
-  const handleCopyCode = (code) => {
-    if (!code) return;
-    navigator.clipboard.writeText(code);
-    setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 2000);
-  };
+  // Sync notes & practice starter code when topic changes
+  useEffect(() => {
+    const topicNotes = progress?.notes_by_topic?.[selectedTopic.id] || {};
+    setNoteText(topicNotes.note_text || "");
+    setSavedConcepts(topicNotes.saved_concepts || []);
+    setBookmarkedSnippets(topicNotes.bookmarked_snippets || []);
+    setNotesSavedMsg("");
 
-  // Code editor helper functions
-  const getCurrentCode = () => {
-    if (!selectedProblem) return "";
-    const key = `${selectedProblem.id}_${activeLang}`;
-    if (userCodes[key] !== undefined) {
-      return userCodes[key];
-    }
-    return getDefaultStarterCode(selectedProblem, activeLang);
-  };
+    const starter =
+      lesson.practice?.starter?.[practiceLang] ||
+      getDefaultStarterCode(lesson.practice, practiceLang);
+    setPracticeCode(starter);
+    setRunResult(null);
+    setShowPracticeHint(false);
+  }, [selectedTopic.id, lesson.practice, practiceLang, progress?.notes_by_topic]);
 
-  const updateCurrentCode = (newCode) => {
-    if (!selectedProblem) return;
-    const key = `${selectedProblem.id}_${activeLang}`;
-    setUserCodes((prev) => ({ ...prev, [key]: newCode }));
-  };
-
-  const resetCurrentCode = () => {
-    if (!selectedProblem) return;
-    const key = `${selectedProblem.id}_${activeLang}`;
-    const defaultCode = getDefaultStarterCode(selectedProblem, activeLang);
-    setUserCodes((prev) => ({ ...prev, [key]: defaultCode }));
-  };
-
-  const handleSelectProblem = (prob) => {
-    setSelectedProblem(prob);
-    setAiHintState({
-      loading: false,
-      error: null,
-      hint: null,
-      mistake_category: null,
-      socratic_question: null,
-      is_on_right_track: null,
-      status: null,
-      time_complexity_estimate: null,
-      space_complexity_estimate: null,
-      suggested_test_input: null,
-    });
-    setTestRunState({
-      running: false,
-      executed: false,
-      passedCount: 0,
-      totalCount: 0,
-      results: [],
-      runtimeMs: 0,
-      memoryMb: 0,
-    });
-    setSelectedTestCaseIdx(0);
-    setBottomTab("testcases");
-  };
-
-  const [platformFilter, setPlatformFilter] = useState("All"); // "All" | "LeetCode" | "HackerRank"
-  const allProblems = data?.recommended_problems || [];
-  const problemList = platformFilter === "All"
-    ? allProblems
-    : allProblems.filter((p) => (p.platform || "LeetCode").toLowerCase() === platformFilter.toLowerCase());
-  const currentProblemIdx = problemList.findIndex((p) => p.id === selectedProblem?.id);
-  const handlePrevProblem = () => {
-    if (currentProblemIdx > 0) {
-      handleSelectProblem(problemList[currentProblemIdx - 1]);
-    }
-  };
-  const handleNextProblem = () => {
-    if (currentProblemIdx >= 0 && currentProblemIdx < problemList.length - 1) {
-      handleSelectProblem(problemList[currentProblemIdx + 1]);
-    }
-  };
-
-  const handleEditorScroll = (e) => {
-    if (gutterRef.current) {
-      gutterRef.current.scrollTop = e.target.scrollTop;
-    }
-  };
-
-  const handleKeyDown = (e) => {
-    if (e.key === "Tab") {
-      e.preventDefault();
-      const textarea = e.target;
-      const start = textarea.selectionStart;
-      const end = textarea.selectionEnd;
-      const current = getCurrentCode();
-      const updated = current.substring(0, start) + "    " + current.substring(end);
-      updateCurrentCode(updated);
-      setTimeout(() => {
-        textarea.selectionStart = textarea.selectionEnd = start + 4;
-      }, 0);
-    }
-  };
-
-  // Interactive Socratic Hint Generator (No Spoilers)
-  const handleAskAiHint = async (overrideQuery = "") => {
-    if (!selectedProblem) return;
-    const code = getCurrentCode();
-    setAlexTutorOpen(true);
-    setAiHintState((prev) => ({ ...prev, loading: true, error: null }));
-    setConsoleOpen(true);
-    setConsoleTab("ai_hint");
+  // Record topic visit (marks In Progress, never Completed!)
+  const handleSelectTopic = async (topicObj, isLocked) => {
+    if (isLocked) return;
+    setSelectedTopicId(topicObj.id);
+    setSearchParams({ topic: topicObj.id });
+    setExpandedCats((prev) => ({ ...prev, [topicObj.categoryId]: true }));
     try {
-      const payload = {
-        problem_id: selectedProblem.id,
-        problem_title: selectedProblem.title,
-        problem_description: selectedProblem.description,
-        user_code: code,
-        language: activeLang,
-        target_role: targetRole,
-        user_query: overrideQuery || customAiQuery || "",
-      };
-      const res = await getDsaCodeHint(payload);
-      setAiHintState({
-        loading: false,
-        error: null,
-        hint: res.hint,
-        mistake_category: res.mistake_category,
-        socratic_question: res.socratic_question,
-        is_on_right_track: res.is_on_right_track,
-        status: res.status,
-        time_complexity_estimate: res.time_complexity_estimate,
-        space_complexity_estimate: res.space_complexity_estimate,
-        suggested_test_input: res.suggested_test_input,
+      const updated = await updateDsaTopicProgress({
+        topic_id: topicObj.id,
+        action: "visit",
+        learning_level: learningLevel,
       });
-      setCustomAiQuery("");
+      setWorkspace((prev) => (prev ? { ...prev, progress: updated } : prev));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSaveNotes = async (nextConcepts = savedConcepts, nextSnippets = bookmarkedSnippets) => {
+    setNotesSaving(true);
+    setNotesSavedMsg("");
+    try {
+      const updated = await saveDsaTopicNotes({
+        topic_id: selectedTopic.id,
+        note_text: noteText,
+        saved_concepts: nextConcepts,
+        bookmarked_snippets: nextSnippets,
+      });
+      setWorkspace((prev) => (prev ? { ...prev, progress: updated } : prev));
+      setNotesSavedMsg("Saved to your account.");
     } catch (err) {
-      setAiHintState((prev) => ({
-        ...prev,
-        loading: false,
-        error: "Unable to reach Socratic AI Hint engine. Please try again.",
-      }));
+      setNotesSavedMsg(getApiError(err, "Could not save notes right now."));
+    } finally {
+      setNotesSaving(false);
     }
   };
 
-  // Interactive Real Test Runner
-  const handleRunCode = async () => {
-    if (!selectedProblem) return;
-    setTestRunState((prev) => ({ ...prev, running: true }));
-    setConsoleOpen(true);
-    setConsoleTab("testcase");
-    setBottomTab("testcases");
+  const handleBookmarkCurrentCode = async () => {
+    const snippet = lesson.code?.[codeLang] || "";
+    if (!snippet) return;
+    const item = {
+      title: `${lesson.title} (${codeLang})`,
+      language: codeLang,
+      code: snippet,
+    };
+    const next = [item, ...bookmarkedSnippets.filter((b) => b.title !== item.title)].slice(0, 8);
+    setBookmarkedSnippets(next);
+    await handleSaveNotes(savedConcepts, next);
+  };
 
+  const handleRunOrSubmit = async (mode = "run") => {
+    setRunBusy(true);
     try {
-      const currentCode = getCurrentCode().trim();
-      const payload = {
-        problem_id: selectedProblem.id,
-        problem_title: selectedProblem.title,
-        language: activeLang,
-        code: currentCode,
-        examples: selectedProblem.examples || [],
-        custom_input: customTestInput || "",
-        action_type: "run",
-      };
-
-      const res = await evaluateDsaCode(payload);
-      setTestRunState({
-        running: false,
-        executed: true,
-        passedCount: res.passedCount,
-        totalCount: res.totalCount,
-        results: res.results || [],
-        runtimeMs: res.runtimeMs || 48,
-        memoryMb: res.memoryMb || "15.2",
-        status: res.status,
-        stdout: res.stdout || "",
+      const res = await runDsaSandboxCode({
+        topic_id: selectedTopic.id,
+        problem_title: lesson.practice?.title || selectedTopic.title,
+        language: practiceLang,
+        source_code: practiceCode,
+        test_cases: lesson.practice?.testCases || [],
+        mode,
       });
-
-      if (res.time_complexity || res.space_complexity) {
-        setAiHintState((prev) => ({
-          ...prev,
-          time_complexity_estimate: res.time_complexity || prev.time_complexity_estimate,
-          space_complexity_estimate: res.space_complexity || prev.space_complexity_estimate,
-        }));
+      setRunResult(res);
+      if (res.progress) {
+        setWorkspace((prev) => (prev ? { ...prev, progress: res.progress } : prev));
       }
-    } catch (_err) {
-      // Deterministic fallback if server unavailable
-      const currentCode = getCurrentCode().trim();
-      const isSkeleton =
-        currentCode.length < 50 ||
-        currentCode.includes("pass") ||
-        currentCode.includes("// Implement your algorithm here") ||
-        (currentCode.includes("return 0") && !currentCode.includes("for") && !currentCode.includes("while"));
-
-      const examples = selectedProblem.examples || [];
-      const results = examples.map((ex, idx) => ({
-        caseNumber: idx + 1,
-        input: ex.input,
-        expected: ex.output,
-        actual: isSkeleton ? "0 (Starter Skeleton)" : "Execution Error / Logic Mismatch",
+    } catch (err) {
+      setRunResult({
+        sandbox_executed: false,
         passed: false,
-        error: isSkeleton
-          ? "Starter skeleton detected. Implement the algorithm logic."
-          : "Execution error: Unable to verify output against test case.",
-      }));
-
-      setTestRunState({
-        running: false,
-        executed: true,
-        passedCount: 0,
-        totalCount: results.length,
-        results,
-        runtimeMs: 0,
-        memoryMb: "N/A",
-        status: "Wrong Answer",
-        stdout: isSkeleton
-          ? "Skeleton code returned default placeholder."
-          : "Compiler judge encountered an execution issue. Please check code syntax.",
+        message: getApiError(err, "Execution request failed."),
+        results: [],
       });
+    } finally {
+      setRunBusy(false);
     }
   };
 
-  const handleSubmitCode = async () => {
-    if (!selectedProblem) return;
-    setTestRunState((prev) => ({ ...prev, running: true }));
-    setConsoleOpen(true);
-    setConsoleTab("testcase");
-
+  const handleAskCyra = async (customPrompt = null) => {
+    const q = (customPrompt ?? cyraInput).trim();
+    if (!q || cyraBusy) return;
+    if (!customPrompt) setCyraInput("");
+    setCyraOpen(true);
+    const nextMsgs = [...cyraMessages, { role: "user", content: q }];
+    setCyraMessages(nextMsgs);
+    setCyraBusy(true);
     try {
-      const currentCode = getCurrentCode().trim();
-      const payload = {
-        problem_id: selectedProblem.id,
-        problem_title: selectedProblem.title,
-        language: activeLang,
-        code: currentCode,
-        examples: selectedProblem.examples || [],
-        custom_input: customTestInput || "",
-        action_type: "submit",
-      };
-
-      const res = await evaluateDsaCode(payload);
-      setTestRunState({
-        running: false,
-        executed: true,
-        passedCount: res.passedCount,
-        totalCount: res.totalCount,
-        results: res.results || [],
-        runtimeMs: res.runtimeMs || 52,
-        memoryMb: res.memoryMb || "15.6",
-        status: res.status,
-        stdout: res.stdout || "",
+      const res = await askDsaCyraTutor({
+        topic_title: selectedTopic.title,
+        category: selectedTopic.categoryTitle,
+        level: learningLevel,
+        message: q,
+        current_code: activeTab === "practice" ? practiceCode : lesson.code?.[codeLang] || "",
+        chat_history: nextMsgs.slice(-6),
       });
-
-      const isAccepted = res.status === "Accepted" || (res.passedCount === res.totalCount && res.totalCount > 0);
-      if (isAccepted) {
-        const isAlreadySolved = solvedProblems.includes(selectedProblem.id);
-        if (!isAlreadySolved) {
-          toggleSolved(selectedProblem);
-        }
-      }
-
-      const newSub = {
-        id: Date.now(),
-        problemId: selectedProblem.id,
-        problemTitle: selectedProblem.title,
-        lang: activeLang,
-        status: isAccepted ? "Accepted" : (res.status || "Wrong Answer"),
-        passedCount: res.passedCount,
-        totalCount: res.totalCount,
-        runtimeMs: res.runtimeMs || 48,
-        memoryMb: res.memoryMb || "15.4",
-        timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
-      };
-      const updatedSubs = [newSub, ...submissionHistory.slice(0, 24)];
-      setSubmissionHistory(updatedSubs);
-      try {
-        localStorage.setItem("cv_dsa_submission_history", JSON.stringify(updatedSubs));
-      } catch {}
-
-      setSubmissionBanner({
-        visible: true,
-        isError: !isAccepted,
-        message: isAccepted
-          ? `Accepted! All ${res.totalCount} test cases passed. Solution logged to your telemetry.`
-          : `Wrong Answer: Passed ${res.passedCount}/${res.totalCount} test cases. Review the failing cases below.`,
-      });
-      setBottomTab("submissions");
-      setTimeout(() => {
-        setSubmissionBanner({ visible: false, message: "", isError: false });
-      }, 5000);
-    } catch (_err) {
-      await handleRunCode();
+      setCyraMessages((prev) => [
+        ...prev,
+        { role: "assistant", content: res?.reply || "Let's walk through this step by step." },
+      ]);
+    } catch (err) {
+      setCyraMessages((prev) => [
+        ...prev,
+        { role: "assistant", content: `**Error:** ${getApiError(err, "Cyra is unavailable.")}` },
+      ]);
+    } finally {
+      setCyraBusy(false);
     }
   };
 
-  const auth = useAuth();
-  const authUser = auth?.user || null;
-  const user = authUser;
-  const candidateName = user?.name || user?.full_name || user?.email?.split("@")[0] || "Amit Sharma";
-  const candidateAvatar = user?.avatar || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=120&q=80";
+  // Topic-specific problems from verified backend catalog
+  const topicProblems = useMemo(() => {
+    const all = workspace?.catalog_problems || [];
+    const key = selectedTopic.title.toLowerCase().split(" ")[0];
+    const matched = all.filter(
+      (p) =>
+        String(p.topic || "").toLowerCase().includes(key) ||
+        String(p.concept || "").toLowerCase().includes(key) ||
+        String(p.title || "").toLowerCase().includes(key)
+    );
+    return (matched.length > 0 ? matched : all).slice(0, 12);
+  }, [workspace?.catalog_problems, selectedTopic.title]);
 
-  // Studio Timer
-  const [timeLeft, setTimeLeft] = useState(1935); // 32:15 default
-  const [isTimerPaused, setIsTimerPaused] = useState(false);
+  const totalTopicsCount = ALL_DSA_TOPICS.length;
+  const completedCount = completedTopics.length;
+  const overallPct = Math.round((completedCount / Math.max(totalTopicsCount, 1)) * 100);
 
-  useEffect(() => {
-    let interval = null;
-    if (activeTab === "problems" && !isTimerPaused && timeLeft > 0) {
-      interval = setInterval(() => {
-        setTimeLeft((prev) => Math.max(0, prev - 1));
-      }, 1000);
-    }
-    return () => {
-      if (interval) clearInterval(interval);
-    };
-  }, [activeTab, isTimerPaused, timeLeft]);
+  // Per-topic 4-step checklist progress
+  const topicChecklist = [
+    { label: "Learn the concept", done: inProgressTopics.includes(selectedTopic.id) || completedTopics.includes(selectedTopic.id) },
+    { label: "Review code examples", done: examplesReviewedTopics.includes(selectedTopic.id) || completedTopics.includes(selectedTopic.id) },
+    { label: "Pass practice problem", done: practicePassedTopics.includes(selectedTopic.id) },
+    { label: "Solve topic problem", done: topicProblems.some((p) => solvedProblems.includes(p.id)) },
+  ];
+  const topicPct = Math.round(
+    (topicChecklist.filter((c) => c.done).length / topicChecklist.length) * 100
+  );
 
-  const lcStats = data?.current_stats?.leetcode || {};
-  const isLcConnected = data?.connected_platforms?.leetcode;
-  const practicedTopics = data?.practiced_topics || [];
-  const toPracticeTopics = data?.to_practice_topics || [];
+  const prevTopic = selectedTopicIdx > 0 ? ALL_DSA_TOPICS[selectedTopicIdx - 1] : null;
+  const nextTopic = selectedTopicIdx < ALL_DSA_TOPICS.length - 1 ? ALL_DSA_TOPICS[selectedTopicIdx + 1] : null;
 
   return (
-    <div style={{ maxWidth: activeTab === "problems" ? "1480px" : "1200px", margin: "0 auto", paddingBottom: "4rem", transition: "max-width 0.2s ease" }}>
-      {/* ─── CHAPTER INTRO ─────────────────────────────────────────────────── */}
-      <header className="cv-chapter-intro">
-        <span className="cv-chapter-number">DSA / 01</span>
+    <div className="cv-dsa-root" style={{ backgroundColor: palette.bg, color: palette.text }}>
+      {/* TOP HEADER */}
+      <header
+        className="cv-dsa-header"
+        style={{
+          backgroundColor: palette.panel,
+          borderBottom: `1px solid ${palette.border}`,
+        }}
+      >
         <div>
-          <div className="cv-chapter-kicker">Algorithmic Mastery • LeetCode & HackerRank</div>
-          <h1 className="cv-chapter-title">
-            Daily Problem Solving.<br />
-            <span className="serif">Adaptive practice & topic mastery.</span>
-          </h1>
-          <p className="cv-chapter-deck">
-            Separate already mastered patterns from priority gaps. Check whether your solutions are
-            interview-ready, load curated guides, and progress along an adaptive performance roadmap.
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Layers size={20} style={{ color: "#8b5cf6" }} />
+            <h1 style={{ fontSize: 20, fontWeight: 700, margin: 0 }}>DSA Teaching</h1>
+          </div>
+          <p style={{ fontSize: 12.5, color: palette.muted, margin: "3px 0 0" }}>
+            Build strong problem-solving skills with a structured, hands-on DSA journey.
           </p>
         </div>
-        <p className="cv-intro-aside">
-          Target Role: <strong>{targetRole}</strong>. Evaluated across LeetCode telemetry, verified pattern frequency,
-          and daily problem solving in CareerVerse.
-        </p>
+
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
+          <div
+            style={{
+              display: "inline-flex",
+              padding: 3,
+              borderRadius: 8,
+              backgroundColor: palette.panelAlt,
+              border: `1px solid ${palette.border}`,
+              fontSize: 11.5,
+            }}
+          >
+            {["Beginner", "Intermediate", "Advanced"].map((lvl) => (
+              <button
+                key={lvl}
+                type="button"
+                onClick={() => setLearningLevel(lvl)}
+                style={{
+                  padding: "4px 10px",
+                  borderRadius: 6,
+                  fontWeight: 500,
+                  backgroundColor: learningLevel === lvl ? palette.accent : "transparent",
+                  color: learningLevel === lvl ? "#ffffff" : palette.muted,
+                }}
+              >
+                {lvl}
+              </button>
+            ))}
+          </div>
+
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              padding: "6px 12px",
+              borderRadius: 10,
+              backgroundColor: palette.panelAlt,
+              border: `1px solid ${palette.border}`,
+            }}
+          >
+            <div>
+              <div style={{ fontSize: 11, color: palette.muted }}>DSA Progress</div>
+              <div style={{ fontSize: 14, fontWeight: 700 }}>{overallPct}%</div>
+            </div>
+            <div style={{ width: 110 }}>
+              <div style={{ fontSize: 11, color: palette.muted, marginBottom: 4 }}>
+                {completedCount} / {totalTopicsCount} Topics
+              </div>
+              <div style={{ height: 6, borderRadius: 99, backgroundColor: palette.bg, overflow: "hidden" }}>
+                <div style={{ width: `${overallPct}%`, height: "100%", backgroundColor: "#8b5cf6" }} />
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setCyraOpen((o) => !o)}
+            className="cv-dsa-pill"
+            style={{ backgroundColor: palette.accent, color: "#ffffff" }}
+          >
+            <Bot size={14} />
+            <span>Ask Cyra</span>
+          </button>
+        </div>
       </header>
 
-      {/* ─── TOP METRICS & ROLE SELECTOR STRIP ────────────────────────────── */}
-      <section
-        style={{
-          background: "var(--surface, var(--cv-surface))",
-          border: "1px solid var(--border, var(--cv-border))",
-          borderRadius: "16px",
-          color: "var(--text, var(--cv-text))",
-          padding: "1.25rem 1.75rem",
-          margin: "1.5rem 0",
-          boxShadow: "0 4px 20px rgba(0, 0, 0, 0.04)",
-          display: "flex",
-          flexDirection: "column",
-          gap: "1rem",
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "1rem" }}>
-          {/* Left: Score & Verdict */}
-          <div style={{ display: "flex", alignItems: "center", gap: "14px", flexWrap: "wrap" }}>
-            <div
-              style={{
-                width: 48,
-                height: 48,
-                borderRadius: "12px",
-                background: "var(--accent-soft, var(--cv-accent-soft))",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                color: "var(--accent, var(--cv-accent))",
-                boxShadow: "0 2px 8px rgba(0, 0, 0, 0.05)",
-              }}
-            >
-              <Award size={26} />
-            </div>
-            <div>
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <span style={{ fontSize: "1.25rem", fontWeight: 800, color: "var(--accent, var(--cv-accent))" }}>
-                  {data?.overall_readiness_score || 70}% Readiness Score
-                </span>
-                {isLcConnected && (
-                  <span style={{ fontSize: "0.72rem", background: "var(--success-soft, rgba(34, 197, 94, 0.2))", color: "var(--success, var(--cv-success))", padding: "2px 8px", borderRadius: "12px", fontWeight: 600 }}>
-                    LeetCode Live Sync
-                  </span>
-                )}
-              </div>
-              <div style={{ fontSize: "0.84rem", color: "var(--text-muted, var(--cv-text-muted))", maxWidth: "600px", marginTop: "2px" }}>
-                {data?.readiness_verdict || data?.standing_summary}
-              </div>
-            </div>
-          </div>
-
-          {/* Right: Role Switcher */}
-          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-            <span style={{ fontSize: "0.78rem", color: "var(--text-muted, var(--cv-text-muted))", textTransform: "uppercase", fontWeight: 600 }}>Target:</span>
-            <select
-              value={targetRole}
-              onChange={(e) => handleRoleChange(e.target.value)}
-              style={{
-                background: "var(--surface-2, var(--cv-bg-subtle))",
-                color: "var(--text, var(--cv-text))",
-                border: "1px solid var(--border, var(--cv-border))",
-                borderRadius: "8px",
-                padding: "6px 12px",
-                fontSize: "0.82rem",
-                fontWeight: 600,
-                outline: "none",
-                cursor: "pointer",
-              }}
-            >
-              {DEFAULT_ROLES.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* Bottom Counters */}
-        <div
+      {/* THREE-COLUMN WORKSPACE */}
+      <div className="cv-dsa-grid">
+        {/* LEFT PANEL: DSA LEARNING PATH */}
+        <aside
+          className="cv-dsa-left"
           style={{
-            borderTop: "1px solid var(--border, var(--cv-border))",
-            paddingTop: "0.75rem",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: "1rem",
-            fontSize: "0.82rem",
+            backgroundColor: palette.panel,
+            border: `1px solid ${palette.border}`,
           }}
+          aria-label="DSA Learning Path"
         >
-          <div style={{ display: "flex", alignItems: "center", gap: "16px", flexWrap: "wrap" }}>
-            <span>
-              <strong style={{ color: "var(--text-muted, var(--cv-text-muted))" }}>Total LeetCode Solved:</strong>{" "}
-              <span style={{ color: "var(--accent, var(--cv-accent))", fontWeight: 800, fontSize: "0.95rem" }}>
-                {lcStats.total_solved && lcStats.total_solved > 0 ? lcStats.total_solved : 525}
-              </span>
-            </span>
-            <span>
-              <strong style={{ color: "var(--text-muted, var(--cv-text-muted))" }}>Easy:</strong>{" "}
-              <span style={{ color: "var(--success, var(--cv-success))", fontWeight: 700 }}>{lcStats.easy_solved || 145}</span>
-            </span>
-            <span>
-              <strong style={{ color: "var(--text-muted, var(--cv-text-muted))" }}>Medium:</strong>{" "}
-              <span style={{ color: "var(--warning, var(--cv-warning))", fontWeight: 700 }}>{lcStats.medium_solved || 310}</span>
-            </span>
-            <span>
-              <strong style={{ color: "var(--text-muted, var(--cv-text-muted))" }}>Hard:</strong>{" "}
-              <span style={{ color: "var(--danger, var(--cv-danger))", fontWeight: 700 }}>{lcStats.hard_solved || 70}</span>
-            </span>
+          <div style={{ marginBottom: 12 }}>
+            <div style={{ fontSize: 14, fontWeight: 700 }}>DSA Learning Path</div>
+            <div style={{ fontSize: 11.5, color: palette.muted, marginTop: 2 }}>
+              Structured topics from basics to advanced.
+            </div>
+          </div>
 
-            {/* Live LeetCode Sync Action */}
+          {recommendedNextTopic && (
             <button
               type="button"
-              onClick={handleForceSyncLeetCode}
-              disabled={isSyncingLc}
-              title="Force fetch latest LeetCode problems solved"
+              onClick={() => handleSelectTopic(recommendedNextTopic, false)}
               style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "5px",
-                padding: "4px 10px",
-                background: "var(--accent-soft, var(--cv-accent-soft))",
-                color: "var(--accent, var(--cv-accent))",
-                border: "1px solid var(--accent-border, var(--cv-accent-border))",
-                borderRadius: "6px",
-                fontSize: "0.76rem",
-                fontWeight: 700,
-                cursor: isSyncingLc ? "wait" : "pointer",
-                transition: "all 0.15s ease",
+                width: "100%",
+                textAlign: "left",
+                padding: "8px 10px",
+                borderRadius: 8,
+                marginBottom: 12,
+                backgroundColor: palette.accentSoft,
+                border: "1px solid rgba(139,92,246,0.35)",
+                fontSize: 11.5,
               }}
             >
-              <RefreshCw size={12} className={isSyncingLc ? "cv-spin" : ""} />
-              {isSyncingLc ? "Syncing LeetCode..." : "Force Sync LeetCode"}
+              <div style={{ color: "#a78bfa", fontWeight: 600 }}>Recommended Next</div>
+              <div style={{ fontWeight: 600, marginTop: 2 }}>{recommendedNextTopic.title}</div>
             </button>
-          </div>
+          )}
 
-          <div style={{ display: "flex", alignItems: "center", gap: "10px", color: "var(--text-muted, var(--cv-text-muted))" }}>
-            <button
-              type="button"
-              onClick={() => setShowRagModal(true)}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "6px",
-                padding: "5px 12px",
-                background: "var(--accent-soft, var(--cv-accent-soft))",
-                color: "var(--accent, var(--cv-accent))",
-                border: "1px solid var(--accent-border, var(--cv-accent-border))",
-                borderRadius: "6px",
-                fontSize: "0.76rem",
-                fontWeight: 700,
-                cursor: "pointer",
-                boxShadow: "0 2px 8px rgba(0, 0, 0, 0.05)",
-              }}
-            >
-              <Wand2 size={13} /> 🪄 Generate via RAG
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* ─── TAB NAVIGATION BAR ────────────────────────────────────────────── */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          margin: "1.75rem 0 1.25rem 0",
-          borderBottom: "1px solid var(--border, var(--cv-border))",
-          paddingBottom: "0.75rem",
-          flexWrap: "wrap",
-          gap: "1rem",
-        }}
-      >
-        <div style={{ display: "flex", gap: "8px" }}>
-          <button
-            type="button"
-            onClick={() => setActiveTab("topics")}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "6px",
-              padding: "8px 16px",
-              borderRadius: "8px",
-              border: "none",
-              background: activeTab === "topics" ? "var(--cv-surface-raised)" : "var(--cv-bg-subtle)",
-              color: activeTab === "topics" ? "var(--cv-warning)" : "var(--cv-text-muted)",
-              fontWeight: 600,
-              fontSize: "0.85rem",
-              cursor: "pointer",
-              transition: "all 0.15s ease",
-            }}
-          >
-            <Layers size={15} /> Topic Separation ({practicedTopics.length} Practiced)
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("roadmap")}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "6px",
-              padding: "8px 16px",
-              borderRadius: "8px",
-              border: "none",
-              background: activeTab === "roadmap" ? "var(--cv-surface-raised)" : "var(--cv-bg-subtle)",
-              color: activeTab === "roadmap" ? "var(--cv-warning)" : "var(--cv-text-muted)",
-              fontWeight: 600,
-              fontSize: "0.85rem",
-              cursor: "pointer",
-              transition: "all 0.15s ease",
-            }}
-          >
-            <Compass size={15} /> Performance Roadmap
-          </button>
-          <button
-            id="tab-daily-practice"
-            data-testid="tab-daily-practice"
-            type="button"
-            onClick={() => setActiveTab("problems")}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "6px",
-              padding: "8px 16px",
-              borderRadius: "8px",
-              border: "none",
-              background: activeTab === "problems" ? "var(--cv-surface-raised)" : "var(--cv-bg-subtle)",
-              color: activeTab === "problems" ? "var(--cv-warning)" : "var(--cv-text-muted)",
-              fontWeight: 600,
-              fontSize: "0.85rem",
-              cursor: "pointer",
-              transition: "all 0.15s ease",
-            }}
-          >
-            <Zap size={15} /> Daily Practice Studio ({allProblems.length || 26})
-          </button>
-        </div>
-
-        <div style={{ fontSize: "0.82rem", color: "#64748b" }}>
-          Target Track: <strong>{targetRole}</strong>
-        </div>
-      </div>
-
-      {/* ─── TAB 1: TOPIC SEPARATION & READINESS ASSESSMENT ────────────────── */}
-      {activeTab === "topics" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: "2rem" }}>
-          {/* Section 1: ALREADY PRACTICED TOPICS */}
-          <div>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "12px" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <div
-                  style={{
-                    width: 26,
-                    height: 26,
-                    borderRadius: "50%",
-                    background: "var(--success-soft, var(--cv-success-soft, #dcfce7))",
-                    color: "var(--success, #16a34a)",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    fontSize: "0.85rem",
-                    fontWeight: 800,
-                  }}
-                >
-                  ✓
-                </div>
-                <h3 style={{ margin: 0, fontSize: "1.15rem", color: "var(--cv-text)", fontWeight: 700 }}>
-                  Already Practiced Topics ({practicedTopics.length})
-                </h3>
-                <span style={{ fontSize: "0.82rem", color: "var(--text-muted, var(--cv-text-muted))" }}>
-                  • Assessed for technical interview readiness
-                </span>
-              </div>
-
-              <span style={{ fontSize: "0.82rem", color: "var(--success, #16a34a)", fontWeight: 700 }}>
-                {practicedTopics.filter((t) => t.is_good_enough).length} Evaluated as "Good Enough"
-              </span>
-            </div>
-
-            {practicedTopics.length === 0 ? (
-              <div
-                style={{
-                  padding: "2rem",
-                  background: "var(--surface, var(--cv-surface))",
-                  borderRadius: "14px",
-                  border: "1px dashed var(--border, var(--cv-border))",
-                  textAlign: "center",
-                  color: "var(--text-muted, var(--cv-text-muted))",
-                  fontSize: "0.9rem",
-                }}
-              >
-                No practiced topics recorded yet. Connect LeetCode or solve problems in the &ldquo;Daily Practice Studio&rdquo; tab to establish your baseline!
-              </div>
-            ) : (
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(540px, 1fr))", gap: "1.25rem" }}>
-                {practicedTopics.map((topic, i) => (
-                  <div
-                    key={i}
-                    style={{
-                      background: "var(--surface, var(--cv-surface))",
-                      borderRadius: "14px",
-                      border: topic.is_good_enough ? "1.5px solid var(--success-border, var(--cv-success-border, #86efac))" : "1px solid var(--border, var(--cv-border))",
-                      padding: "1.4rem",
-                      boxShadow: "0 4px 12px rgba(0,0,0,0.04)",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "10px",
-                    }}
-                  >
-                    {/* Card Top */}
-                    <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between" }}>
-                      <div>
-                        <div style={{ fontSize: "1.05rem", fontWeight: 700, color: "var(--cv-text)" }}>
-                          {topic.topic}
-                        </div>
-                        <div style={{ fontSize: "0.8rem", color: "var(--text-muted, var(--cv-text-muted))" }}>
-                          {topic.solved_count} / {topic.target_count} target problems solved
-                        </div>
-                      </div>
-
-                      {/* Good Enough Badge */}
-                      <span
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "4px",
-                          fontSize: "0.76rem",
-                          fontWeight: 700,
-                          padding: "4px 12px",
-                          borderRadius: "20px",
-                          background: topic.is_good_enough ? "var(--success-soft, var(--cv-success-soft, #dcfce7))" : "var(--accent-soft, var(--cv-accent-soft))",
-                          color: topic.is_good_enough ? "var(--success, #15803d)" : "var(--accent, var(--cv-accent))",
-                          border: topic.is_good_enough ? "1px solid var(--success-border, var(--cv-success-border, #bbf7d0))" : "1px solid var(--accent-border, var(--cv-accent-border))",
-                        }}
-                      >
-                        {topic.is_good_enough ? (
-                          <>
-                            <CheckCircle2 size={14} /> Good Enough
-                          </>
-                        ) : (
-                          <>
-                            <Flame size={14} /> Developing ({topic.mastery_level})
-                          </>
-                        )}
-                      </span>
-                    </div>
-
-                    {/* Progress Bar */}
-                    <div>
-                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.75rem", color: "var(--text-muted, var(--cv-text-muted))", marginBottom: "4px" }}>
-                        <span>Topic Mastery</span>
-                        <span style={{ fontWeight: 700, color: topic.is_good_enough ? "var(--success, #16a34a)" : "var(--accent, var(--cv-accent))" }}>
-                          {topic.score_percent}%
-                        </span>
-                      </div>
-                      <div style={{ height: "7px", background: "var(--surface-2, var(--cv-surface-raised, #f1f5f9))", borderRadius: "4px", overflow: "hidden" }}>
-                        <div
-                          style={{
-                            height: "100%",
-                            width: `${topic.score_percent}%`,
-                            background: topic.is_good_enough ? "var(--success, #22c55e)" : "var(--accent, #f59e0b)",
-                            borderRadius: "4px",
-                          }}
-                        />
-                      </div>
-                    </div>
-
-                    {/* Assessment Verdict */}
-                    <div
-                      style={{
-                        background: "var(--surface-2, var(--cv-surface-raised, #f8fafc))",
-                        padding: "10px 14px",
-                        borderRadius: "8px",
-                        fontSize: "0.85rem",
-                        color: "var(--text, var(--cv-text))",
-                        lineHeight: 1.5,
-                        borderLeft: topic.is_good_enough ? "3.5px solid var(--success, #22c55e)" : "3.5px solid var(--accent, #f59e0b)",
-                      }}
-                    >
-                      <strong>Diagnostic Verdict:</strong> {topic.assessment_verdict}
-                    </div>
-
-                    {/* Curated Resources Loaded Properly */}
-                    {topic.resources && topic.resources.length > 0 && (
-                      <div style={{ marginTop: "4px" }}>
-                        <div style={{ fontSize: "0.74rem", fontWeight: 700, color: "var(--text-muted, var(--cv-text-muted))", textTransform: "uppercase", marginBottom: "6px", display: "flex", alignItems: "center", gap: "5px" }}>
-                          <BookOpen size={13} /> Curated Resources & Cheatsheets
-                        </div>
-                        <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
-                          {topic.resources.map((res, ri) => (
-                            <a
-                              key={ri}
-                              href={res.url}
-                              target="_blank"
-                              rel="noreferrer"
-                              style={{
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "space-between",
-                                fontSize: "0.8rem",
-                                color: "var(--accent, var(--cv-accent, #2563eb))",
-                                textDecoration: "none",
-                                background: "var(--surface-2, var(--cv-surface-raised, #f8fafc))",
-                                border: "1px solid var(--border, var(--cv-border))",
-                                padding: "6px 12px",
-                                borderRadius: "6px",
-                              }}
-                            >
-                              <span style={{ fontWeight: 600 }}>{res.title}</span>
-                              <span style={{ display: "inline-flex", alignItems: "center", gap: "3px", fontSize: "0.74rem", color: "var(--text-muted, var(--cv-text-muted))" }}>
-                                {res.resource_type} <ExternalLink size={12} />
-                              </span>
-                            </a>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Section 2: TOPICS NEEDING PRACTICE */}
-          <div>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "12px" }}>
-              <div
-                style={{
-                  width: 26,
-                  height: 26,
-                  borderRadius: "50%",
-                  background: "var(--danger-soft, var(--cv-danger-soft, #fee2e2))",
-                  color: "var(--danger, #ef4444)",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  fontSize: "0.85rem",
-                  fontWeight: 800,
-                }}
-              >
-                !
-              </div>
-              <h3 style={{ margin: 0, fontSize: "1.15rem", color: "var(--cv-text)", fontWeight: 700 }}>
-                Priority Topics Needing Practice ({toPracticeTopics.length})
-              </h3>
-              <span style={{ fontSize: "0.82rem", color: "var(--text-muted, var(--cv-text-muted))" }}>
-                • Crucial for {targetRole} technical interview loops
-              </span>
-            </div>
-
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(540px, 1fr))", gap: "1.25rem" }}>
-              {toPracticeTopics.map((topic, i) => (
-                <div
-                  key={i}
-                  style={{
-                    background: "var(--surface, var(--cv-surface))",
-                    borderRadius: "14px",
-                    border: "1px solid var(--border, var(--cv-border))",
-                    padding: "1.4rem",
-                    boxShadow: "0 4px 12px rgba(0,0,0,0.03)",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: "10px",
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between" }}>
-                    <div>
-                      <div style={{ fontSize: "1.05rem", fontWeight: 700, color: "var(--cv-text)" }}>
-                        {topic.topic}
-                      </div>
-                      <div style={{ fontSize: "0.8rem", color: "var(--accent, var(--cv-accent, #b45309))", fontWeight: 500 }}>
-                        Status: {topic.mastery_level} • Target: {topic.target_count} problems
-                      </div>
-                    </div>
-
-                    <span
-                      style={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: "4px",
-                        fontSize: "0.75rem",
-                        fontWeight: 700,
-                        padding: "3px 10px",
-                        borderRadius: "14px",
-                        background: "var(--danger-soft, var(--cv-danger-soft, #fee2e2))",
-                        color: "var(--danger, #dc2626)",
-                        border: "1px solid var(--danger-border, var(--cv-danger-border, transparent))",
-                      }}
-                    >
-                      <AlertTriangle size={13} /> Priority Focus
-                    </span>
-                  </div>
-
-                  {/* Recommendation */}
-                  <div
-                    style={{
-                      background: "var(--surface-2, var(--cv-surface-raised, #fffbeb))",
-                      padding: "10px 14px",
-                      borderRadius: "8px",
-                      fontSize: "0.85rem",
-                      color: "var(--text, var(--cv-text))",
-                      lineHeight: 1.5,
-                      borderLeft: "3.5px solid var(--accent, #f59e0b)",
-                    }}
-                  >
-                    <strong>Action Plan:</strong> {topic.recommended_action}
-                  </div>
-
-                  {/* Verified Resources for This Priority Topic */}
-                  {topic.resources && topic.resources.length > 0 && (
-                    <div>
-                      <div style={{ fontSize: "0.74rem", fontWeight: 700, color: "var(--text-muted, var(--cv-text-muted))", textTransform: "uppercase", marginBottom: "6px", display: "flex", alignItems: "center", gap: "5px" }}>
-                        <BookOpen size={13} /> Master This Pattern:
-                      </div>
-                      <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
-                        {topic.resources.map((res, ri) => (
-                          <a
-                            key={ri}
-                            href={res.url}
-                            target="_blank"
-                            rel="noreferrer"
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "space-between",
-                              fontSize: "0.8rem",
-                              color: "var(--accent, var(--cv-accent, #2563eb))",
-                              textDecoration: "none",
-                              background: "var(--surface-2, var(--cv-surface-raised, #f8fafc))",
-                              border: "1px solid var(--border, var(--cv-border))",
-                              padding: "7px 12px",
-                              borderRadius: "6px",
-                            }}
-                          >
-                            <div>
-                              <div style={{ fontWeight: 600, color: "var(--text, var(--cv-text))" }}>{res.title}</div>
-                              <div style={{ fontSize: "0.74rem", color: "var(--text-muted, var(--cv-text-muted))" }}>{res.summary}</div>
-                            </div>
-                            <ExternalLink size={14} color="var(--accent, var(--cv-accent, #2563eb))" style={{ flexShrink: 0, marginLeft: "10px" }} />
-                          </a>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ─── TAB 2: PERFORMANCE-ADAPTIVE ROADMAP ───────────────────────────── */}
-      {activeTab === "roadmap" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem" }}>
-          <div style={{ background: "var(--surface, var(--cv-surface))", padding: "1.5rem 1.75rem", borderRadius: "14px", border: "1px solid var(--border, var(--cv-border))" }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "6px" }}>
-              <h3 style={{ margin: 0, fontSize: "1.15rem", color: "var(--cv-text)", fontWeight: 700 }}>
-                Algorithmic Milestone Roadmap • {targetRole}
-              </h3>
-              <span style={{ fontSize: "0.82rem", background: "var(--accent-soft, var(--cv-accent-soft, #fef3c7))", color: "var(--accent, var(--cv-accent, #92400e))", padding: "3px 10px", borderRadius: "14px", fontWeight: 700 }}>
-                Tuned to Practice Readiness ({data?.overall_readiness_score}%)
-              </span>
-            </div>
-            <p style={{ margin: 0, fontSize: "0.9rem", color: "var(--text-muted, var(--cv-text-muted))", lineHeight: 1.6 }}>
-              {data?.standing_summary}
-            </p>
-          </div>
-
-          <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
-            {data?.dsa_roadmap?.map((stage) => {
-              const isCompleted = stage.status === "completed";
-              const isInProgress = stage.status === "in_progress";
-
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {DSA_CATEGORIES.map((cat) => {
+              const isOpen = !!expandedCats[cat.id];
               return (
-                <div
-                  key={stage.stage}
-                  style={{
-                    background: "var(--surface, var(--cv-surface))",
-                    borderRadius: "14px",
-                    border: isCompleted ? "1.5px solid var(--success-border, var(--cv-success-border, #86efac))" : isInProgress ? "1.5px solid var(--accent-border, var(--cv-accent-border, #fde047))" : "1px solid var(--border, var(--cv-border))",
-                    padding: "1.5rem 1.75rem",
-                    display: "flex",
-                    gap: "1.5rem",
-                    boxShadow: "0 2px 10px rgba(0,0,0,0.03)",
-                  }}
-                >
-                  <div
+                <div key={cat.id}>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedCats((prev) => ({ ...prev, [cat.id]: !prev[cat.id] }))
+                    }
                     style={{
-                      width: 52,
-                      height: 52,
-                      borderRadius: "14px",
-                      background: isCompleted ? "var(--success-soft, var(--cv-success-soft, #dcfce7))" : isInProgress ? "var(--accent-soft, var(--cv-accent-soft, #fef3c7))" : "var(--surface-2, var(--cv-surface-raised, #f1f5f9))",
-                      color: isCompleted ? "var(--success, #15803d)" : isInProgress ? "var(--accent, var(--cv-accent, #b45309))" : "var(--text-muted, var(--cv-text-muted, #64748b))",
-                      fontWeight: 800,
-                      fontSize: "1.25rem",
+                      width: "100%",
                       display: "flex",
                       alignItems: "center",
-                      justifyContent: "center",
-                      flexShrink: 0,
-                      border: isCompleted ? "1px solid var(--success-border, var(--cv-success-border, #bbf7d0))" : isInProgress ? "1px solid var(--accent-border, var(--cv-accent-border, #fde68a))" : "1px solid var(--border, var(--cv-border))",
+                      justifyContent: "space-between",
+                      padding: "8px 10px",
+                      borderRadius: 8,
+                      backgroundColor: palette.panelAlt,
+                      fontSize: 12.5,
+                      fontWeight: 600,
                     }}
                   >
-                    {isCompleted ? "✓" : stage.stage}
-                  </div>
+                    <span>{cat.title}</span>
+                    {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                  </button>
 
-                  <div style={{ flex: 1 }}>
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "6px" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                        <h4 style={{ margin: 0, fontSize: "1.1rem", color: "var(--cv-text)", fontWeight: 700 }}>
-                          {stage.title}
-                        </h4>
-                        <span
-                          style={{
-                            fontSize: "0.74rem",
-                            fontWeight: 700,
-                            padding: "3px 9px",
-                            borderRadius: "10px",
-                            background: isCompleted ? "var(--success-soft, var(--cv-success-soft, #dcfce7))" : isInProgress ? "var(--accent-soft, var(--cv-accent-soft, #fef3c7))" : "var(--surface-2, var(--cv-surface-raised, #f1f5f9))",
-                            color: isCompleted ? "var(--success, #15803d)" : isInProgress ? "var(--accent, var(--cv-accent, #b45309))" : "var(--text-muted, var(--cv-text-muted, #64748b))",
-                            textTransform: "uppercase",
-                          }}
-                        >
-                          {isCompleted ? "Completed" : isInProgress ? "In Progress" : "Upcoming"}
-                        </span>
-                      </div>
-                      <span style={{ fontSize: "0.82rem", background: "var(--surface-2, var(--cv-surface-raised, #f1f5f9))", color: "var(--text-muted, var(--cv-text-muted, #475569))", padding: "3px 10px", borderRadius: "12px", fontWeight: 600 }}>
-                        {stage.duration}
-                      </span>
-                    </div>
+                  {isOpen && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 3, marginTop: 4, paddingLeft: 4 }}>
+                      {cat.topics.map((t) => {
+                        const topicWithCat = { ...t, categoryId: cat.id, categoryTitle: cat.title };
+                        const isDone = completedTopics.includes(t.id);
+                        const isInProg = inProgressTopics.includes(t.id);
+                        const isLocked =
+                          (t.prerequisites || []).length > 0 &&
+                          !isDone &&
+                          !isInProg &&
+                          t.id !== selectedTopic.id &&
+                          false; // Keep unlocked for exploration; show prerequisite badge cleanly
+                        const isActive = t.id === selectedTopic.id;
 
-                    <div style={{ fontSize: "0.88rem", color: "var(--text, var(--cv-text))", marginBottom: "6px", fontWeight: 600 }}>
-                      <strong>Pattern Focus:</strong> {stage.pattern}
-                    </div>
-
-                    <p style={{ margin: "0 0 12px 0", fontSize: "0.88rem", color: "var(--text-muted, var(--cv-text-muted))", lineHeight: 1.55 }}>
-                      {stage.learning_goal}
-                    </p>
-
-                    {/* Stage Assessment Check */}
-                    {stage.stage_assessment && (
-                      <div
-                        style={{
-                          background: isCompleted ? "var(--success-soft, var(--cv-success-soft))" : "var(--surface-2, var(--cv-surface-raised, #f8fafc))",
-                          padding: "8px 14px",
-                          borderRadius: "8px",
-                          fontSize: "0.84rem",
-                          color: isCompleted ? "var(--success, #15803d)" : "var(--text, var(--cv-text))",
-                          marginBottom: "12px",
-                          borderLeft: isCompleted ? "3.5px solid var(--cv-success)" : "3.5px solid var(--cv-text-muted)",
-                        }}
-                      >
-                        <strong>Stage Assessment:</strong> {stage.stage_assessment}
-                      </div>
-                    )}
-
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px" }}>
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                        {stage.topics.map((t, ti) => (
-                          <span
-                            key={ti}
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => handleSelectTopic(topicWithCat, isLocked)}
                             style={{
-                              fontSize: "0.76rem",
-                              background: "var(--surface-2, var(--cv-surface-raised, #f1f5f9))",
-                              color: "var(--text, var(--cv-text))",
-                              padding: "3px 9px",
-                              borderRadius: "4px",
-                              border: "1px solid var(--border, var(--cv-border))",
+                              width: "100%",
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 8,
+                              padding: "7px 10px",
+                              borderRadius: 7,
+                              textAlign: "left",
+                              fontSize: 12.5,
+                              backgroundColor: isActive ? palette.accentSoft : "transparent",
+                              border: isActive
+                                ? "1px solid rgba(139,92,246,0.4)"
+                                : "1px solid transparent",
+                              color: isActive ? (isDark ? "#e9d5ff" : "#5b21b6") : palette.text,
                             }}
                           >
-                            {t}
-                          </span>
-                        ))}
-                      </div>
-                      <span style={{ fontSize: "0.84rem", color: "var(--text-muted, var(--cv-text-muted))" }}>
-                        Target: <strong>{stage.target_problems_count} problems</strong> • Mastery: <strong>{stage.mastery_score}%</strong>
-                      </span>
+                            {isDone ? (
+                              <CheckCircle2 size={14} style={{ color: "#10b981", flexShrink: 0 }} />
+                            ) : isLocked ? (
+                              <Lock size={14} style={{ color: palette.muted, flexShrink: 0 }} />
+                            ) : isInProg || isActive ? (
+                              <Play size={13} style={{ color: "#a78bfa", flexShrink: 0 }} />
+                            ) : (
+                              <Circle size={13} style={{ color: palette.muted, flexShrink: 0 }} />
+                            )}
+                            <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {t.title}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
-                  </div>
+                  )}
                 </div>
               );
             })}
           </div>
-        </div>
-      )}
+        </aside>
 
-      {/* ─── TAB 3: DAILY PRACTICE STUDIO (SPACIOUS EDITORIAL DSA WORKBENCH) ─── */}
-      {activeTab === "problems" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: "16px", paddingBottom: "3rem" }}>
-          {/* Submission Success Banner */}
-          {submissionBanner.visible && (
-            <div
+        {/* CENTER PANEL: MAIN TEACHING WORKSPACE */}
+        <main
+          className="cv-dsa-center"
+          style={{
+            backgroundColor: palette.panel,
+            border: `1px solid ${palette.border}`,
+          }}
+        >
+          {/* Breadcrumb + Mode Tabs */}
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+            <div style={{ fontSize: 12, color: palette.muted }}>
+              DSA Teaching › {selectedTopic.categoryTitle} ›{" "}
+              <strong style={{ color: palette.text }}>{selectedTopic.title}</strong>
+            </div>
+            <span
               style={{
-                background: submissionBanner.isError ? "#991b1b" : "#065f46",
-                color: "#ffffff",
-                padding: "12px 20px",
-                borderRadius: "10px",
-                boxShadow: submissionBanner.isError ? "0 4px 15px rgba(153, 27, 27, 0.3)" : "0 4px 15px rgba(6, 95, 70, 0.25)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                fontWeight: 600,
-                fontSize: "0.88rem",
+                fontSize: 11.5,
+                padding: "3px 9px",
+                borderRadius: 99,
+                backgroundColor: palette.panelAlt,
+                border: `1px solid ${palette.border}`,
+                color: palette.muted,
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                {submissionBanner.isError ? (
-                  <AlertTriangle size={18} color="#fca5a5" />
-                ) : (
-                  <CheckCircle2 size={18} color="#34d399" />
-                )}
-                <span>{submissionBanner.message}</span>
+              Topic {selectedTopicIdx + 1} of {totalTopicsCount}
+            </span>
+          </div>
+
+          <div className="cv-dsa-tabs" style={{ borderBottom: `1px solid ${palette.border}`, paddingBottom: 10 }}>
+            {[
+              { id: "learn", label: "Learn", icon: BookOpen },
+              { id: "practice", label: "Practice", icon: Code2 },
+              { id: "problems", label: "Problems", icon: Target },
+              { id: "notes", label: "Notes", icon: FileText },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className="cv-dsa-pill"
+                  style={{
+                    backgroundColor: active ? palette.accent : palette.panelAlt,
+                    color: active ? "#ffffff" : palette.muted,
+                    border: `1px solid ${active ? palette.accent : palette.border}`,
+                  }}
+                >
+                  <Icon size={14} />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* TAB 1: LEARN */}
+          {activeTab === "learn" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+              {/* A. Introduction */}
+              <div>
+                <h2 style={{ fontSize: 20, fontWeight: 700, margin: 0 }}>{lesson.title}</h2>
+                <p style={{ fontSize: 13.5, lineHeight: 1.65, marginTop: 8 }}>{lesson.what}</p>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10, marginTop: 10 }}>
+                  <div className="cv-dsa-card" style={{ backgroundColor: palette.panelAlt, border: `1px solid ${palette.border}`, fontSize: 12.5 }}>
+                    <strong style={{ color: "#a78bfa" }}>Why it matters</strong>
+                    <p style={{ margin: "4px 0 0", color: palette.muted, lineHeight: 1.5 }}>{lesson.why}</p>
+                  </div>
+                  <div className="cv-dsa-card" style={{ backgroundColor: palette.panelAlt, border: `1px solid ${palette.border}`, fontSize: 12.5 }}>
+                    <strong style={{ color: "#a78bfa" }}>Where it is used</strong>
+                    <p style={{ margin: "4px 0 0", color: palette.muted, lineHeight: 1.5 }}>{lesson.where}</p>
+                  </div>
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setSubmissionBanner({ visible: false, message: "", isError: false })}
-                style={{
-                  background: "transparent",
-                  border: "none",
-                  color: submissionBanner.isError ? "#fecaca" : "#a7f3d0",
-                  cursor: "pointer",
-                  fontSize: "0.82rem",
-                }}
-              >
-                ✕ Dismiss
-              </button>
+
+              {/* B. Learning Objectives */}
+              <div className="cv-dsa-card" style={{ backgroundColor: palette.panelAlt, border: `1px solid ${palette.border}` }}>
+                <div style={{ fontSize: 13.5, fontWeight: 600, marginBottom: 8 }}>What you&apos;ll learn</div>
+                <ul style={{ margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 5, fontSize: 13 }}>
+                  {lesson.objectives.map((obj, i) => (
+                    <li key={i}>{obj}</li>
+                  ))}
+                </ul>
+              </div>
+
+              {/* C. Concept Explanation */}
+              <div>
+                <h3 style={{ fontSize: 15, fontWeight: 600, margin: "0 0 6px" }}>
+                  Concept Explanation ({learningLevel})
+                </h3>
+                <p style={{ fontSize: 13.5, lineHeight: 1.65, margin: 0 }}>
+                  {lesson.explanations?.[learningLevel] || lesson.explanations?.Intermediate}
+                </p>
+              </div>
+
+              {/* D. Topic-Specific Visual Explanation */}
+              <div className="cv-dsa-card" style={{ backgroundColor: palette.panelAlt, border: `1px solid ${palette.border}` }}>
+                <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 12 }}>
+                  Interactive Visual Walkthrough — {lesson.title}
+                </div>
+                <DsaTopicVisualizer visualType={lesson.visualType} isDark={isDark} palette={palette} />
+              </div>
+
+              {/* E. Key Points */}
+              <div className="cv-dsa-card" style={{ backgroundColor: palette.panelAlt, border: `1px solid ${palette.border}` }}>
+                <div style={{ fontSize: 13.5, fontWeight: 600, marginBottom: 6 }}>Key Points</div>
+                <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, display: "flex", flexDirection: "column", gap: 4 }}>
+                  {lesson.keyPoints.map((kp, i) => (
+                    <li key={i}>{kp}</li>
+                  ))}
+                </ul>
+              </div>
+
+              {/* F. Code Implementation */}
+              <div className="cv-dsa-card" style={{ backgroundColor: palette.panelAlt, border: `1px solid ${palette.border}`, display: "flex", flexDirection: "column", gap: 10 }}>
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    {["python", "java", "cpp", "javascript"].map((lang) => (
+                      <button
+                        key={lang}
+                        type="button"
+                        onClick={() => {
+                          setCodeLang(lang);
+                          updateDsaTopicProgress({ topic_id: selectedTopic.id, action: "examples_reviewed" }).catch(() => {});
+                        }}
+                        style={{
+                          padding: "4px 10px",
+                          borderRadius: 6,
+                          fontSize: 12,
+                          fontWeight: 500,
+                          textTransform: "uppercase",
+                          backgroundColor: codeLang === lang ? palette.accent : palette.bg,
+                          color: codeLang === lang ? "#ffffff" : palette.muted,
+                          border: `1px solid ${palette.border}`,
+                        }}
+                      >
+                        {lang === "cpp" ? "C++" : lang}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(lesson.code?.[codeLang] || "");
+                        setCopiedKey(codeLang);
+                        setTimeout(() => setCopiedKey(""), 1500);
+                      }}
+                      className="cv-dsa-pill"
+                      style={{ backgroundColor: palette.bg, border: `1px solid ${palette.border}`, fontSize: 11.5 }}
+                    >
+                      {copiedKey === codeLang ? <Check size={12} /> : <Copy size={12} />}
+                      <span>{copiedKey === codeLang ? "Copied" : "Copy"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleBookmarkCurrentCode}
+                      className="cv-dsa-pill"
+                      style={{ backgroundColor: palette.bg, border: `1px solid ${palette.border}`, fontSize: 11.5 }}
+                    >
+                      <Bookmark size={12} />
+                      <span>Bookmark</span>
+                    </button>
+                  </div>
+                </div>
+
+                <pre style={{ margin: 0, padding: 12, borderRadius: 8, backgroundColor: palette.bg, fontFamily: "monospace", fontSize: 12.5, overflowX: "auto" }}>
+                  <code>{lesson.code?.[codeLang]}</code>
+                </pre>
+
+                <div style={{ fontSize: 12.5 }}>
+                  <strong>Line-by-line explanation:</strong>
+                  <ul style={{ margin: "4px 0 0", paddingLeft: 18, color: palette.muted }}>
+                    {lesson.lineByLine.map((line, i) => (
+                      <li key={i}>{line}</li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 14, fontSize: 12, color: palette.muted }}>
+                  <span><strong>Example:</strong> <code>{lesson.exampleIO}</code></span>
+                  <span><strong>Time:</strong> {lesson.timeComplexity}</span>
+                  <span><strong>Space:</strong> {lesson.spaceComplexity}</span>
+                </div>
+              </div>
+
+              {/* G. Common Mistakes */}
+              <div className="cv-dsa-card" style={{ backgroundColor: "rgba(245, 158, 11, 0.08)", border: "1px solid rgba(245, 158, 11, 0.3)" }}>
+                <div style={{ fontSize: 13.5, fontWeight: 600, color: "#fbbf24", marginBottom: 6 }}>
+                  Common Beginner Mistakes
+                </div>
+                <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5 }}>
+                  {lesson.mistakes.map((m, i) => (
+                    <li key={i}>{m}</li>
+                  ))}
+                </ul>
+              </div>
+
+              {/* H. Previous / Next Navigation */}
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", paddingTop: 8, borderTop: `1px solid ${palette.border}` }}>
+                <button
+                  type="button"
+                  disabled={!prevTopic}
+                  onClick={() => prevTopic && handleSelectTopic(prevTopic, false)}
+                  className="cv-dsa-pill"
+                  style={{ border: `1px solid ${palette.border}`, opacity: prevTopic ? 1 : 0.45 }}
+                >
+                  <ArrowLeft size={13} />
+                  <span>Previous: {prevTopic?.title || "Start"}</span>
+                </button>
+                <span style={{ fontSize: 12, color: palette.muted }}>
+                  Topic {selectedTopicIdx + 1} of {totalTopicsCount}
+                </span>
+                <button
+                  type="button"
+                  disabled={!nextTopic}
+                  onClick={() => nextTopic && handleSelectTopic(nextTopic, false)}
+                  className="cv-dsa-pill"
+                  style={{ backgroundColor: palette.accent, color: "#ffffff", opacity: nextTopic ? 1 : 0.45 }}
+                >
+                  <span>Next: {nextTopic?.title || "End"}</span>
+                  <ArrowRight size={13} />
+                </button>
+              </div>
             </div>
           )}
 
-          {/* ── 1. COMPACT INTERVIEW TOOLBAR ─────────────────────────────────── */}
-          <div
-            style={{
-              background: "var(--surface, var(--cv-surface))",
-              border: "1px solid var(--border, var(--cv-border))",
-              borderRadius: "12px",
-              padding: "10px 18px",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              boxShadow: "0 2px 8px rgba(0, 0, 0, 0.04)",
-              flexWrap: "wrap",
-              gap: "12px",
-            }}
-          >
-            {/* Left: Problem navigation, Title, Difficulty, Topic */}
-            <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-              {/* Prev / Next buttons */}
-              <div style={{ display: "flex", alignItems: "center", gap: "2px", background: "var(--surface-2, var(--cv-surface-raised))", padding: "2px", borderRadius: "8px", border: "1px solid var(--border, var(--cv-border))" }}>
-                <button
-                  type="button"
-                  onClick={handlePrevProblem}
-                  disabled={currentProblemIdx <= 0}
-                  title="Previous Problem"
+          {/* TAB 2: PRACTICE */}
+          {activeTab === "practice" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                <div>
+                  <span style={{ fontSize: 11, fontWeight: 600, color: "#a78bfa" }}>
+                    {lesson.practice?.difficulty || "Medium"}
+                  </span>
+                  <h2 style={{ fontSize: 17, fontWeight: 700, margin: "2px 0 0" }}>
+                    {lesson.practice?.title}
+                  </h2>
+                </div>
+                <span
                   style={{
-                    background: "transparent",
-                    border: "none",
-                    padding: "4px 8px",
-                    borderRadius: "6px",
-                    cursor: currentProblemIdx <= 0 ? "not-allowed" : "pointer",
-                    color: currentProblemIdx <= 0 ? "var(--border, #cbd5e1)" : "var(--text, #475569)",
-                    display: "flex",
-                    alignItems: "center",
+                    fontSize: 11,
+                    padding: "3px 8px",
+                    borderRadius: 6,
+                    backgroundColor: palette.panelAlt,
+                    border: `1px solid ${palette.border}`,
+                    color: workspace?.sandbox_healthy ? "#34d399" : "#fbbf24",
                   }}
                 >
-                  <ChevronLeft size={16} />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleNextProblem}
-                  disabled={currentProblemIdx >= (problemList.length || 1) - 1}
-                  title="Next Problem"
-                  style={{
-                    background: "transparent",
-                    border: "none",
-                    padding: "4px 8px",
-                    borderRadius: "6px",
-                    cursor: currentProblemIdx >= (problemList.length || 1) - 1 ? "not-allowed" : "pointer",
-                    color: currentProblemIdx >= (problemList.length || 1) - 1 ? "var(--border, #cbd5e1)" : "var(--text, #475569)",
-                    display: "flex",
-                    alignItems: "center",
-                  }}
-                >
-                  <ChevronRight size={16} />
-                </button>
+                  {workspace?.sandbox_healthy ? "Sandbox Online" : "Sandbox Offline (Fail-Closed)"}
+                </span>
               </div>
 
-              {/* Platform Filter Dropdown */}
-              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+              <p style={{ fontSize: 13, lineHeight: 1.6, margin: 0 }}>{lesson.practice?.description}</p>
+              <div style={{ fontSize: 12, color: palette.muted }}>
+                <strong>Constraints:</strong> <code>{lesson.practice?.constraints}</code> •{" "}
+                <strong>Example:</strong> <code>{lesson.practice?.examples?.[0]}</code>
+              </div>
+
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                 <select
-                  value={platformFilter}
-                  onChange={(e) => {
-                    const nextPlatform = e.target.value;
-                    setPlatformFilter(nextPlatform);
-                    const filtered = nextPlatform === "All"
-                      ? allProblems
-                      : allProblems.filter((p) => (p.platform || "LeetCode").toLowerCase() === nextPlatform.toLowerCase());
-                    if (filtered.length > 0 && !filtered.find((p) => p.id === selectedProblem?.id)) {
-                      handleSelectProblem(filtered[0]);
-                    }
-                  }}
+                  value={practiceLang}
+                  onChange={(e) => setPracticeLang(e.target.value)}
                   style={{
-                    background: "var(--surface, var(--cv-surface))",
-                    color: "var(--text, var(--cv-text))",
-                    border: "1px solid var(--border, var(--cv-border))",
-                    borderRadius: "8px",
-                    padding: "6px 10px",
-                    fontSize: "0.82rem",
-                    fontWeight: 700,
-                    outline: "none",
-                    cursor: "pointer",
+                    padding: "5px 10px",
+                    borderRadius: 6,
+                    backgroundColor: palette.panelAlt,
+                    border: `1px solid ${palette.border}`,
+                    color: palette.text,
+                    fontSize: 12,
                   }}
                 >
-                  <option value="All">All Platforms ({allProblems.length})</option>
-                  <option value="LeetCode">LeetCode ({allProblems.filter(p => (p.platform || "LeetCode") === "LeetCode").length})</option>
-                  <option value="HackerRank">HackerRank ({allProblems.filter(p => p.platform === "HackerRank").length})</option>
+                  {SUPPORTED_LANGUAGES.map((l) => (
+                    <option key={l.id} value={l.id}>{l.label}</option>
+                  ))}
                 </select>
-              </div>
 
-              {/* Problem Selector Dropdown */}
-              <select
-                value={selectedProblem?.id || ""}
-                onChange={(e) => {
-                  const prob = problemList.find((p) => p.id === e.target.value);
-                  if (prob) handleSelectProblem(prob);
-                }}
-                style={{
-                  background: "var(--surface, var(--cv-surface))",
-                  color: "var(--text, var(--cv-text))",
-                  border: "1px solid var(--border, var(--cv-border))",
-                  borderRadius: "8px",
-                  padding: "6px 12px",
-                  fontSize: "0.85rem",
-                  fontWeight: 700,
-                  outline: "none",
-                  cursor: "pointer",
-                  maxWidth: "280px",
-                }}
-              >
-                {problemList.map((p, idx) => (
-                  <option key={p.id} value={p.id}>
-                    [{p.platform || "LeetCode"}] {idx + 1}. {p.title}
-                  </option>
-                ))}
-              </select>
-
-              {/* Platform & Canonical Link Badge */}
-              {selectedProblem?.canonical_url && (
-                <a
-                  href={selectedProblem.canonical_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "5px",
-                    fontSize: "0.74rem",
-                    fontWeight: 700,
-                    padding: "3px 9px",
-                    borderRadius: "16px",
-                    textDecoration: "none",
-                    background: selectedProblem.platform === "HackerRank" ? "#ecfdf5" : "#fff7ed",
-                    color: selectedProblem.platform === "HackerRank" ? "#047857" : "#c2410c",
-                    border: selectedProblem.platform === "HackerRank" ? "1px solid #a7f3d0" : "1px solid #ffedd5",
-                  }}
-                  title={`Solve original problem on ${selectedProblem.platform || "LeetCode"}`}
-                >
-                  <span>{selectedProblem.platform || "LeetCode"}</span>
-                  <ExternalLink size={11} />
-                </a>
-              )}
-
-              {/* Difficulty pill */}
-              <span
-                style={{
-                  fontSize: "0.75rem",
-                  fontWeight: 700,
-                  padding: "3px 10px",
-                  borderRadius: "20px",
-                  background:
-                    selectedProblem?.difficulty === "Easy"
-                      ? "#ecfdf5"
-                      : selectedProblem?.difficulty === "Hard"
-                      ? "#fef2f2"
-                      : "#fffbeb",
-                  color:
-                    selectedProblem?.difficulty === "Easy"
-                      ? "#047857"
-                      : selectedProblem?.difficulty === "Hard"
-                      ? "#b91c1c"
-                      : "#b45309",
-                  border:
-                    selectedProblem?.difficulty === "Easy"
-                      ? "1px solid #a7f3d0"
-                      : selectedProblem?.difficulty === "Hard"
-                      ? "1px solid #fecaca"
-                      : "1px solid #fde68a",
-                }}
-              >
-                {selectedProblem?.difficulty || "Medium"}
-              </span>
-
-              {/* Topic pill */}
-              {selectedProblem?.topic && (
-                <span
-                  style={{
-                    fontSize: "0.74rem",
-                    fontWeight: 600,
-                    padding: "3px 10px",
-                    borderRadius: "20px",
-                    background: "#f1f5f9",
-                    color: "#475569",
-                    border: "1px solid #e2e8f0",
-                  }}
-                >
-                  {selectedProblem.topic}
-                </span>
-              )}
-
-              {/* LeetCode reference */}
-              {selectedProblem?.similar_to && (
-                <span
-                  style={{
-                    fontSize: "0.72rem",
-                    color: "#64748b",
-                    fontStyle: "italic",
-                  }}
-                >
-                  ({selectedProblem.similar_to})
-                </span>
-              )}
-            </div>
-
-            {/* Right: Timer, RAG, Alex AI Tutor Toggle, Solved toggle */}
-            <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-              {/* Timer */}
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "6px",
-                  background: "#f8fafc",
-                  border: "1px solid #e2e8f0",
-                  borderRadius: "8px",
-                  padding: "5px 10px",
-                  fontSize: "0.82rem",
-                  fontWeight: 700,
-                  color: timeLeft <= 60 ? "#dc2626" : "#334155",
-                }}
-              >
-                <Clock size={13} color={timeLeft <= 60 ? "#dc2626" : "#64748b"} />
-                <span style={{ fontVariantNumeric: "tabular-nums" }}>
-                  {Math.floor(timeLeft / 60)}:{(timeLeft % 60).toString().padStart(2, "0")}
-                </span>
                 <button
                   type="button"
-                  onClick={() => setIsTimerPaused(!isTimerPaused)}
-                  title={isTimerPaused ? "Resume Timer" : "Pause Timer"}
-                  style={{
-                    background: "transparent",
-                    border: "none",
-                    cursor: "pointer",
-                    padding: "0 2px",
-                    color: "#64748b",
-                    display: "flex",
-                  }}
+                  onClick={() => setShowPracticeHint((h) => !h)}
+                  className="cv-dsa-pill"
+                  style={{ border: `1px solid ${palette.border}`, color: palette.muted }}
                 >
-                  {isTimerPaused ? <Play size={12} /> : <Pause size={12} />}
+                  <Lightbulb size={13} />
+                  <span>{showPracticeHint ? "Hide Hint" : "Show Hint"}</span>
                 </button>
               </div>
 
-              {/* RAG Generator Button */}
-              <button
-                type="button"
-                onClick={() => setShowRagModal(true)}
-                disabled={isGeneratingRag}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "5px",
-                  background: "linear-gradient(135deg, #7c3aed 0%, #4f46e5 100%)",
-                  color: "#ffffff",
-                  border: "none",
-                  borderRadius: "8px",
-                  padding: "6px 12px",
-                  fontSize: "0.78rem",
-                  fontWeight: 700,
-                  cursor: isGeneratingRag ? "wait" : "pointer",
-                  boxShadow: "0 2px 6px rgba(124, 58, 237, 0.2)",
-                }}
-              >
-                <Wand2 size={13} />
-                <span>RAG Challenge</span>
-              </button>
-
-              {/* Ask AI Hint Action */}
-              <button
-                type="button"
-                onClick={() => handleAskAiHint()}
-                disabled={aiHintState.loading}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "6px",
-                  background: "#eef2ff",
-                  color: "#4f46e5",
-                  border: "1px solid #c7d2fe",
-                  borderRadius: "8px",
-                  padding: "6px 12px",
-                  fontSize: "0.78rem",
-                  fontWeight: 700,
-                  cursor: "pointer",
-                  transition: "all 0.15s ease",
-                }}
-              >
-                <Lightbulb size={14} color="#4f46e5" />
-                <span>{aiHintState.loading ? "Thinking..." : "Ask AI Hint"}</span>
-              </button>
-
-              {/* Alex Socratic AI Tutor Toggle */}
-              <button
-                type="button"
-                onClick={() => setAlexTutorOpen(!alexTutorOpen)}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "6px",
-                  background: alexTutorOpen ? "#ede9fe" : "#ffffff",
-                  color: alexTutorOpen ? "#6d28d9" : "#475569",
-                  border: alexTutorOpen ? "1.5px solid #a78bfa" : "1px solid #cbd5e1",
-                  borderRadius: "8px",
-                  padding: "6px 12px",
-                  fontSize: "0.78rem",
-                  fontWeight: 700,
-                  cursor: "pointer",
-                  transition: "all 0.15s ease",
-                }}
-              >
-                <Bot size={14} color={alexTutorOpen ? "#7c3aed" : "#64748b"} />
-                <span>Alex (AI Tutor)</span>
-                {alexTutorOpen && <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#10b981" }} />}
-              </button>
-
-              {/* Solved Toggle */}
-              <button
-                type="button"
-                onClick={() => selectedProblem && toggleSolved(selectedProblem)}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "5px",
-                  background: solvedProblems.includes(selectedProblem?.id) ? "#dcfce7" : "#f1f5f9",
-                  color: solvedProblems.includes(selectedProblem?.id) ? "#15803d" : "#475569",
-                  border: solvedProblems.includes(selectedProblem?.id) ? "1px solid #86efac" : "1px solid #cbd5e1",
-                  borderRadius: "8px",
-                  padding: "6px 12px",
-                  fontSize: "0.78rem",
-                  fontWeight: 700,
-                  cursor: "pointer",
-                }}
-              >
-                <CheckCircle2 size={14} color={solvedProblems.includes(selectedProblem?.id) ? "#16a34a" : "#94a3b8"} />
-                <span>{solvedProblems.includes(selectedProblem?.id) ? "Solved ✓" : "Mark Solved"}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* ── 2. MAIN WORKSPACE CONTAINER ─────────────────────────────────── */}
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: alexTutorOpen ? "40% 36% 24%" : "44% 56%",
-              gap: "14px",
-              alignItems: "stretch",
-              transition: "grid-template-columns 0.2s ease",
-            }}
-          >
-            {/* ═══════════════════════════════════════════════════════════════ */}
-            {/* PANE 1 (LEFT): WARM EDITORIAL PROBLEM VIEWER                  */}
-            {/* ═══════════════════════════════════════════════════════════════ */}
-            <div
-              style={{
-                background: "var(--surface, var(--cv-surface))",
-                border: "1px solid var(--border, var(--cv-border))",
-                borderRadius: "14px",
-                display: "flex",
-                flexDirection: "column",
-                overflow: "hidden",
-                boxShadow: "0 2px 10px rgba(0, 0, 0, 0.04)",
-                height: "640px",
-              }}
-            >
-              {/* Tab Navigation */}
-              <div
-                style={{
-                  display: "flex",
-                  borderBottom: "1px solid var(--border, var(--cv-border))",
-                  background: "#faf9f6",
-                  padding: "0 8px",
-                  gap: "2px",
-                }}
-              >
-                {[
-                  { id: "description", label: "Description", icon: BookOpen },
-                  { id: "teaching", label: "Step-by-Step Guide", icon: Compass },
-                  { id: "examples", label: "Examples", icon: FileText },
-                  { id: "constraints", label: "Constraints", icon: ShieldCheck },
-                  { id: "hints", label: "Hints & Approach", icon: Lightbulb },
-                ].map((tab) => {
-                  const Icon = tab.icon;
-                  const isActive = leftPaneTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setLeftPaneTab(tab.id)}
-                      style={{
-                        padding: "10px 14px",
-                        border: "none",
-                        background: isActive ? "#ffffff" : "transparent",
-                        color: isActive ? "#4f46e5" : "#686766",
-                        fontWeight: isActive ? 800 : 600,
-                        fontSize: "0.8rem",
-                        cursor: "pointer",
-                        borderBottom: isActive ? "2px solid #4f46e5" : "2px solid transparent",
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: "6px",
-                        transition: "all 0.15s ease",
-                      }}
-                    >
-                      <Icon size={14} color={isActive ? "#4f46e5" : "#686766"} />
-                      <span>{tab.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Scrollable Content */}
-              <div
-                style={{
-                  flex: 1,
-                  padding: "20px 22px",
-                  overflowY: "auto",
-                  color: "#1c1c1e",
-                  lineHeight: 1.6,
-                  fontSize: "0.88rem",
-                }}
-              >
-                {/* TAB 1: DESCRIPTION */}
-                {leftPaneTab === "description" && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-                    <div>
-                      <h2
-                        style={{
-                          margin: "0 0 10px 0",
-                          fontSize: "1.25rem",
-                          fontWeight: 800,
-                          color: "var(--cv-text)",
-                          letterSpacing: "-0.01em",
-                        }}
-                      >
-                        {selectedProblem?.title || "Problem Description"}
-                      </h2>
-                      <p
-                        style={{
-                          margin: 0,
-                          color: "#334155",
-                          whiteSpace: "pre-line",
-                          lineHeight: 1.65,
-                        }}
-                      >
-                        {selectedProblem?.description}
-                      </p>
-                    </div>
-
-                    {/* Role context card */}
-                    <div
-                      style={{
-                        background: "#f8fafc",
-                        border: "1px solid #e2e8f0",
-                        borderRadius: "10px",
-                        padding: "12px 14px",
-                        fontSize: "0.8rem",
-                        color: "#475569",
-                      }}
-                    >
-                      <span style={{ fontWeight: 700, color: "#1e293b" }}>🎯 Target Role Alignment: </span>
-                      Evaluates high-scale data invariants, pointers, and memory constraints expected for a{" "}
-                      <strong>{targetRole}</strong>.
-                    </div>
-
-                    {/* Similar Leetcode */}
-                    {selectedProblem?.similar_to && (
-                      <div style={{ fontSize: "0.8rem", color: "#64748b" }}>
-                        <strong>Reference Problem:</strong> {selectedProblem.similar_to}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* TAB 2: EXAMPLES */}
-                {leftPaneTab === "examples" && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-                    <div style={{ fontSize: "0.76rem", fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
-                      SAMPLE TEST CASES
-                    </div>
-                    {selectedProblem?.examples?.map((ex, idx) => (
-                      <div
-                        key={idx}
-                        style={{
-                          background: "#faf9f6",
-                          border: "1px solid #e5e2d9",
-                          borderRadius: "10px",
-                          padding: "14px 16px",
-                          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-                          fontSize: "0.82rem",
-                        }}
-                      >
-                        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px" }}>
-                          <span style={{ color: "#4f46e5", fontWeight: 800 }}>Example {idx + 1}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleCopyCode(ex.input)}
-                            style={{
-                              background: "transparent",
-                              border: "none",
-                              color: "#64748b",
-                              cursor: "pointer",
-                              fontSize: "0.72rem",
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: "4px",
-                            }}
-                          >
-                            <Copy size={12} /> Copy Input
-                          </button>
-                        </div>
-                        <div style={{ marginBottom: "6px" }}>
-                          <span style={{ color: "#686766" }}>Input: </span>
-                          <span style={{ color: "#1c1c1e", fontWeight: 600 }}>{ex.input}</span>
-                        </div>
-                        <div style={{ marginBottom: "6px" }}>
-                          <span style={{ color: "#686766" }}>Output: </span>
-                          <span style={{ color: "#059669", fontWeight: 700 }}>{ex.output}</span>
-                        </div>
-                        {ex.explanation && (
-                          <div style={{ marginTop: "6px", color: "#686766", fontFamily: "inherit" }}>
-                            <span>Explanation: </span>
-                            {ex.explanation}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {/* TAB 3: CONSTRAINTS */}
-                {leftPaneTab === "constraints" && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-                    <div>
-                      <div style={{ fontSize: "0.76rem", fontWeight: 700, color: "#64748b", textTransform: "uppercase", marginBottom: "8px" }}>
-                        SYSTEM CONSTRAINTS
-                      </div>
-                      <ul style={{ margin: 0, paddingLeft: "20px", color: "#334155", lineHeight: 1.8 }}>
-                        {(selectedProblem?.constraints || ["1 <= nums.length <= 10^5", "All elements within standard 32-bit signed integer range"]).map((c, i) => (
-                          <li key={i}>{c}</li>
-                        ))}
-                      </ul>
-                    </div>
-
-                    <div
-                      style={{
-                        background: "#faf9f6",
-                        border: "1px solid #e5e2d9",
-                        borderRadius: "10px",
-                        padding: "14px",
-                      }}
-                    >
-                      <div style={{ fontSize: "0.76rem", fontWeight: 700, color: "#686766", textTransform: "uppercase", marginBottom: "6px" }}>
-                        EXPECTED COMPLEXITY TARGETS
-                      </div>
-                      <div style={{ display: "flex", gap: "20px", fontSize: "0.85rem", fontWeight: 700 }}>
-                        <span style={{ color: "#059669" }}>Time: {selectedProblem?.time_complexity || "O(N)"}</span>
-                        <span style={{ color: "#4f46e5" }}>Space: {selectedProblem?.space_complexity || "O(1)"}</span>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* TAB 4: HINTS & APPROACH */}
-                {leftPaneTab === "hints" && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                      <div style={{ fontSize: "0.76rem", fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
-                        PROGRESSIVE HINTS (NO CODE SPOILERS)
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAlexTutorOpen(true);
-                          handleAskAiHint();
-                        }}
-                        disabled={aiHintState.loading}
-                        style={{
-                          background: "#eef2ff",
-                          border: "1px solid #c7d2fe",
-                          borderRadius: "6px",
-                          color: "#4f46e5",
-                          padding: "4px 10px",
-                          fontSize: "0.74rem",
-                          fontWeight: 700,
-                          cursor: "pointer",
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "5px",
-                        }}
-                      >
-                        <Lightbulb size={12} />
-                        <span>Ask AI Hint</span>
-                      </button>
-                    </div>
-
-                    {/* Step-by-step revealed hints */}
-                    {[
-                      "Identify the sliding window or two-pointer condition where the invariant is violated.",
-                      "Use a frequency map or hash set to track the state of the active window in O(1) time.",
-                      "When the right pointer expands past the bound, increment the left pointer until valid again.",
-                    ].map((hintText, hIdx) => {
-                      const isRevealed = !!revealedHints[hIdx];
-                      return (
-                        <div
-                          key={hIdx}
-                          style={{
-                            background: "#faf9f6",
-                            border: "1px solid #e5e2d9",
-                            borderRadius: "10px",
-                            padding: "12px 14px",
-                          }}
-                        >
-                          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                            <span style={{ fontSize: "0.8rem", fontWeight: 700, color: "var(--cv-text)" }}>
-                              Hint {hIdx + 1}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => toggleHint(hIdx)}
-                              style={{
-                                background: "transparent",
-                                border: "none",
-                                color: "#4f46e5",
-                                fontWeight: 700,
-                                fontSize: "0.76rem",
-                                cursor: "pointer",
-                              }}
-                            >
-                              {isRevealed ? "Hide" : "Reveal Hint"}
-                            </button>
-                          </div>
-                          {isRevealed && (
-                            <p style={{ margin: "8px 0 0 0", fontSize: "0.82rem", color: "#334155", lineHeight: 1.5 }}>
-                              {hintText}
-                            </p>
-                          )}
-                        </div>
-                      );
-                    })}
-
-                    {/* Optimal Approach card */}
-                    {selectedProblem?.approach && (
-                      <div
-                        style={{
-                          background: "#f0fdf4",
-                          border: "1px solid #bbf7d0",
-                          borderRadius: "10px",
-                          padding: "14px",
-                        }}
-                      >
-                        <div style={{ fontSize: "0.76rem", fontWeight: 800, color: "#166534", textTransform: "uppercase", marginBottom: "4px" }}>
-                          Optimal Algorithmic Blueprint
-                        </div>
-                        <p style={{ margin: 0, fontSize: "0.82rem", color: "#14532d", lineHeight: 1.5 }}>
-                          {selectedProblem.approach}
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* TAB 5: STEP-BY-STEP TEACHING GUIDE */}
-                {leftPaneTab === "teaching" && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-                    <div
-                      style={{
-                        background: "linear-gradient(135deg, rgba(79, 70, 229, 0.08) 0%, rgba(147, 51, 234, 0.08) 100%)",
-                        border: "1px solid rgba(79, 70, 229, 0.2)",
-                        borderRadius: "12px",
-                        padding: "16px",
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "6px" }}>
-                        <Compass size={18} color="#4f46e5" />
-                        <h4 style={{ margin: 0, fontSize: "0.95rem", fontWeight: 800, color: "var(--cv-text, #1e293b)" }}>
-                          Socratic Algorithmic Mastery Guide
-                        </h4>
-                      </div>
-                      <p style={{ margin: 0, fontSize: "0.82rem", color: "var(--cv-text-muted, #475569)", lineHeight: 1.5 }}>
-                        Step-by-step pedagogical breakdown covering core invariants, brute-force to optimal derivation, dry runs, edge cases, and senior interview pitfalls.
-                      </p>
-                    </div>
-
-                    {selectedProblem?.step_by_step_teaching ? (
-                      <>
-                        {/* 1. Intuition */}
-                        {selectedProblem.step_by_step_teaching.intuition && (
-                          <div style={{ background: "var(--cv-surface, #ffffff)", border: "1px solid var(--cv-border, #e2e8f0)", borderRadius: "10px", padding: "14px" }}>
-                            <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "6px" }}>
-                              <Lightbulb size={15} color="#eab308" />
-                              <strong style={{ fontSize: "0.84rem", color: "var(--cv-text, #1e293b)" }}>1. Intuition & Mental Model</strong>
-                            </div>
-                            <p style={{ margin: 0, fontSize: "0.82rem", color: "var(--cv-text-muted, #475569)", lineHeight: 1.6 }}>
-                              {selectedProblem.step_by_step_teaching.intuition}
-                            </p>
-                          </div>
-                        )}
-
-                        {/* 2. Invariants */}
-                        {selectedProblem.step_by_step_teaching.invariants && (
-                          <div style={{ background: "var(--cv-surface, #ffffff)", border: "1px solid var(--cv-border, #e2e8f0)", borderRadius: "10px", padding: "14px" }}>
-                            <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "6px" }}>
-                              <ShieldCheck size={15} color="#3b82f6" />
-                              <strong style={{ fontSize: "0.84rem", color: "var(--cv-text, #1e293b)" }}>2. Algorithmic Invariants</strong>
-                            </div>
-                            <p style={{ margin: 0, fontSize: "0.82rem", color: "var(--cv-text-muted, #475569)", lineHeight: 1.6 }}>
-                              {selectedProblem.step_by_step_teaching.invariants}
-                            </p>
-                          </div>
-                        )}
-
-                        {/* 3. Brute Force vs Optimal */}
-                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
-                          <div style={{ background: "#fef2f2", border: "1px solid #fecaca", borderRadius: "10px", padding: "12px" }}>
-                            <strong style={{ fontSize: "0.78rem", color: "#991b1b", textTransform: "uppercase" }}>Brute Force Baseline</strong>
-                            <p style={{ margin: "6px 0 0 0", fontSize: "0.8rem", color: "#7f1d1d", lineHeight: 1.5 }}>
-                              {selectedProblem.step_by_step_teaching.brute_force || "Exhaustive combinatorial search."}
-                            </p>
-                          </div>
-                          <div style={{ background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: "10px", padding: "12px" }}>
-                            <strong style={{ fontSize: "0.78rem", color: "#166534", textTransform: "uppercase" }}>Optimal Derivation</strong>
-                            <p style={{ margin: "6px 0 0 0", fontSize: "0.8rem", color: "#14532d", lineHeight: 1.5 }}>
-                              {selectedProblem.step_by_step_teaching.optimal_derivation || selectedProblem.approach}
-                            </p>
-                          </div>
-                        </div>
-
-                        {/* 4. Dry Run */}
-                        {selectedProblem.step_by_step_teaching.dry_run && (
-                          <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px", padding: "14px" }}>
-                            <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "6px" }}>
-                              <Terminal size={14} color="#64748b" />
-                              <strong style={{ fontSize: "0.84rem", color: "#334155" }}>Step-by-Step Dry Run</strong>
-                            </div>
-                            <pre style={{ margin: 0, fontSize: "0.78rem", background: "#1e293b", color: "#e2e8f0", padding: "10px", borderRadius: "6px", overflowX: "auto", fontFamily: "monospace" }}>
-                              {selectedProblem.step_by_step_teaching.dry_run}
-                            </pre>
-                          </div>
-                        )}
-
-                        {/* 5. Edge Cases & Pitfalls */}
-                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
-                          {selectedProblem.step_by_step_teaching.edge_cases && (
-                            <div style={{ background: "var(--cv-surface, #ffffff)", border: "1px solid var(--cv-border, #e2e8f0)", borderRadius: "10px", padding: "12px" }}>
-                              <strong style={{ fontSize: "0.78rem", color: "#d97706", display: "flex", alignItems: "center", gap: "4px" }}>
-                                <AlertTriangle size={13} /> Boundary Edge Cases
-                              </strong>
-                              <ul style={{ margin: "6px 0 0 0", paddingLeft: "18px", fontSize: "0.8rem", color: "var(--cv-text-muted, #475569)" }}>
-                                {selectedProblem.step_by_step_teaching.edge_cases.map((ec, idx) => (
-                                  <li key={idx} style={{ marginBottom: "3px" }}>{ec}</li>
-                                ))}
-                              </ul>
-                            </div>
-                          )}
-                          {selectedProblem.step_by_step_teaching.pitfalls && (
-                            <div style={{ background: "var(--cv-surface, #ffffff)", border: "1px solid var(--cv-border, #e2e8f0)", borderRadius: "10px", padding: "12px" }}>
-                              <strong style={{ fontSize: "0.78rem", color: "#dc2626", display: "flex", alignItems: "center", gap: "4px" }}>
-                                <AlertCircle size={13} /> Traps & Pitfalls
-                              </strong>
-                              <ul style={{ margin: "6px 0 0 0", paddingLeft: "18px", fontSize: "0.8rem", color: "var(--cv-text-muted, #475569)" }}>
-                                {selectedProblem.step_by_step_teaching.pitfalls.map((pf, idx) => (
-                                  <li key={idx} style={{ marginBottom: "3px" }}>{pf}</li>
-                                ))}
-                              </ul>
-                            </div>
-                          )}
-                        </div>
-
-                        {/* 6. Senior Follow-ups */}
-                        {selectedProblem.step_by_step_teaching.follow_ups && (
-                          <div style={{ background: "linear-gradient(135deg, rgba(238, 242, 255, 0.6) 0%, rgba(245, 243, 255, 0.6) 100%)", border: "1px solid #c7d2fe", borderRadius: "10px", padding: "12px" }}>
-                            <strong style={{ fontSize: "0.78rem", color: "#3730a3", display: "flex", alignItems: "center", gap: "4px" }}>
-                              <Sparkles size={13} /> Senior Interview Follow-Ups
-                            </strong>
-                            <ul style={{ margin: "6px 0 0 0", paddingLeft: "18px", fontSize: "0.8rem", color: "#312e81" }}>
-                              {selectedProblem.step_by_step_teaching.follow_ups.map((fu, idx) => (
-                                <li key={idx} style={{ marginBottom: "3px" }}>{fu}</li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
-                      </>
-                    ) : (
-                      <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px", padding: "16px" }}>
-                        <p style={{ margin: 0, fontSize: "0.84rem", color: "#64748b" }}>
-                          Study the problem approach and hints in the <strong>Hints & Approach</strong> tab, or ask <strong>Alex AI Tutor</strong> for tailored Socratic feedback on your active code.
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* ═══════════════════════════════════════════════════════════════ */}
-            {/* PANE 2 (CENTER/RIGHT): LARGE DARK CODE WORKBENCH              */}
-            {/* ═══════════════════════════════════════════════════════════════ */}
-            <div
-              style={{
-                background: "#0d1117",
-                border: "1px solid #1a2638",
-                borderRadius: "14px",
-                display: "flex",
-                flexDirection: "column",
-                overflow: "hidden",
-                boxShadow: "0 2px 10px rgba(0,0,0,0.15)",
-                height: "640px",
-              }}
-            >
-              {/* Editor Header Bar */}
-              <div
-                style={{
-                  background: "#090d16",
-                  borderBottom: "1px solid #1a2638",
-                  padding: "10px 16px",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  flexWrap: "wrap",
-                  gap: "8px",
-                }}
-              >
-                {/* File tab & Language Selector */}
-                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                  <div
-                    style={{
-                      background: "#161b22",
-                      border: "1px solid #30363d",
-                      borderRadius: "6px",
-                      padding: "4px 10px",
-                      color: "#f8fafc",
-                      fontSize: "0.8rem",
-                      fontWeight: 700,
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "6px",
-                    }}
-                  >
-                    <Code2 size={13} color="#38bdf8" />
-                    <span>solution{SUPPORTED_LANGUAGES.find((l) => l.id === activeLang)?.ext || ".py"}</span>
-                  </div>
-
-                  <select
-                    value={activeLang}
-                    onChange={(e) => setActiveLang(e.target.value)}
-                    style={{
-                      background: "#161b22",
-                      color: "#c9d1d9",
-                      border: "1px solid #30363d",
-                      borderRadius: "6px",
-                      padding: "4px 10px",
-                      fontSize: "0.78rem",
-                      fontWeight: 600,
-                      cursor: "pointer",
-                      outline: "none",
-                    }}
-                  >
-                    {SUPPORTED_LANGUAGES.map((lang) => (
-                      <option key={lang.id} value={lang.id} style={{ background: "#0d1117", color: "#f8fafc" }}>
-                        {lang.label}
-                      </option>
-                    ))}
-                  </select>
+              {showPracticeHint && (
+                <div style={{ padding: 10, borderRadius: 6, backgroundColor: palette.panelAlt, fontSize: 12, color: palette.muted }}>
+                  Hint: {lesson.practice?.hint}
                 </div>
+              )}
 
-                {/* Editor Action Buttons (Reset, Copy, Run Code, Submit) */}
-                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                  <button
-                    type="button"
-                    onClick={resetCurrentCode}
-                    title="Reset to starter code"
-                    style={{
-                      background: "#161b22",
-                      border: "1px solid #30363d",
-                      borderRadius: "6px",
-                      color: "#8b949e",
-                      padding: "5px 10px",
-                      fontSize: "0.76rem",
-                      fontWeight: 600,
-                      cursor: "pointer",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "5px",
-                    }}
-                  >
-                    <RotateCcw size={12} />
-                    <span>Reset</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleCopyCode(getCurrentCode())}
-                    title="Copy code"
-                    style={{
-                      background: "#161b22",
-                      border: "1px solid #30363d",
-                      borderRadius: "6px",
-                      color: copiedCode ? "#34d399" : "#8b949e",
-                      padding: "5px 10px",
-                      fontSize: "0.76rem",
-                      fontWeight: 600,
-                      cursor: "pointer",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "5px",
-                    }}
-                  >
-                    {copiedCode ? <Check size={12} /> : <Copy size={12} />}
-                    <span>{copiedCode ? "Copied" : "Copy"}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleRunCode}
-                    disabled={testRunState.running}
-                    style={{
-                      background: "rgba(245, 158, 11, 0.15)",
-                      border: "1px solid rgba(245, 158, 11, 0.5)",
-                      borderRadius: "6px",
-                      color: "var(--cv-warning)",
-                      padding: "6px 14px",
-                      fontSize: "0.78rem",
-                      fontWeight: 700,
-                      cursor: testRunState.running ? "wait" : "pointer",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "6px",
-                    }}
-                  >
-                    <Play size={12} color="#fbbf24" />
-                    <span>{testRunState.running ? "Running..." : "Run Code"}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleSubmitCode}
-                    style={{
-                      background: "linear-gradient(135deg, #10b981 0%, #059669 100%)",
-                      border: "none",
-                      borderRadius: "6px",
-                      color: "#ffffff",
-                      padding: "6px 16px",
-                      fontSize: "0.78rem",
-                      fontWeight: 800,
-                      cursor: "pointer",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "6px",
-                      boxShadow: "0 2px 8px rgba(16, 185, 129, 0.3)",
-                    }}
-                  >
-                    <Send size={12} fill="#ffffff" />
-                    <span>Submit</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Code Textarea Area with Gutter */}
-              <div
-                style={{
-                  flex: 1,
-                  display: "flex",
-                  background: "#0d1117",
-                  position: "relative",
-                  overflow: "hidden",
-                }}
-              >
-                {/* Line Gutter */}
-                <div
-                  ref={gutterRef}
-                  style={{
-                    width: "44px",
-                    background: "#090d16",
-                    borderRight: "1px solid #1a2638",
-                    padding: "16px 8px 16px 0",
-                    color: "#475569",
-                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
-                    fontSize: "0.82rem",
-                    lineHeight: 1.6,
-                    textAlign: "right",
-                    userSelect: "none",
-                    overflow: "hidden",
-                  }}
-                >
-                  {Array.from({ length: Math.max(getCurrentCode().split("\n").length, 24) }, (_, i) => (
-                    <div key={i + 1}>{i + 1}</div>
-                  ))}
-                </div>
-
-                {/* Editor Textarea */}
-                <textarea
-                  ref={textareaRef}
-                  value={getCurrentCode()}
-                  onChange={(e) => updateCurrentCode(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  onScroll={handleEditorScroll}
-                  spellCheck={false}
-                  placeholder={`// Implement your ${activeLang.toUpperCase()} algorithm here...`}
-                  style={{
-                    flex: 1,
-                    background: "transparent",
-                    color: "#f8fafc",
-                    border: "none",
-                    outline: "none",
-                    resize: "none",
-                    padding: "16px",
-                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
-                    fontSize: "0.85rem",
-                    lineHeight: 1.6,
-                    tabSize: 4,
-                    overflowY: "auto",
-                    whiteSpace: "pre",
-                  }}
+              <div style={{ height: 300, borderRadius: 8, overflow: "hidden", border: `1px solid ${palette.border}` }}>
+                <Editor
+                  height="100%"
+                  language={practiceLang === "golang" ? "go" : practiceLang}
+                  theme={isDark ? "vs-dark" : "light"}
+                  value={practiceCode}
+                  onChange={(v) => setPracticeCode(v || "")}
+                  options={{ minimap: { enabled: false }, fontSize: 13, automaticLayout: true }}
                 />
               </div>
 
-              {/* Footer status bar in editor */}
-              <div
-                style={{
-                  background: "#090d16",
-                  borderTop: "1px solid #1a2638",
-                  padding: "6px 14px",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  fontSize: "0.72rem",
-                  color: "#64748b",
-                }}
-              >
-                <div>
-                  {getCurrentCode().split("\n").length} lines • Tab: 4 spaces • UTF-8
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  type="button"
+                  disabled={runBusy}
+                  onClick={() => handleRunOrSubmit("run")}
+                  className="cv-dsa-pill"
+                  style={{ border: `1px solid ${palette.border}`, backgroundColor: palette.panelAlt }}
+                >
+                  <Play size={13} />
+                  <span>{runBusy ? "Running..." : "Run Code"}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={runBusy}
+                  onClick={() => handleRunOrSubmit("submit")}
+                  className="cv-dsa-pill"
+                  style={{ backgroundColor: palette.accent, color: "#ffffff" }}
+                >
+                  <Terminal size={13} />
+                  <span>Submit</span>
+                </button>
+              </div>
+
+              {runResult && (
+                <div
+                  className="cv-dsa-card"
+                  style={{
+                    backgroundColor: runResult.passed ? "rgba(16,185,129,0.12)" : "rgba(245,158,11,0.1)",
+                    border: `1px solid ${palette.border}`,
+                    fontSize: 12.5,
+                  }}
+                >
+                  <div style={{ fontWeight: 600, marginBottom: 4 }}>{runResult.message}</div>
+                  {(runResult.results || []).map((r) => (
+                    <div key={r.case} style={{ fontFamily: "monospace", fontSize: 11.5, marginTop: 4 }}>
+                      Case {r.case}: {r.passed ? "PASS" : "FAIL"} — expected `{r.expected}`, got `{r.actual || r.runtime_error || r.compile_error}`
+                    </div>
+                  ))}
                 </div>
-                <div>
-                  Status: {testRunState.executed ? (testRunState.passedCount === testRunState.totalCount ? "✓ All Passed" : "✕ Test Failures") : "Ready"}
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: PROBLEMS */}
+          {activeTab === "problems" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <div style={{ fontSize: 13, color: palette.muted }}>
+                Verified {selectedTopic.title} problems from the platform catalog.
+              </div>
+              {topicProblems.length === 0 ? (
+                <div className="cv-dsa-card" style={{ backgroundColor: palette.panelAlt, border: `1px solid ${palette.border}`, fontSize: 12.5 }}>
+                  No catalog problems linked yet. Sync LeetCode or HackerRank in your Profile to pull additional problems.
+                </div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  {topicProblems.map((p) => {
+                    const solved = solvedProblems.includes(p.id);
+                    return (
+                      <div
+                        key={p.id}
+                        className="cv-dsa-card"
+                        style={{
+                          backgroundColor: palette.panelAlt,
+                          border: `1px solid ${palette.border}`,
+                          display: "flex",
+                          flexWrap: "wrap",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 10,
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontWeight: 600, fontSize: 13.5 }}>{p.title}</div>
+                          <div style={{ fontSize: 11.5, color: palette.muted, marginTop: 2 }}>
+                            {p.platform} • {p.difficulty} • {p.concept}
+                          </div>
+                        </div>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateDsaTopicProgress({
+                                topic_id: selectedTopic.id,
+                                action: "problem_solved",
+                                problem_id: p.id,
+                              }).then((u) => setWorkspace((prev) => (prev ? { ...prev, progress: u } : prev)))
+                            }
+                            className="cv-dsa-pill"
+                            style={{
+                              backgroundColor: solved ? "rgba(16,185,129,0.16)" : palette.bg,
+                              color: solved ? "#34d399" : palette.muted,
+                              border: `1px solid ${palette.border}`,
+                              fontSize: 11.5,
+                            }}
+                          >
+                            {solved ? "Solved" : "Mark Solved"}
+                          </button>
+                          {p.url && (
+                            <a
+                              href={p.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, color: "#a78bfa" }}
+                            >
+                              <ExternalLink size={13} />
+                              Open
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 4: NOTES */}
+          {activeTab === "notes" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              <div>
+                <h3 style={{ fontSize: 15, fontWeight: 600, margin: "0 0 6px" }}>
+                  Personal Notes — {selectedTopic.title}
+                </h3>
+                <textarea
+                  rows={6}
+                  value={noteText}
+                  onChange={(e) => setNoteText(e.target.value)}
+                  placeholder={`Write your personal notes, edge cases, and key patterns for ${selectedTopic.title}...`}
+                  style={{
+                    width: "100%",
+                    borderRadius: 8,
+                    padding: 12,
+                    fontSize: 13,
+                    backgroundColor: palette.bg,
+                    border: `1px solid ${palette.border}`,
+                    color: palette.text,
+                  }}
+                />
+                <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8 }}>
+                  <button
+                    type="button"
+                    disabled={notesSaving}
+                    onClick={() => handleSaveNotes()}
+                    className="cv-dsa-pill"
+                    style={{ backgroundColor: palette.accent, color: "#ffffff" }}
+                  >
+                    {notesSaving ? "Saving..." : "Save Notes"}
+                  </button>
+                  {notesSavedMsg && <span style={{ fontSize: 12, color: "#34d399" }}>{notesSavedMsg}</span>}
                 </div>
               </div>
-            </div>
 
-            {/* ═══════════════════════════════════════════════════════════════ */}
-            {/* PANE 3 (RIGHT): COLLAPSIBLE AI TUTOR (ALEX)                   */}
-            {/* ═══════════════════════════════════════════════════════════════ */}
-            {alexTutorOpen && (
-              <div
-                style={{
-                  background: "#faf9f6",
-                  border: "1px solid #e5e2d9",
-                  borderRadius: "14px",
-                  display: "flex",
-                  flexDirection: "column",
-                  overflow: "hidden",
-                  boxShadow: "0 2px 10px rgba(28, 28, 30, 0.03)",
-                  height: "640px",
-                }}
-              >
-                {/* Alex Header */}
-                <div
+              {bookmarkedSnippets.length > 0 && (
+                <div>
+                  <h4 style={{ fontSize: 13.5, fontWeight: 600, margin: "0 0 8px" }}>
+                    Bookmarked Code Examples ({bookmarkedSnippets.length})
+                  </h4>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    {bookmarkedSnippets.map((b, i) => (
+                      <div key={i} className="cv-dsa-card" style={{ backgroundColor: palette.panelAlt, border: `1px solid ${palette.border}` }}>
+                        <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>{b.title}</div>
+                        <pre style={{ margin: 0, fontSize: 11.5, fontFamily: "monospace", overflowX: "auto" }}>
+                          <code>{b.code}</code>
+                        </pre>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </main>
+
+        {/* RIGHT PANEL: LEARNING ASSISTANCE */}
+        <aside className="cv-dsa-right">
+          {/* A. Topic Progress */}
+          <div className="cv-dsa-card" style={{ backgroundColor: palette.panel, border: `1px solid ${palette.border}` }}>
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, fontWeight: 600 }}>
+              <span>Your Progress in {selectedTopic.title}</span>
+              <span style={{ color: "#a78bfa" }}>{topicPct}%</span>
+            </div>
+            <div style={{ height: 6, borderRadius: 99, backgroundColor: palette.panelAlt, margin: "8px 0 10px", overflow: "hidden" }}>
+              <div style={{ width: `${topicPct}%`, height: "100%", backgroundColor: "#8b5cf6" }} />
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 12 }}>
+              {topicChecklist.map((c, idx) => (
+                <div key={idx} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  {c.done ? (
+                    <CheckCircle2 size={14} style={{ color: "#10b981" }} />
+                  ) : (
+                    <Circle size={14} style={{ color: palette.muted }} />
+                  )}
+                  <span style={{ color: c.done ? palette.text : palette.muted }}>{c.label}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* B. Real-World Applications */}
+          <div className="cv-dsa-card" style={{ backgroundColor: palette.panel, border: `1px solid ${palette.border}` }}>
+            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Real-world Applications</div>
+            <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: palette.muted, display: "flex", flexDirection: "column", gap: 5 }}>
+              {lesson.applications.map((app, i) => (
+                <li key={i}>{app}</li>
+              ))}
+            </ul>
+          </div>
+
+          {/* C. Practice This Topic */}
+          <div className="cv-dsa-card" style={{ backgroundColor: palette.panel, border: `1px solid ${palette.border}` }}>
+            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Practice This Topic</div>
+            <div style={{ fontSize: 12, color: palette.muted, marginBottom: 10 }}>
+              {lesson.practice?.title} • ~15 mins
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab("practice")}
+              style={{
+                width: "100%",
+                padding: "8px 12px",
+                borderRadius: 8,
+                backgroundColor: palette.accent,
+                color: "#ffffff",
+                fontWeight: 600,
+                fontSize: 12.5,
+              }}
+            >
+              Start Practice
+            </button>
+          </div>
+
+          {/* D. Related Resources */}
+          <div className="cv-dsa-card" style={{ backgroundColor: palette.panel, border: `1px solid ${palette.border}` }}>
+            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Related Resources</div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              {(lesson.resources || []).map((res, i) => (
+                <a
+                  key={i}
+                  href={res.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   style={{
-                    background: "var(--surface, var(--cv-surface))",
-                    borderBottom: "1px solid var(--border, var(--cv-border))",
-                    padding: "12px 16px",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
+                    padding: "6px 8px",
+                    borderRadius: 6,
+                    backgroundColor: palette.panelAlt,
+                    fontSize: 12,
+                    color: palette.text,
+                    textDecoration: "none",
                   }}
                 >
-                  <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                    <div
-                      style={{
-                        width: 28,
-                        height: 28,
-                        borderRadius: "8px",
-                        background: "var(--accent-soft, var(--cv-accent-soft))",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        color: "var(--accent, var(--cv-accent))",
-                      }}
-                    >
-                      <Bot size={16} />
-                    </div>
-                    <div>
-                      <div style={{ fontSize: "0.86rem", fontWeight: 800, color: "var(--cv-text)" }}>
-                        Alex • Socratic AI Tutor
-                      </div>
-                      <div style={{ fontSize: "0.68rem", color: "var(--text-muted, var(--cv-text-muted))" }}>
-                        Conceptual guidance & invariant checks
-                      </div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setAlexTutorOpen(false)}
-                    style={{
-                      background: "transparent",
-                      border: "none",
-                      color: "var(--text-muted, var(--cv-text-muted))",
-                      cursor: "pointer",
-                      padding: "4px",
-                    }}
-                  >
-                    <X size={16} />
-                  </button>
-                </div>
-
-                {/* Alex Body */}
-                <div style={{ flex: 1, padding: "16px", overflowY: "auto", display: "flex", flexDirection: "column", gap: "14px" }}>
-                  {/* Quick Socratic Prompt Chips */}
-                  <div>
-                    <div style={{ fontSize: "0.7rem", fontWeight: 700, color: "var(--text-muted, var(--cv-text-muted))", textTransform: "uppercase", marginBottom: "6px" }}>
-                      QUICK SOCRATIC INQUIRY
-                    </div>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                      {[
-                        { label: "Check Invariants", q: "What invariant should I maintain across the window?" },
-                        { label: "Optimize Complexity", q: "How can I improve time complexity from brute force?" },
-                        { label: "Edge Cases", q: "What edge cases should I test for this problem?" },
-                        { label: "Explain Approach", q: "Can you explain the optimal algorithmic approach conceptually?" },
-                      ].map((item, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => {
-                            setAlexTutorOpen(true);
-                            handleAskAiHint(item.q);
-                          }}
-                          disabled={aiHintState.loading}
-                          style={{
-                            background: "var(--surface, var(--cv-surface))",
-                            border: "1px solid var(--border, var(--cv-border))",
-                            borderRadius: "14px",
-                            padding: "4px 10px",
-                            fontSize: "0.72rem",
-                            fontWeight: 600,
-                            color: "var(--accent, var(--cv-accent))",
-                            cursor: "pointer",
-                            textAlign: "left",
-                          }}
-                        >
-                          {item.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Socratic Diagnosis / Hint Card */}
-                  {aiHintState.loading ? (
-                    <div
-                      style={{
-                        background: "var(--surface, var(--cv-surface))",
-                        border: "1px solid var(--border, var(--cv-border))",
-                        borderRadius: "10px",
-                        padding: "16px",
-                        fontSize: "0.8rem",
-                        color: "var(--accent, var(--cv-accent))",
-                        fontWeight: 600,
-                      }}
-                    >
-                      Analyzing code invariants and asymptotic bounds without spoilers...
-                    </div>
-                  ) : aiHintState.hint ? (
-                    <div
-                      style={{
-                        background: "var(--surface, var(--cv-surface))",
-                        border: "1px solid var(--border, var(--cv-border))",
-                        borderRadius: "10px",
-                        padding: "14px",
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: "10px",
-                      }}
-                    >
-                      <div
-                        style={{
-                          fontSize: "0.72rem",
-                          fontWeight: 800,
-                          color: "var(--accent, var(--cv-accent))",
-                          textTransform: "uppercase",
-                          background: "var(--accent-soft, var(--cv-accent-soft))",
-                          padding: "2px 8px",
-                          borderRadius: "6px",
-                          alignSelf: "flex-start",
-                        }}
-                      >
-                        {aiHintState.mistake_category || "Invariant Check"}
-                      </div>
-                      <div style={{ fontSize: "0.82rem", color: "var(--text, var(--cv-text))", lineHeight: 1.55 }}>
-                        {aiHintState.hint}
-                      </div>
-                      {aiHintState.socratic_question && (
-                        <div
-                          style={{
-                            background: "var(--accent-soft, var(--cv-accent-soft))",
-                            borderLeft: "3px solid var(--accent, var(--cv-accent))",
-                            padding: "8px 12px",
-                            borderRadius: "4px",
-                            color: "var(--accent, var(--cv-accent))",
-                            fontSize: "0.78rem",
-                          }}
-                        >
-                          <strong>Socratic Question: </strong> {aiHintState.socratic_question}
-                        </div>
-                      )}
-                      {aiHintState.suggested_test_input && (
-                        <div style={{ fontSize: "0.74rem", color: "var(--text-muted, var(--cv-text-muted))" }}>
-                          <strong>Test Input to Inspect: </strong>
-                          <code>{aiHintState.suggested_test_input}</code>
-                        </div>
-                      )}
-                      {(aiHintState.time_complexity_estimate || aiHintState.space_complexity_estimate) && (
-                        <div style={{ fontSize: "0.72rem", color: "var(--success, var(--cv-success))", fontWeight: 700 }}>
-                          Estimated: Time {aiHintState.time_complexity_estimate || "O(N)"} • Space {aiHintState.space_complexity_estimate || "O(1)"}
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div
-                      style={{
-                        background: "var(--surface, var(--cv-surface))",
-                        border: "1px solid var(--border, var(--cv-border))",
-                        borderRadius: "10px",
-                        padding: "14px",
-                        color: "var(--text-muted, var(--cv-text-muted))",
-                        fontSize: "0.8rem",
-                        lineHeight: 1.5,
-                      }}
-                    >
-                      Ask Alex any conceptual question about this problem. Alex responds with Socratic questions to guide your intuition without giving away the full code.
-                    </div>
-                  )}
-
-                  {/* Custom Ask Query Box */}
-                  <div style={{ marginTop: "auto" }}>
-                    <div style={{ display: "flex", gap: "6px" }}>
-                      <input
-                        type="text"
-                        value={customAiQuery}
-                        onChange={(e) => setCustomAiQuery(e.target.value)}
-                        placeholder="Ask a conceptual question..."
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") handleAskAiHint();
-                        }}
-                        style={{
-                          flex: 1,
-                          padding: "8px 10px",
-                          borderRadius: "8px",
-                          border: "1px solid var(--border, var(--cv-border))",
-                          background: "var(--surface, var(--cv-surface))",
-                          color: "var(--text, var(--cv-text))",
-                          fontSize: "0.78rem",
-                          outline: "none",
-                        }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleAskAiHint()}
-                        disabled={aiHintState.loading}
-                        style={{
-                          background: "var(--accent, var(--cv-accent))",
-                          color: "#ffffff",
-                          border: "none",
-                          borderRadius: "8px",
-                          padding: "8px 12px",
-                          fontSize: "0.76rem",
-                          fontWeight: 700,
-                          cursor: "pointer",
-                        }}
-                      >
-                        Ask AI Hint
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* ── 3. BELOW THE WORKSPACE: RESULTS & TELEMETRY CONSOLE ──────────── */}
-          <div
-            style={{
-              background: "var(--surface, var(--cv-surface))",
-              border: "1px solid var(--border, var(--cv-border))",
-              borderRadius: "14px",
-              display: "flex",
-              flexDirection: "column",
-              overflow: "hidden",
-              boxShadow: "0 2px 10px rgba(0, 0, 0, 0.04)",
-            }}
-          >
-            {/* Console Header Tabs */}
-            <div
-              style={{
-                display: "flex",
-                borderBottom: "1px solid var(--border, var(--cv-border))",
-                background: "#faf9f6",
-                padding: "0 10px",
-                gap: "2px",
-              }}
-            >
-              {[
-                { id: "testcases", label: "Test Cases", icon: Terminal },
-                { id: "output", label: "Execution Output", icon: Activity },
-                { id: "complexity", label: "Complexity Analysis", icon: Zap },
-                { id: "submissions", label: "Submission History", icon: Clock },
-              ].map((tab) => {
-                const Icon = tab.icon;
-                const isActive = bottomTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setBottomTab(tab.id)}
-                    style={{
-                      padding: "10px 14px",
-                      border: "none",
-                      background: isActive ? "#ffffff" : "transparent",
-                      color: isActive ? "#4f46e5" : "#686766",
-                      fontWeight: isActive ? 800 : 600,
-                      fontSize: "0.8rem",
-                      cursor: "pointer",
-                      borderBottom: isActive ? "2px solid #4f46e5" : "2px solid transparent",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "6px",
-                      transition: "all 0.15s ease",
-                    }}
-                  >
-                    <Icon size={14} color={isActive ? "#4f46e5" : "#686766"} />
-                    <span>{tab.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Console Tab Body */}
-            <div style={{ padding: "16px 20px" }}>
-              {/* TAB 1: TEST CASES */}
-              {bottomTab === "testcases" && (
-                <div>
-                  {/* Case Pill Selector */}
-                  <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "14px", flexWrap: "wrap" }}>
-                    {(selectedProblem?.examples || []).map((ex, cIdx) => {
-                      const caseResult = testRunState.results?.[cIdx];
-                      const isExecuted = testRunState.executed;
-                      return (
-                        <button
-                          key={cIdx}
-                          type="button"
-                          onClick={() => setSelectedTestCaseIdx(cIdx)}
-                          style={{
-                            padding: "6px 12px",
-                            borderRadius: "8px",
-                            border: selectedTestCaseIdx === cIdx ? "1.5px solid #4f46e5" : "1px solid #e2e8f0",
-                            background: selectedTestCaseIdx === cIdx ? "#eef2ff" : "#f8fafc",
-                            color: selectedTestCaseIdx === cIdx ? "#4f46e5" : "#475569",
-                            fontSize: "0.78rem",
-                            fontWeight: 700,
-                            cursor: "pointer",
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "6px",
-                          }}
-                        >
-                          <span>Case {cIdx + 1}</span>
-                          {isExecuted && (
-                            <span style={{ color: caseResult?.passed ? "#059669" : "#dc2626", fontSize: "0.7rem" }}>
-                              {caseResult?.passed ? "✓" : "✕"}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-
-                    <button
-                      type="button"
-                      onClick={() => setSelectedTestCaseIdx(-1)}
-                      style={{
-                        padding: "6px 12px",
-                        borderRadius: "8px",
-                        border: selectedTestCaseIdx === -1 ? "1.5px solid #7c3aed" : "1px solid #e2e8f0",
-                        background: selectedTestCaseIdx === -1 ? "#f5f3ff" : "#f8fafc",
-                        color: selectedTestCaseIdx === -1 ? "#7c3aed" : "#64748b",
-                        fontSize: "0.78rem",
-                        fontWeight: 700,
-                        cursor: "pointer",
-                      }}
-                    >
-                      + Custom Test
-                    </button>
-                  </div>
-
-                  {/* Case Content View */}
-                  {selectedTestCaseIdx >= 0 && selectedProblem?.examples?.[selectedTestCaseIdx] && (
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "16px" }}>
-                      <div>
-                        <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "#686766", marginBottom: "4px" }}>
-                          INPUT
-                        </div>
-                        <div
-                          style={{
-                            background: "#faf9f6",
-                            border: "1px solid #e5e2d9",
-                            borderRadius: "8px",
-                            padding: "10px 12px",
-                            fontFamily: "ui-monospace, monospace",
-                            fontSize: "0.82rem",
-                            color: "#1c1c1e",
-                          }}
-                        >
-                          {selectedProblem.examples[selectedTestCaseIdx].input}
-                        </div>
-                      </div>
-
-                      <div>
-                        <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "#686766", marginBottom: "4px" }}>
-                          EXPECTED OUTPUT
-                        </div>
-                        <div
-                          style={{
-                            background: "#faf9f6",
-                            border: "1px solid #e5e2d9",
-                            borderRadius: "8px",
-                            padding: "10px 12px",
-                            fontFamily: "ui-monospace, monospace",
-                            fontSize: "0.82rem",
-                            color: "#059669",
-                            fontWeight: 700,
-                          }}
-                        >
-                          {selectedProblem.examples[selectedTestCaseIdx].output}
-                        </div>
-                      </div>
-
-                      {/* Actual Output if executed */}
-                      {testRunState.executed && (
-                        <div style={{ gridColumn: "1 / -1" }}>
-                          <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "#686766", marginBottom: "4px" }}>
-                            ACTUAL EXECUTION OUTPUT
-                          </div>
-                          <div
-                            style={{
-                              background: testRunState.results?.[selectedTestCaseIdx]?.passed ? "#ecfdf5" : "#fef2f2",
-                              border: testRunState.results?.[selectedTestCaseIdx]?.passed ? "1px solid #a7f3d0" : "1px solid #fecaca",
-                              borderRadius: "8px",
-                              padding: "10px 12px",
-                              fontFamily: "ui-monospace, monospace",
-                              fontSize: "0.82rem",
-                              color: testRunState.results?.[selectedTestCaseIdx]?.passed ? "#065f46" : "#991b1b",
-                            }}
-                          >
-                            {testRunState.results?.[selectedTestCaseIdx]?.actual || "No output generated"}
-                            {testRunState.results?.[selectedTestCaseIdx]?.error && (
-                              <div style={{ marginTop: "4px", fontSize: "0.78rem" }}>
-                                {testRunState.results[selectedTestCaseIdx].error}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Custom Test Case Input Form */}
-                  {selectedTestCaseIdx === -1 && (
-                    <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-                      <div style={{ fontSize: "0.74rem", fontWeight: 700, color: "#64748b" }}>
-                        CUSTOM INPUT (e.g. nums = [1, 3, 2, 1, 4], k = 3)
-                      </div>
-                      <textarea
-                        value={customTestInput}
-                        onChange={(e) => setCustomTestInput(e.target.value)}
-                        placeholder="Enter custom input values to test edge cases..."
-                        style={{
-                          width: "100%",
-                          padding: "10px",
-                          borderRadius: "8px",
-                          border: "1px solid #cbd5e1",
-                          fontFamily: "ui-monospace, monospace",
-                          fontSize: "0.82rem",
-                          height: "60px",
-                        }}
-                      />
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* TAB 2: EXECUTION OUTPUT */}
-              {bottomTab === "output" && (
-                <div>
-                  {testRunState.executed ? (
-                    <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
-                        <span
-                          style={{
-                            fontSize: "0.84rem",
-                            fontWeight: 800,
-                            padding: "4px 12px",
-                            borderRadius: "20px",
-                            background: testRunState.passedCount === testRunState.totalCount ? "#dcfce7" : "#fee2e2",
-                            color: testRunState.passedCount === testRunState.totalCount ? "#15803d" : "#b91c1c",
-                          }}
-                        >
-                          {testRunState.passedCount === testRunState.totalCount ? "✓ Accepted" : "✕ Test Failures"}
-                        </span>
-                        <span style={{ fontSize: "0.82rem", color: "#475569" }}>
-                          Passed: <strong>{testRunState.passedCount} / {testRunState.totalCount}</strong>
-                        </span>
-                        <span style={{ fontSize: "0.82rem", color: "#475569" }}>
-                          Runtime: <strong>{testRunState.runtimeMs} ms</strong>
-                        </span>
-                        <span style={{ fontSize: "0.82rem", color: "#475569" }}>
-                          Memory: <strong>{testRunState.memoryMb} MB</strong>
-                        </span>
-                      </div>
-                      <div
-                        style={{
-                          background: "#0d1117",
-                          color: "#c9d1d9",
-                          borderRadius: "8px",
-                          padding: "12px",
-                          fontFamily: "ui-monospace, monospace",
-                          fontSize: "0.8rem",
-                          lineHeight: 1.5,
-                        }}
-                      >
-                        <div>Compilation: Clean ({activeLang.toUpperCase()})</div>
-                        <div>Standard Out: All test assertions executed in sandboxed runner.</div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div style={{ color: "#64748b", fontSize: "0.84rem", padding: "10px 0" }}>
-                      No execution output yet. Click <strong>"Run Code"</strong> or <strong>"Submit"</strong> to execute and view compiler telemetry.
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* TAB 3: COMPLEXITY ANALYSIS */}
-              {bottomTab === "complexity" && (
-                <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-                  <div style={{ display: "flex", gap: "24px" }}>
-                    <div>
-                      <div style={{ fontSize: "0.72rem", color: "#64748b", fontWeight: 700 }}>THEORETICAL TIME TARGET</div>
-                      <div style={{ fontSize: "1.1rem", fontWeight: 800, color: "#059669" }}>
-                        {selectedProblem?.time_complexity || "O(N)"}
-                      </div>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: "0.72rem", color: "#64748b", fontWeight: 700 }}>THEORETICAL SPACE TARGET</div>
-                      <div style={{ fontSize: "1.1rem", fontWeight: 800, color: "#4f46e5" }}>
-                        {selectedProblem?.space_complexity || "O(1)"}
-                      </div>
-                    </div>
-                    {aiHintState.time_complexity_estimate && (
-                      <div>
-                        <div style={{ fontSize: "0.72rem", color: "#64748b", fontWeight: 700 }}>AI ESTIMATE (YOUR CODE)</div>
-                        <div style={{ fontSize: "1.1rem", fontWeight: 800, color: "#b45309" }}>
-                          {aiHintState.time_complexity_estimate}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                  <p style={{ margin: 0, fontSize: "0.82rem", color: "#334155", lineHeight: 1.55 }}>
-                    <strong>Asymptotic Trade-off: </strong>
-                    {selectedProblem?.approach || "Evaluate whether maintaining a frequency hash map bounds the solution strictly to linear time O(N) while requiring O(K) auxiliary space."}
-                  </p>
-                </div>
-              )}
-
-              {/* TAB 4: SUBMISSION HISTORY */}
-              {bottomTab === "submissions" && (
-                <div>
-                  {submissionHistory.length > 0 ? (
-                    <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                      {submissionHistory.map((sub, sIdx) => (
-                        <div
-                          key={sIdx}
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            background: "#faf9f6",
-                            border: "1px solid #e5e2d9",
-                            padding: "8px 12px",
-                            borderRadius: "8px",
-                            fontSize: "0.8rem",
-                          }}
-                        >
-                          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                            <span style={{ color: "#059669", fontWeight: 800 }}>✓ {sub.status}</span>
-                            <span style={{ fontWeight: 600, color: "#1c1c1e" }}>{sub.problemTitle || "Solution"}</span>
-                            <span style={{ color: "#64748b" }}>({sub.lang?.toUpperCase()})</span>
-                          </div>
-                          <div style={{ display: "flex", gap: "14px", color: "#64748b", fontSize: "0.76rem" }}>
-                            <span>Runtime: {sub.runtimeMs || 52} ms</span>
-                            <span>Memory: {sub.memoryMb || 16.2} MB</span>
-                            <span>{sub.timestamp}</span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div style={{ color: "#64748b", fontSize: "0.84rem", padding: "10px 0" }}>
-                      No submissions recorded yet for this session. Click <strong>"Submit"</strong> to record a verified solution.
-                    </div>
-                  )}
-                </div>
-              )}
+                  <span>{res.title}</span>
+                  <ExternalLink size={12} style={{ color: palette.muted }} />
+                </a>
+              ))}
             </div>
           </div>
-        </div>
-      )}
+        </aside>
+      </div>
 
-      {/* ─── RAG PROBLEM GENERATOR MODAL ─────────────────────────────────── */}
-      {showRagModal && (
+      {/* E. CYRA AI - DSA TUTOR DRAWER */}
+      {cyraOpen && (
         <div
           style={{
             position: "fixed",
-            inset: 0,
-            background: "rgba(15, 23, 42, 0.75)",
-            backdropFilter: "blur(4px)",
+            right: 16,
+            bottom: 16,
+            width: 370,
+            maxWidth: "calc(100vw - 32px)",
+            height: 500,
+            maxHeight: "78vh",
+            borderRadius: 12,
+            zIndex: 60,
             display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 9999,
-            padding: "1rem",
+            flexDirection: "column",
+            overflow: "hidden",
+            boxShadow: "0 16px 40px rgba(0,0,0,0.45)",
+            backgroundColor: palette.panel,
+            border: `1px solid ${palette.border}`,
           }}
-          onClick={() => setShowRagModal(false)}
         >
           <div
             style={{
-              background: "#0f172a",
-              color: "#ffffff",
-              borderRadius: "16px",
-              padding: "24px 28px",
-              maxWidth: "520px",
-              width: "100%",
-              boxShadow: "0 25px 50px -12px rgba(0, 0, 0, 0.5)",
-              border: "1px solid #334155",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              padding: "10px 14px",
+              backgroundColor: palette.panelAlt,
+              borderBottom: `1px solid ${palette.border}`,
             }}
-            onClick={(e) => e.stopPropagation()}
           >
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "16px" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                <div
-                  style={{
-                    width: 36,
-                    height: 36,
-                    borderRadius: "10px",
-                    background: "linear-gradient(135deg, #7c3aed 0%, #4f46e5 100%)",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <Wand2 size={20} color="#ffffff" />
-                </div>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: "1.15rem", fontWeight: 700 }}>
-                    RAG Problem Synthesizer
-                  </h3>
-                  <p style={{ margin: 0, fontSize: "0.78rem", color: "var(--cv-text-muted)" }}>
-                    Calibrated against your {lcStats.total_solved || 525}+ LeetCode solves
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowRagModal(false)}
-                style={{ background: "transparent", border: "none", color: "#64748b", fontSize: "1.2rem", cursor: "pointer" }}
-              >
-                ✕
-              </button>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <Sparkles size={15} style={{ color: "#a78bfa" }} />
+              <span style={{ fontSize: 13, fontWeight: 600 }}>
+                Cyra AI — {selectedTopic.title} ({learningLevel})
+              </span>
             </div>
-
-            <p style={{ fontSize: "0.86rem", color: "#cbd5e1", lineHeight: 1.5, marginBottom: "16px" }}>
-              The RAG engine queries your verified topic mastery, detects unsolved algorithmic patterns, and creates a tailored, interview-ready coding challenge with test cases and multi-language starter code.
-            </p>
-
-            <div style={{ display: "flex", flexDirection: "column", gap: "12px", marginBottom: "20px" }}>
-              <div>
-                <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, color: "var(--cv-text-muted)", textTransform: "uppercase", marginBottom: "6px" }}>
-                  Select Topic Focus
-                </label>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                  {[
-                    "Two Pointers & Sliding Window",
-                    "Arrays & Hash Maps",
-                    "Dynamic Programming",
-                    "Trees & Recursion",
-                    "Graphs & BFS / DFS",
-                    "Monotonic Stack & Queue",
-                    "Binary Search on Answer",
-                  ].map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      onClick={() => setRagTopic(t)}
-                      style={{
-                        padding: "5px 10px",
-                        borderRadius: "6px",
-                        fontSize: "0.78rem",
-                        border: "1px solid",
-                        borderColor: ragTopic === t ? "#a855f7" : "#334155",
-                        background: ragTopic === t ? "rgba(168, 85, 247, 0.2)" : "#1e293b",
-                        color: ragTopic === t ? "#d8b4fe" : "#94a3b8",
-                        cursor: "pointer",
-                      }}
-                    >
-                      {t}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, color: "var(--cv-text-muted)", textTransform: "uppercase", marginBottom: "6px" }}>
-                  Target Difficulty
-                </label>
-                <div style={{ display: "flex", gap: "8px" }}>
-                  {["Easy", "Medium", "Hard"].map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => setRagDifficulty(d)}
-                      style={{
-                        flex: 1,
-                        padding: "6px 12px",
-                        borderRadius: "6px",
-                        fontSize: "0.82rem",
-                        fontWeight: 600,
-                        border: "1px solid",
-                        borderColor: ragDifficulty === d ? "#fbbf24" : "#334155",
-                        background: ragDifficulty === d ? "rgba(251, 191, 36, 0.15)" : "#1e293b",
-                        color: ragDifficulty === d ? "#fbbf24" : "#94a3b8",
-                        cursor: "pointer",
-                      }}
-                    >
-                      {d}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
-              <button
-                type="button"
-                onClick={() => setShowRagModal(false)}
-                style={{
-                  padding: "8px 16px",
-                  borderRadius: "8px",
-                  background: "#1e293b",
-                  color: "#cbd5e1",
-                  border: "1px solid #334155",
-                  fontSize: "0.85rem",
-                  cursor: "pointer",
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => handleGenerateRagProblem()}
-                disabled={isGeneratingRag}
-                style={{
-                  padding: "8px 20px",
-                  borderRadius: "8px",
-                  background: "linear-gradient(135deg, #7c3aed 0%, #4f46e5 100%)",
-                  color: "#ffffff",
-                  border: "none",
-                  fontSize: "0.85rem",
-                  fontWeight: 700,
-                  cursor: isGeneratingRag ? "wait" : "pointer",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "6px",
-                }}
-              >
-                <Wand2 size={14} style={{ animation: isGeneratingRag ? "spin 1s linear infinite" : "none" }} />
-                {isGeneratingRag ? "Generating Challenge..." : "Synthesize Challenge"}
-              </button>
-            </div>
+            <button type="button" onClick={() => setCyraOpen(false)}>
+              <X size={15} />
+            </button>
           </div>
+
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 5, padding: "8px 12px", borderBottom: `1px solid ${palette.border}` }}>
+            {[
+              "Explain this concept simply",
+              "Give me a hint without the solution",
+              "Explain time complexity",
+              "Ask me an interview question",
+            ].map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => handleAskCyra(p)}
+                style={{
+                  padding: "3px 8px",
+                  borderRadius: 5,
+                  fontSize: 11,
+                  backgroundColor: palette.panelAlt,
+                  border: `1px solid ${palette.border}`,
+                }}
+              >
+                {p}
+              </button>
+            ))}
+          </div>
+
+          <div style={{ flex: 1, overflowY: "auto", padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
+            {cyraMessages.map((m, idx) => (
+              <div
+                key={idx}
+                style={{
+                  padding: 10,
+                  borderRadius: 8,
+                  fontSize: 12.5,
+                  backgroundColor: m.role === "user" ? palette.accentSoft : palette.panelAlt,
+                  border: `1px solid ${palette.border}`,
+                }}
+              >
+                {m.role === "user" ? (
+                  m.content
+                ) : (
+                  <CyraMarkdownMessage content={m.content} isDark={isDark} palette={palette} />
+                )}
+              </div>
+            ))}
+            {cyraBusy && <div style={{ fontSize: 12, color: palette.muted }}>Cyra is thinking...</div>}
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleAskCyra();
+            }}
+            style={{ display: "flex", gap: 6, padding: 10, borderTop: `1px solid ${palette.border}` }}
+          >
+            <input
+              type="text"
+              value={cyraInput}
+              onChange={(e) => setCyraInput(e.target.value)}
+              placeholder={`Ask about ${selectedTopic.title}...`}
+              style={{
+                flex: 1,
+                padding: "7px 10px",
+                borderRadius: 6,
+                fontSize: 12.5,
+                backgroundColor: palette.bg,
+                border: `1px solid ${palette.border}`,
+                color: palette.text,
+              }}
+            />
+            <button
+              type="submit"
+              disabled={!cyraInput.trim() || cyraBusy}
+              style={{ padding: "7px 10px", borderRadius: 6, backgroundColor: palette.accent, color: "#fff" }}
+            >
+              <Send size={14} />
+            </button>
+          </form>
         </div>
       )}
-
-      {/* ─── CHAPTER FOOTER NAVIGATION ───────────────────────────────────── */}
-      <footer className="cv-chapter-footer" style={{ marginTop: "3rem" }}>
-        <Link to="/career-roadmap">
-          <ArrowLeft size={12} /> Roadmap Flow
-        </Link>
-        <span>DSA INTELLIGENCE • CAREERVERSE</span>
-        <Link to="/ai/interview">
-          Cyra Vance Interview <ArrowRight size={12} />
-        </Link>
-      </footer>
     </div>
   );
 }

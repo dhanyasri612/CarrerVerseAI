@@ -212,35 +212,30 @@ export default function ResumePage() {
   const activeResume = resumes?.[0];
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "var(--cv-space-8)" }}>
-      {/* ─── CHAPTER INTRO ───────────────────────────────────────────────── */}
-      <header className="cv-chapter-intro">
-        <span className="cv-chapter-number">CHAPTER 02</span>
-        <div>
-          <div className="cv-chapter-kicker">02 &nbsp; / &nbsp; Your Work & Sources</div>
-          <h1 className="cv-chapter-title">
-            Ground your story in <span className="serif">verified evidence.</span>
-          </h1>
-          <p className="cv-chapter-deck">
-            Upload your resume and connect your technical sources. CareerVerse extracts skills,
-            projects, and metrics to ground your AI recommendations without hallucinations.
-          </p>
-          {error && (
-            <div className="cv-note-block" style={{ borderColor: "var(--cv-danger)", color: "var(--cv-danger)", marginTop: "16px" }}>
-              <AlertCircle size={16} />
-              <div><strong>Notice:</strong> {error}</div>
-            </div>
-          )}
-          {success && (
-            <div className="cv-note-block" style={{ borderColor: "var(--cv-success)", color: "var(--cv-success)", marginTop: "16px" }}>
-              <CheckCircle2 size={16} />
-              <div><strong>Success:</strong> {success}</div>
-            </div>
-          )}
+    <div style={{ maxWidth: 1320, margin: "0 auto", padding: "24px 24px 56px", display: "flex", flexDirection: "column", gap: "24px" }}>
+      {/* ─── HEADER ──────────────────────────────────────────────────────── */}
+      <header style={{ paddingBottom: "16px", borderBottom: "1px solid var(--cv-border)" }}>
+        <div style={{ fontSize: "0.72rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--cv-accent)", marginBottom: "4px" }}>
+          Resume &amp; Evidence Sources
         </div>
-        <p className="cv-intro-aside">
-          All uploaded resumes are parsed locally with secure extraction. Your data is strictly used to inform your candidate dossier.
+        <h1 style={{ margin: 0, fontSize: "1.65rem", fontWeight: 700, letterSpacing: "-0.02em", color: "var(--cv-text)" }}>
+          Resume Parser &amp; Profile Integrations
+        </h1>
+        <p style={{ margin: "4px 0 0", fontSize: "0.9rem", color: "var(--cv-text-muted)" }}>
+          Upload your resume and connect GitHub, LeetCode, and HackerRank to ground interviews and career intelligence in verified evidence.
         </p>
+        {error && (
+          <div className="cv-note-block" style={{ borderColor: "var(--cv-danger)", color: "var(--cv-danger)", marginTop: "14px" }}>
+            <AlertCircle size={16} />
+            <div><strong>Notice:</strong> {error}</div>
+          </div>
+        )}
+        {success && (
+          <div className="cv-note-block" style={{ borderColor: "var(--cv-success)", color: "var(--cv-success)", marginTop: "14px" }}>
+            <CheckCircle2 size={16} />
+            <div><strong>Success:</strong> {success}</div>
+          </div>
+        )}
       </header>
 
       {/* ─── SECTION 1: RESUME UPLOAD WORKSPACE ───────────────────────────── */}

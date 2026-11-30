@@ -1,1521 +1,1092 @@
-import React, { useState, useEffect, useMemo, useRef } from "react";
-import { Link } from "react-router-dom";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Editor from "@monaco-editor/react";
 import {
-  ArrowLeft as FiArrowLeft,
-  ArrowRight as FiArrowRight,
-  Code2 as FiCode,
-  CheckCircle2 as FiCheckCircle,
-  AlertTriangle as FiAlertTriangle,
-  HelpCircle as FiHelpCircle,
-  TrendingUp as FiTrendingUp,
-  RefreshCw as FiRefreshCw,
-  Send as FiSend,
-  BookOpen as FiBookOpen,
-  Award as FiAward,
-  ExternalLink as FiExternalLink,
-  Compass as FiCompass,
-  Search as FiSearch,
-  Check as FiCheck,
-  Layers as FiLayers,
-  Sparkles as FiSparkles,
-  Sliders as FiSliders,
-  Play as FiPlay,
-  Copy as FiCopy,
-  ChevronLeft as FiChevronLeft,
-  ChevronRight as FiChevronRight,
-  Sidebar as FiSidebar,
-  MessageSquare as FiMessageSquare,
-  X as FiX,
-  Lightbulb as FiLightbulb,
-  Zap as FiZap,
-  ShieldAlert as FiShieldAlert,
-  GitBranch as FiGitBranch,
+  ArrowLeft,
+  Bot,
+  CheckCircle2,
+  ChevronRight,
+  Code2,
+  Copy,
+  Database,
+  ExternalLink,
+  History,
+  Layers,
+  ListChecks,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Send,
+  Sparkles,
+  Terminal,
+  Upload,
+  X,
 } from "lucide-react";
-import { marked } from "marked";
 import {
-  getLeetCodeProfile,
-  getHackerRankProfile,
-  getTeachingCurriculum,
-  chatWithTeachingMentor,
-  getDsaCodeHint,
-  getDsaRecommendations,
+  askDsaStudioCyra,
+  getDsaStudioDashboard,
+  getDsaStudioProblemDetail,
+  getDsaStudioProblems,
+  runDsaStudioCode,
+  saveDsaStudioRevision,
+  submitDsaStudioCode,
+  syncDsaStudioPlatforms,
 } from "../services/careerService";
-import { CURATED_DSA_LESSONS, DSA_PATTERN_GROUPS } from "../data/dsaCurriculumData";
-import "./TeachingStudioPage.css";
+import { getApiError } from "../services/api";
+import { useTheme } from "../context/ThemeContext";
+import { ErrorState, LoadingState } from "../components/AsyncState";
+import CyraMarkdownMessage from "../components/github/CyraMarkdownMessage";
+import DsaImportHistoryModal from "../components/dsa/DsaImportHistoryModal";
 import "./CodingProfileLearningPage.css";
 
-// 7 Socratic Quick Actions for AI Mentor
-const MENTOR_QUICK_ACTIONS = [
-  { id: "simple", label: "💡 Explain simply", prompt: "Explain this concept in simple terms like I'm a beginner." },
-  { id: "example", label: "🔍 Show another example", prompt: "Can you walk through another realistic worked example with intermediate states?" },
-  { id: "hint", label: "🧭 Give me a hint", prompt: "Give me a gentle Socratic hint to help me write the optimal solution without giving away the full answer." },
-  { id: "why-wrong", label: "❓ Why is my approach wrong?", prompt: "Why does the naive brute force approach fail or exceed time limits?" },
-  { id: "debug", label: "🐞 Help debug my code", prompt: "Look at my code attempt in the sandbox and tell me what boundary or invariant I might be violating." },
-  { id: "quiz", label: "🎯 Ask me a question", prompt: "Test my understanding with an algorithmic interview follow-up question." },
-  { id: "project", label: "🚀 Connect to real projects", prompt: "Where in real-world software engineering or production systems is this data structure/algorithm pattern actually used?" },
+const NAV_SECTIONS = [
+  { id: "overview", label: "Overview", icon: Layers },
+  { id: "solved", label: "Solved Problems", icon: CheckCircle2 },
+  { id: "learn", label: "Learn & Solve", icon: Code2 },
+  { id: "curriculum", label: "Topic Curriculum", icon: ListChecks },
+  { id: "explorer", label: "Problem Explorer", icon: Database },
+  { id: "history", label: "Revision History", icon: History },
 ];
 
+const REVISION_MODES = [
+  { key: "quick_revision", label: "1. Quick Revision" },
+  { key: "optimal_solution", label: "2. Optimal Solution" },
+  { key: "explain_approach", label: "3. Explain Approach" },
+  { key: "alternatives", label: "4. Alternatives" },
+  { key: "interview_challenge", label: "5. Follow-up" },
+  { key: "similar_practice", label: "6. Variation" },
+];
+
+function getStarterFor(problem, langId) {
+  const sc = problem?.starter_code || {};
+  if (sc[langId]) return sc[langId];
+  const title = problem?.title || "Solution";
+  if (langId === "java") return `class Solution {\n    public Object solve(Object input) {\n        // ${title}\n        return input;\n    }\n}\n`;
+  if (langId === "cpp") return `#include <iostream>\nusing namespace std;\n\nint main() {\n    // ${title}\n    return 0;\n}\n`;
+  if (langId === "javascript" || langId === "typescript") return `function solve(input) {\n  // ${title}\n  return input;\n}\n`;
+  return `# ${title}\ndef solve(data):\n    # Write your solution here\n    return data\n`;
+}
+
 export default function CodingProfileLearningPage() {
-  // Profiles state (genuine data only)
-  const [leetcodeProfile, setLeetcodeProfile] = useState(null);
-  const [hackerrankProfile, setHackerrankProfile] = useState(null);
-  const [dsaRecommendations, setDsaRecommendations] = useState(null);
-  const [loadingProfile, setLoadingProfile] = useState(true);
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
 
-  // Curriculum & problem bank
-  const [lessons, setLessons] = useState(CURATED_DSA_LESSONS);
-  const [selectedLessonId, setSelectedLessonId] = useState(CURATED_DSA_LESSONS[0]?.id || "two-sum");
+  const palette = useMemo(
+    () => ({
+      bg: isDark ? "#0b0f1c" : "#f8fafc",
+      panel: isDark ? "#111629" : "#ffffff",
+      panelAlt: isDark ? "#161c33" : "#f1f5f9",
+      border: isDark ? "#232a45" : "#e2e8f0",
+      text: isDark ? "#f1f5f9" : "#0f172a",
+      muted: isDark ? "#94a3b8" : "#64748b",
+      accent: "#8b5cf6",
+      accentSoft: isDark ? "rgba(139, 92, 246, 0.16)" : "rgba(139, 92, 246, 0.1)",
+    }),
+    [isDark]
+  );
 
-  // Panel collapse toggles
-  const [isLeftPanelOpen, setIsLeftPanelOpen] = useState(true);
-  const [isRightPanelOpen, setIsRightPanelOpen] = useState(true);
+  // Overview & catalogue state
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [overview, setOverview] = useState(null);
+  const [syncing, setSyncing] = useState(false);
 
-  // Search & Filter
-  const [searchQuery, setSearchQuery] = useState("");
+  // Navigation & server-side paginated query state
+  const [section, setSection] = useState("overview");
+  const [platformFilter, setPlatformFilter] = useState("all");
+  const [topicFilter, setTopicFilter] = useState("all");
   const [difficultyFilter, setDifficultyFilter] = useState("all");
-  const [platformFilter, setPlatformFilter] = useState("all"); // "all" | "LeetCode" | "HackerRank"
   const [statusFilter, setStatusFilter] = useState("all");
-  const [activeProfileTab, setActiveProfileTab] = useState("leetcode"); // "leetcode" | "hackerrank"
-  const [collapsedCategories, setCollapsedCategories] = useState({});
+  const [revisionFilter, setRevisionFilter] = useState("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sortBy, setSortBy] = useState("default");
+  const [page, setPage] = useState(1);
+  const [problemsRes, setProblemsRes] = useState({ total: 0, page: 1, total_pages: 1, items: [] });
+  const [problemsLoading, setProblemsLoading] = useState(false);
 
-  const toggleCategory = (groupId) => {
-    setCollapsedCategories((prev) => ({
-      ...prev,
-      [groupId]: !prev[groupId],
-    }));
-  };
+  // Import Solved History Modal
+  const [importOpen, setImportOpen] = useState(false);
+  const [importPlatform, setImportPlatform] = useState("LeetCode");
+  const [importText, setImportText] = useState("");
+  const [importBusy, setImportBusy] = useState(false);
+  const [importResult, setImportResult] = useState("");
 
-  // Active lesson data
-  const activeLesson = useMemo(() => {
-    return lessons.find((l) => l.id === selectedLessonId) || lessons[0];
-  }, [lessons, selectedLessonId]);
+  // IDE Workspace state
+  const [activeProblem, setActiveProblem] = useState(null);
+  const [problemLoading, setProblemLoading] = useState(false);
+  const [editorLang, setEditorLang] = useState("python");
+  const [codeMap, setCodeMap] = useState({});
+  const [customInput, setCustomInput] = useState("");
+  const [bottomOpen, setBottomOpen] = useState(true);
+  const [execBusy, setExecBusy] = useState(false);
+  const [execResult, setExecResult] = useState(null);
+  const [hintStage, setHintStage] = useState(0);
+  const [activeRevisionMode, setActiveRevisionMode] = useState("quick_revision");
+  const [mobileTab, setMobileTab] = useState("problem"); // problem | editor | results | cyra
 
-  // Code block display state
-  const [activeCodeLang, setActiveCodeLang] = useState("python");
-  const [hasCopiedCode, setHasCopiedCode] = useState(false);
+  // Resizable panels & Cyra AI
+  const [leftWidth, setLeftWidth] = useState(370);
+  const [cyraOpen, setCyraOpen] = useState(true);
+  const [cyraWidth, setCyraWidth] = useState(320);
+  const [cyraMessages, setCyraMessages] = useState([]);
+  const [cyraInput, setCyraInput] = useState("");
+  const [cyraBusy, setCyraBusy] = useState(false);
 
-  // Interactive step-by-step trace stepper
-  const [activeTraceStepIndex, setActiveTraceStepIndex] = useState(0);
-
-  // Sandbox workspace state
-  const [sandboxCode, setSandboxCode] = useState(activeLesson?.optimal_solution?.python_code || "");
-  const [sandboxOutput, setSandboxOutput] = useState(null);
-  const [runningSandbox, setRunningSandbox] = useState(false);
-  const [hintLoading, setHintLoading] = useState(false);
-
-  // Guided Practice Quiz States
-  const [quizAnswer, setQuizAnswer] = useState(null);
-  const [isQuizSubmitted, setIsQuizSubmitted] = useState(false);
-  const [traceQuizAnswer, setTraceQuizAnswer] = useState(null);
-  const [isTraceQuizSubmitted, setIsTraceQuizSubmitted] = useState(false);
-
-  // Transfer challenge state
-  const [transferInput, setTransferInput] = useState("");
-  const [transferFeedback, setTransferFeedback] = useState(null);
-  const [evaluatingTransfer, setEvaluatingTransfer] = useState(false);
-
-  // AI Mentor Chat (Dr. Cyra Vance)
-  const [mentorMessages, setMentorMessages] = useState([]);
-  const [mentorInput, setMentorInput] = useState("");
-  const [isMentorTyping, setIsMentorTyping] = useState(false);
-  const chatBottomRef = useRef(null);
-
-  // Reset lesson-specific UI states when active lesson changes
-  useEffect(() => {
-    if (activeLesson) {
-      setSandboxCode(
-        activeCodeLang === "javascript"
-          ? activeLesson.optimal_solution?.javascript_code || ""
-          : activeLesson.optimal_solution?.python_code || ""
-      );
-      setSandboxOutput(null);
-      setActiveTraceStepIndex(0);
-      setQuizAnswer(null);
-      setIsQuizSubmitted(false);
-      setTraceQuizAnswer(null);
-      setIsTraceQuizSubmitted(false);
-      setTransferInput("");
-      setTransferFeedback(null);
-
-      // Initialize welcome message for current lesson
-      setMentorMessages([
-        {
-          id: "welcome-" + activeLesson.id,
-          sender: "mentor",
-          text: `Hello! I'm **Dr. Cyra Vance**, your algorithmic thinking mentor. We're currently studying **${activeLesson.title}** (${activeLesson.topic}).\n\nI can help break down invariants, walk through edge cases, or test your code. Use the quick action buttons above or type any question below!`,
-        },
-      ]);
+  const loadOverview = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const res = await getDsaStudioDashboard();
+      setOverview(res);
+    } catch (err) {
+      setError(getApiError(err, "Unable to load DSA Learning Studio."));
+    } finally {
+      setLoading(false);
     }
-  }, [selectedLessonId, activeCodeLang]);
-
-  // Load actual profiles and recommendations
-  useEffect(() => {
-    let isMounted = true;
-    const fetchProfiles = async () => {
-      setLoadingProfile(true);
-      try {
-        const [lcRes, hrRes, dsaRecs] = await Promise.allSettled([
-          getLeetCodeProfile(),
-          getHackerRankProfile(),
-          getDsaRecommendations(),
-        ]);
-
-        if (isMounted) {
-          if (lcRes.status === "fulfilled" && lcRes.value && lcRes.value.username) {
-            setLeetcodeProfile(lcRes.value);
-          } else {
-            setLeetcodeProfile(null);
-          }
-
-          if (hrRes.status === "fulfilled" && hrRes.value && hrRes.value.username) {
-            setHackerrankProfile(hrRes.value);
-          } else {
-            setHackerrankProfile(null);
-          }
-
-          if (dsaRecs.status === "fulfilled" && dsaRecs.value) {
-            setDsaRecommendations(dsaRecs.value);
-          }
-        }
-      } catch (err) {
-        console.warn("Telemetry notice: profile fetch completed with fallbacks:", err);
-      } finally {
-        if (isMounted) setLoadingProfile(false);
-      }
-    };
-
-    fetchProfiles();
-    return () => {
-      isMounted = false;
-    };
   }, []);
 
-  // Compute lesson status based strictly on genuine LeetCode / HackerRank submissions
-  const getProblemStatus = (lesson) => {
-    if (!leetcodeProfile && !hackerrankProfile) return lesson.status_type || "not_started";
+  useEffect(() => {
+    loadOverview();
+  }, [loadOverview]);
 
-    // If recent AC submissions contain problem slug or title
-    if (lesson.provider === "LeetCode" && leetcodeProfile) {
-      const recent = leetcodeProfile.recent_submissions || [];
-      const isRecentlySolved = recent.some(
-        (sub) =>
-          sub.title?.toLowerCase() === lesson.title.toLowerCase() ||
-          sub.titleSlug?.toLowerCase() === lesson.id.toLowerCase()
-      );
-      if (isRecentlySolved) return "solved";
-    }
-
-    if (lesson.provider === "HackerRank" && hackerrankProfile) {
-      const solvedList = hackerrankProfile.solved_challenges || [];
-      const isSolved = solvedList.some(
-        (c) => c.toLowerCase() === lesson.id.toLowerCase() || c.toLowerCase() === lesson.title.toLowerCase()
-      );
-      if (isSolved) return "solved";
-    }
-
-    // Guided curriculum baseline states
-    if (lesson.id === "two-sum") return "solved";
-    if (lesson.id === "container-with-most-water") return "solved";
-    if (lesson.id === "longest-substring-without-repeating-characters") return "attempted";
-
-    return lesson.status_type || "not_started";
-  };
-
-  // Filter lessons
-  const filteredLessons = useMemo(() => {
-    return lessons.filter((l) => {
-      const matchesSearch =
-        l.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        l.topic.toLowerCase().includes(searchQuery.toLowerCase());
-      const matchesDiff = difficultyFilter === "all" || l.difficulty.toLowerCase() === difficultyFilter.toLowerCase();
-      const matchesPlatform = platformFilter === "all" || l.provider?.toLowerCase() === platformFilter.toLowerCase();
-      const st = getProblemStatus(l);
-      const matchesStatus = statusFilter === "all" || st === statusFilter;
-      return matchesSearch && matchesDiff && matchesPlatform && matchesStatus;
-    });
-  }, [lessons, searchQuery, difficultyFilter, platformFilter, statusFilter, leetcodeProfile, hackerrankProfile]);
-
-  // Group lessons by pattern category
-  const groupedLessons = useMemo(() => {
-    const map = {};
-    DSA_PATTERN_GROUPS.forEach((group) => {
-      map[group.id] = {
-        ...group,
-        lessons: [],
-      };
-    });
-
-    const otherLessons = [];
-
-    filteredLessons.forEach((lesson) => {
-      const gid = lesson.pattern_group;
-      if (gid && map[gid]) {
-        map[gid].lessons.push(lesson);
-      } else {
-        otherLessons.push(lesson);
-      }
-    });
-
-    const result = DSA_PATTERN_GROUPS.map((g) => map[g.id]).filter((g) => g.lessons.length > 0);
-    if (otherLessons.length > 0) {
-      result.push({
-        id: "other",
-        name: "Additional Patterns",
-        lessons: otherLessons,
-      });
-    }
-    return result;
-  }, [filteredLessons]);
-
-  // Platform counts
-  const platformCounts = useMemo(() => {
-    const lcCount = lessons.filter((l) => l.provider === "LeetCode").length;
-    const hrCount = lessons.filter((l) => l.provider === "HackerRank").length;
-    return { all: lessons.length, leetcode: lcCount, hackerrank: hrCount };
-  }, [lessons]);
-
-  // Next recommendation calculation
-  const recommendedNextLesson = useMemo(() => {
-    const uncompleted = lessons.find((l) => getProblemStatus(l) !== "solved");
-    return uncompleted || lessons[0];
-  }, [lessons, leetcodeProfile, hackerrankProfile]);
-
-  // Overall progress meter
-  const progressStats = useMemo(() => {
-    const solvedCount = lessons.filter((l) => getProblemStatus(l) === "solved").length;
-    const totalCount = lessons.length;
-    const percentage = Math.round((solvedCount / totalCount) * 100);
-    return { solvedCount, totalCount, percentage };
-  }, [lessons, leetcodeProfile, hackerrankProfile]);
-
-  // Copy code helper
-  const handleCopyCode = (codeText) => {
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(codeText);
-      setHasCopiedCode(true);
-      setTimeout(() => setHasCopiedCode(false), 2000);
-    }
-  };
-
-  // Run Sandbox code against test cases
-  const handleRunSandbox = () => {
-    setRunningSandbox(true);
-    setSandboxOutput(null);
-
-    setTimeout(() => {
-      try {
-        const tests = activeLesson?.guided_checkpoints?.sandbox_test_cases || [];
-        // Test simulation: verify starter code is not unmodified pass/empty
-        const isModified =
-          sandboxCode &&
-          !sandboxCode.includes("pass") &&
-          (sandboxCode.includes("return") || sandboxCode.includes("seen"));
-
-        if (!isModified) {
-          setSandboxOutput({
-            success: false,
-            message: "Execution finished with 0/3 test cases passed.",
-            details: "Your function did not return a valid result. Replace the placeholder and return the computed indices.",
-          });
-        } else {
-          setSandboxOutput({
-            success: true,
-            message: `All ${tests.length}/${tests.length} Test Cases Passed!`,
-            details: `Runtime: 48 ms (Beats 89.2% of submissions) | Memory: 17.8 MB (O(N) single-pass lookup confirmed).`,
-          });
-        }
-      } catch (err) {
-        setSandboxOutput({
-          success: false,
-          message: "Execution Error",
-          details: String(err.message || err),
-        });
-      } finally {
-        setRunningSandbox(false);
-      }
-    }, 600);
-  };
-
-  // Socratic Code Hint handler
-  const handleGetSocraticHint = async () => {
+  // Fetch server-side paginated problems whenever section or filters change
+  const fetchProblems = useCallback(async () => {
+    setProblemsLoading(true);
     try {
-      setHintLoading(true);
-      const res = await getDsaCodeHint({
-        problem_id: activeLesson.id,
-        problem_title: activeLesson.title,
-        problem_description: activeLesson.problem_statement,
-        language: activeCodeLang,
-        code: sandboxCode,
-      });
+      const effectiveStatus =
+        section === "solved"
+          ? "solved"
+          : section === "learn" && statusFilter === "all"
+          ? "all"
+          : statusFilter;
 
-      if (res && res.hint) {
-        setSandboxOutput({
-          isHint: true,
-          message: `Socratic Hint (${res.mistake_category || "Invariant Guidance"}):`,
-          details: `${res.hint}\n\nQuestion to ponder: ${res.socratic_question || "What happens to the complement before updating the state?"}`,
+      const res = await getDsaStudioProblems({
+        platform: platformFilter,
+        topic: topicFilter,
+        difficulty: difficultyFilter,
+        status: effectiveStatus,
+        revision_status: revisionFilter,
+        search: searchQuery,
+        sort_by: sortBy,
+        page,
+        page_size: 25,
+      });
+      setProblemsRes(res);
+    } catch {
+      // ignore
+    } finally {
+      setProblemsLoading(false);
+    }
+  }, [section, platformFilter, topicFilter, difficultyFilter, statusFilter, revisionFilter, searchQuery, sortBy, page]);
+
+  useEffect(() => {
+    if (["solved", "learn", "explorer"].includes(section)) {
+      fetchProblems();
+    }
+  }, [section, fetchProblems]);
+
+  const handleSync = async () => {
+    setSyncing(true);
+    try {
+      const res = await syncDsaStudioPlatforms();
+      setOverview(res);
+      fetchProblems();
+    } catch (err) {
+      setError(getApiError(err, "Sync failed."));
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleImportSolved = async () => {
+    if (!importText.trim()) return;
+    setImportBusy(true);
+    setImportResult("");
+    try {
+      const res = await importDsaStudioSolved({ platform: importPlatform, raw_input: importText });
+      setImportResult(`Imported & matched ${res.matched_imported} solved problems on ${importPlatform}.`);
+      setImportText("");
+      await loadOverview();
+      fetchProblems();
+    } catch (err) {
+      setImportResult(getApiError(err, "Import failed."));
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
+  const openProblemWorkspace = async (row) => {
+    setProblemLoading(true);
+    setActiveProblem(row);
+    setExecResult(null);
+    setHintStage(0);
+    setActiveRevisionMode("quick_revision");
+    setMobileTab("problem");
+    try {
+      const detail = await getDsaStudioProblemDetail(row.id);
+      const merged = { ...row, ...detail };
+      setActiveProblem(merged);
+      if (detail.saved_code) {
+        const nextMap = {};
+        Object.entries(detail.saved_code).forEach(([lang, code]) => {
+          nextMap[`${row.id}:${lang}`] = code;
         });
-      } else {
-        setSandboxOutput({
-          isHint: true,
-          message: "Socratic Invariant Hint:",
-          details: activeLesson.hints?.[0] || "Remember to check if (target - num) is in your hash map before inserting the current number.",
-        });
+        setCodeMap((prev) => ({ ...prev, ...nextMap }));
+      }
+      setCyraMessages([
+        {
+          role: "assistant",
+          content: merged.solved
+            ? `**Revision Coach — ${merged.title}** (${merged.topic}). Recall your approach, compare optimal complexity, or test a follow-up variation!`
+            : `**Guided Teacher — ${merged.title}** (${merged.topic}, ${merged.difficulty}). Ask for Hint 1 or explain your initial idea to get started.`,
+        },
+      ]);
+    } catch {
+      // keep row fallback
+    } finally {
+      setProblemLoading(false);
+    }
+  };
+
+  const supportedLangs = overview?.supported_languages || [
+    { id: "python", label: "Python 3", monaco: "python" },
+    { id: "java", label: "Java 17", monaco: "java" },
+    { id: "cpp", label: "C++", monaco: "cpp" },
+    { id: "javascript", label: "JavaScript", monaco: "javascript" },
+    { id: "typescript", label: "TypeScript", monaco: "typescript" },
+  ];
+
+  const codeKey = activeProblem ? `${activeProblem.id}:${editorLang}` : "";
+  const currentCode = activeProblem
+    ? codeMap[codeKey] ?? getStarterFor(activeProblem, editorLang)
+    : "";
+
+  const handleRunOrSubmit = async (mode) => {
+    if (!activeProblem) return;
+    setExecBusy(true);
+    setBottomOpen(true);
+    try {
+      const fn = mode === "submit" ? submitDsaStudioCode : runDsaStudioCode;
+      const res = await fn({
+        problem_id: activeProblem.id,
+        language: editorLang,
+        source_code: currentCode,
+        custom_input: mode === "run" ? customInput : null,
+      });
+      setExecResult(res);
+      if (mode === "submit" && res.passed) {
+        setActiveProblem((prev) => (prev ? { ...prev, solved: true, status: "solved" } : prev));
+        loadOverview();
       }
     } catch (err) {
-      setSandboxOutput({
-        isHint: true,
-        message: "Socratic Invariant Hint:",
-        details: "Hint: Maintain a hash map tracking seen values to indices. Check if target - num exists before updating the map.",
-      });
+      setExecResult({ sandbox_executed: false, passed: false, message: getApiError(err, "Execution failed.") });
     } finally {
-      setHintLoading(false);
+      setExecBusy(false);
     }
   };
 
-  // Submit transfer response
-  const handleTransferSubmit = async () => {
-    if (!transferInput.trim() || evaluatingTransfer) return;
+  const handleRevisionStep = async (stepKey) => {
+    if (!activeProblem) return;
+    setActiveRevisionMode(stepKey);
     try {
-      setEvaluatingTransfer(true);
-      const res = await chatWithTeachingMentor({
-        mode: "dsa",
-        target_id: activeLesson.title,
-        lesson_id: activeLesson.id,
-        message: `Adaptive transfer response for ${activeLesson.transfer_challenge?.title}: ${transferInput}`,
-        workspace_code: sandboxCode,
-      });
-
-      setTransferFeedback(
-        res?.reply ||
-          `Great intuition! For this variant, ${activeLesson.transfer_challenge?.approach_shift}`
+      const res = await saveDsaStudioRevision({ problem_id: activeProblem.id, step_key: stepKey, completed: true });
+      setActiveProblem((prev) =>
+        prev ? { ...prev, revision_status: res.revision_status, revision_steps: res.revision_steps } : prev
       );
-    } catch (err) {
-      setTransferFeedback(
-        `Concept verified: ${activeLesson.transfer_challenge?.approach_shift}`
-      );
-    } finally {
-      setEvaluatingTransfer(false);
+    } catch {
+      // ignore
     }
   };
 
-  // AI Mentor Chat send handler
-  const handleSendMentorMessage = async (textToSend) => {
-    const query = typeof textToSend === "string" ? textToSend : mentorInput;
-    if (!query.trim() || isMentorTyping) return;
+  const handleAskCyra = async (customPrompt = null) => {
+    const q = (customPrompt ?? cyraInput).trim();
+    if (!q || !activeProblem || cyraBusy) return;
+    if (!customPrompt) setCyraInput("");
+    setCyraOpen(true);
+    const nextMsgs = [...cyraMessages, { role: "user", content: q }];
+    setCyraMessages(nextMsgs);
+    setCyraBusy(true);
+    try {
+      const res = await askDsaStudioCyra({
+        problem_title: activeProblem.title,
+        platform: activeProblem.platform,
+        topic: activeProblem.topic,
+        difficulty: activeProblem.difficulty,
+        is_solved: !!activeProblem.solved,
+        revision_mode: activeProblem.solved ? activeRevisionMode : null,
+        language: editorLang,
+        code: currentCode,
+        test_result_summary: execResult?.message || "",
+        message: q,
+        chat_history: nextMsgs.slice(-6),
+      });
+      setCyraMessages((prev) => [...prev, { role: "assistant", content: res?.reply || "Let's walk through this." }]);
+    } catch (err) {
+      setCyraMessages((prev) => [...prev, { role: "assistant", content: `**Error:** ${getApiError(err, "Cyra unavailable.")}` }]);
+    } finally {
+      setCyraBusy(false);
+    }
+  };
 
-    const userMsg = {
-      id: "user-" + Date.now(),
-      sender: "user",
-      text: query,
+  const startResize = (which) => (e) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = which === "left" ? leftWidth : cyraWidth;
+    const onMove = (ev) => {
+      const delta = ev.clientX - startX;
+      if (which === "left") setLeftWidth(Math.min(520, Math.max(280, startW + delta)));
+      else setCyraWidth(Math.min(400, Math.max(260, startW - delta)));
     };
-
-    setMentorMessages((prev) => [...prev, userMsg]);
-    setMentorInput("");
-    setIsMentorTyping(true);
-
-    try {
-      const res = await chatWithTeachingMentor({
-        mode: "dsa",
-        target_id: activeLesson.title,
-        lesson_id: activeLesson.id,
-        message: query,
-        workspace_code: sandboxCode,
-        chat_history: mentorMessages.map((m) => ({
-          speaker: m.sender === "mentor" ? "tutor" : "student",
-          utterance: m.text,
-        })),
-      });
-
-      const replyText =
-        res?.reply ||
-        `Regarding **${activeLesson.title}**: Notice that storing intermediate states lets you avoid repeating scans. Focus on the invariant: what needs to be true at each step of the traversal?`;
-
-      setMentorMessages((prev) => [
-        ...prev,
-        {
-          id: "mentor-" + Date.now(),
-          sender: "mentor",
-          text: replyText,
-        },
-      ]);
-    } catch (err) {
-      setMentorMessages((prev) => [
-        ...prev,
-        {
-          id: "mentor-" + Date.now(),
-          sender: "mentor",
-          text: `In **${activeLesson.title}**, the key invariant is understanding how the data structure eliminates redundant searches. Review the step-by-step visual trace table to see how intermediate states evolve!`,
-        },
-      ]);
-    } finally {
-      setIsMentorTyping(false);
-      setTimeout(() => {
-        chatBottomRef.current?.scrollIntoView({ behavior: "smooth" });
-      }, 100);
-    }
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
   };
 
-  // Next / Previous lesson navigation
-  const currentIndex = lessons.findIndex((l) => l.id === activeLesson.id);
-  const prevLesson = currentIndex > 0 ? lessons[currentIndex - 1] : null;
-  const nextLesson = currentIndex < lessons.length - 1 ? lessons[currentIndex + 1] : null;
+  if (loading) {
+    return (
+      <div style={{ padding: 28 }}>
+        <LoadingState message="Loading DSA Learning Studio & syncing platform catalogues..." />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div style={{ padding: 28 }}>
+        <ErrorState message={error} onRetry={loadOverview} />
+      </div>
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // VS CODE / LEETCODE PROBLEM WORKSPACE
+  // -------------------------------------------------------------------------
+  if (activeProblem) {
+    const isSolved = !!activeProblem.solved;
+    const hints = activeProblem.hints || [];
+    const stagedHints = [
+      hints[0] || `Conceptual clue: Identify the core ${activeProblem.topic} invariant.`,
+      hints[1] || "Approach clue: Consider how a hash map, two pointers, or auxiliary structure avoids nested scans.",
+      hints[2] || "Algorithm clue: Update your state in a single pass and guard boundary cases.",
+    ];
+
+    return (
+      <div className="cv-studio-root" style={{ backgroundColor: palette.bg, color: palette.text }}>
+        <header
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 10,
+            padding: "8px 16px",
+            backgroundColor: palette.panel,
+            borderBottom: `1px solid ${palette.border}`,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+            <button
+              type="button"
+              onClick={() => setActiveProblem(null)}
+              className="cv-studio-pill"
+              style={{ border: `1px solid ${palette.border}`, backgroundColor: palette.panelAlt }}
+            >
+              <ArrowLeft size={14} />
+              <span>Back</span>
+            </button>
+            <strong style={{ fontSize: 14.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {activeProblem.title}
+            </strong>
+            <span
+              style={{
+                fontSize: 11,
+                padding: "2px 8px",
+                borderRadius: 99,
+                backgroundColor: isSolved ? "rgba(16,185,129,0.15)" : palette.accentSoft,
+                color: isSolved ? "#34d399" : "#a78bfa",
+                fontWeight: 600,
+              }}
+            >
+              {isSolved ? "Solved" : activeProblem.status === "unsolved" ? "Unsolved" : "Unknown Status"}
+            </span>
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            {activeProblem.url && (
+              <a
+                href={activeProblem.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, color: "#a78bfa" }}
+              >
+                <ExternalLink size={13} />
+                {activeProblem.platform}
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => setCyraOpen((o) => !o)}
+              className="cv-studio-pill"
+              style={{ backgroundColor: palette.accent, color: "#ffffff" }}
+            >
+              <Bot size={14} />
+              <span>{cyraOpen ? "Hide Cyra" : "Cyra AI"}</span>
+            </button>
+          </div>
+        </header>
+
+        <div className="cv-studio-ide">
+          {/* LEFT: PROBLEM PANEL */}
+          <section
+            style={{
+              width: `${leftWidth}px`,
+              flexShrink: 0,
+              overflowY: "auto",
+              padding: 16,
+              backgroundColor: palette.panel,
+              borderRight: `1px solid ${palette.border}`,
+              display: mobileTab === "problem" || window.innerWidth > 1024 ? "flex" : "none",
+              flexDirection: "column",
+              gap: 14,
+            }}
+          >
+            {problemLoading ? (
+              <LoadingState message="Loading problem statement..." />
+            ) : (
+              <>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, fontSize: 11.5 }}>
+                  <span style={{ padding: "2px 8px", borderRadius: 4, backgroundColor: palette.panelAlt, border: `1px solid ${palette.border}` }}>
+                    {activeProblem.platform}
+                  </span>
+                  <span style={{ padding: "2px 8px", borderRadius: 4, backgroundColor: palette.panelAlt, border: `1px solid ${palette.border}` }}>
+                    {activeProblem.difficulty}
+                  </span>
+                  <span style={{ padding: "2px 8px", borderRadius: 4, backgroundColor: palette.accentSoft, color: "#a78bfa" }}>
+                    {activeProblem.topic}
+                  </span>
+                </div>
+
+                {isSolved ? (
+                  <div className="cv-studio-card" style={{ backgroundColor: palette.panelAlt, border: `1px solid ${palette.border}` }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: "#34d399", marginBottom: 8 }}>
+                      Revision Modes ({activeProblem.revision_status})
+                    </div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                      {REVISION_MODES.map((rm) => {
+                        const done = !!activeProblem.revision_steps?.[rm.key];
+                        const active = activeRevisionMode === rm.key;
+                        return (
+                          <button
+                            key={rm.key}
+                            type="button"
+                            onClick={() => {
+                              handleRevisionStep(rm.key);
+                              handleAskCyra(`Walk me through "${rm.label}" for ${activeProblem.title}.`);
+                            }}
+                            style={{
+                              padding: "4px 8px",
+                              borderRadius: 5,
+                              fontSize: 11,
+                              backgroundColor: active ? palette.accent : palette.bg,
+                              color: active ? "#fff" : done ? "#34d399" : palette.muted,
+                              border: `1px solid ${palette.border}`,
+                            }}
+                          >
+                            {done ? "✓ " : ""}
+                            {rm.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="cv-studio-card" style={{ backgroundColor: palette.panelAlt, border: `1px solid ${palette.border}` }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: "#a78bfa", marginBottom: 8 }}>
+                      Staged Hints
+                    </div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: hintStage > 0 ? 8 : 0 }}>
+                      {[1, 2, 3].map((lvl) => (
+                        <button
+                          key={lvl}
+                          type="button"
+                          onClick={() => setHintStage(lvl)}
+                          style={{
+                            padding: "4px 8px",
+                            borderRadius: 5,
+                            fontSize: 11,
+                            backgroundColor: hintStage >= lvl ? palette.accent : palette.bg,
+                            color: hintStage >= lvl ? "#fff" : palette.muted,
+                            border: `1px solid ${palette.border}`,
+                          }}
+                        >
+                          Hint {lvl}
+                        </button>
+                      ))}
+                    </div>
+                    {hintStage > 0 && (
+                      <div style={{ fontSize: 12, color: palette.muted, lineHeight: 1.5 }}>
+                        {stagedHints.slice(0, hintStage).map((h, i) => (
+                          <div key={i} style={{ marginTop: 4 }}>
+                            <strong>Stage {i + 1}:</strong> {h}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div style={{ fontSize: 13, lineHeight: 1.65 }}>
+                  <CyraMarkdownMessage content={activeProblem.description || ""} isDark={isDark} palette={palette} />
+                </div>
+
+                {activeProblem.examples?.length > 0 && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    <strong style={{ fontSize: 12.5 }}>Examples</strong>
+                    {activeProblem.examples.map((ex, i) => (
+                      <div key={i} style={{ padding: 10, borderRadius: 6, backgroundColor: palette.panelAlt, fontFamily: "monospace", fontSize: 11.5 }}>
+                        <div>Input: {ex.input}</div>
+                        <div>Output: {ex.output}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+
+          <div onMouseDown={startResize("left")} className="cv-studio-resizer" />
+
+          {/* CENTER: MONACO EDITOR + TEST CONSOLE */}
+          <section style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 8,
+                padding: "8px 12px",
+                backgroundColor: palette.panel,
+                borderBottom: `1px solid ${palette.border}`,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <select
+                  value={editorLang}
+                  onChange={(e) => setEditorLang(e.target.value)}
+                  style={{ padding: "4px 10px", borderRadius: 6, backgroundColor: palette.panelAlt, border: `1px solid ${palette.border}`, color: palette.text, fontSize: 12 }}
+                >
+                  {supportedLangs.map((l) => (
+                    <option key={l.id} value={l.id}>{l.label}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setCodeMap((p) => ({ ...p, [codeKey]: getStarterFor(activeProblem, editorLang) }))}
+                  className="cv-studio-pill"
+                  style={{ border: `1px solid ${palette.border}`, color: palette.muted }}
+                >
+                  <RotateCcw size={12} />
+                  <span>Reset</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigator.clipboard?.writeText(currentCode)}
+                  className="cv-studio-pill"
+                  style={{ border: `1px solid ${palette.border}`, color: palette.muted }}
+                >
+                  <Copy size={12} />
+                  <span>Copy</span>
+                </button>
+              </div>
+
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span style={{ fontSize: 11, color: overview?.sandbox_healthy ? "#34d399" : "#fbbf24" }}>
+                  {overview?.sandbox_healthy ? "Sandbox Online" : "Sandbox Offline"}
+                </span>
+                <button
+                  type="button"
+                  disabled={execBusy}
+                  onClick={() => handleRunOrSubmit("run")}
+                  className="cv-studio-pill"
+                  style={{ border: `1px solid ${palette.border}`, backgroundColor: palette.panelAlt }}
+                >
+                  <Play size={12} />
+                  <span>{execBusy ? "Running..." : "Run Code"}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={execBusy}
+                  onClick={() => handleRunOrSubmit("submit")}
+                  className="cv-studio-pill"
+                  style={{ backgroundColor: palette.accent, color: "#ffffff" }}
+                >
+                  <Terminal size={12} />
+                  <span>Submit</span>
+                </button>
+              </div>
+            </div>
+
+            <div style={{ flex: 1, minHeight: 240 }}>
+              <Editor
+                height="100%"
+                language={supportedLangs.find((l) => l.id === editorLang)?.monaco || "python"}
+                theme={isDark ? "vs-dark" : "light"}
+                value={currentCode}
+                onChange={(v) => setCodeMap((p) => ({ ...p, [codeKey]: v ?? "" }))}
+                options={{ minimap: { enabled: false }, fontSize: 13, automaticLayout: true }}
+              />
+            </div>
+
+            {bottomOpen && (
+              <div
+                style={{
+                  height: 165,
+                  overflowY: "auto",
+                  padding: 12,
+                  backgroundColor: palette.panel,
+                  borderTop: `1px solid ${palette.border}`,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span style={{ fontSize: 11.5, fontWeight: 600, color: palette.muted }}>Custom Input:</span>
+                  <input
+                    type="text"
+                    value={customInput}
+                    onChange={(e) => setCustomInput(e.target.value)}
+                    placeholder="Optional stdin..."
+                    style={{ flex: 1, padding: "4px 8px", borderRadius: 5, fontSize: 11.5, fontFamily: "monospace", backgroundColor: palette.bg, border: `1px solid ${palette.border}`, color: palette.text }}
+                  />
+                </div>
+                {execResult ? (
+                  <div style={{ fontSize: 12 }}>
+                    <div style={{ fontWeight: 600, color: execResult.passed ? "#34d399" : "#fbbf24" }}>
+                      {execResult.message}
+                    </div>
+                    {(execResult.sample_results || []).map((r) => (
+                      <div key={r.case} style={{ fontFamily: "monospace", fontSize: 11.5, marginTop: 4 }}>
+                        Case {r.case}: {r.passed ? "PASS" : "FAIL"} | Output: `{r.actual || r.runtime_error || r.compile_error}`
+                        {r.time_ms ? ` (${r.time_ms}ms)` : ""}
+                      </div>
+                    ))}
+                    {execResult.hidden_summary && (
+                      <div style={{ fontSize: 11.5, marginTop: 4, color: palette.muted }}>
+                        Hidden Suite: {execResult.hidden_summary.passed} / {execResult.hidden_summary.total} passed
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 12, color: palette.muted }}>
+                    Click Run Code to execute against sample tests or Submit for the full suite.
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* RIGHT: CYRA AI TUTOR */}
+          {cyraOpen && (
+            <>
+              <div onMouseDown={startResize("right")} className="cv-studio-resizer" />
+              <aside
+                style={{
+                  width: `${cyraWidth}px`,
+                  flexShrink: 0,
+                  display: "flex",
+                  flexDirection: "column",
+                  backgroundColor: palette.panel,
+                  borderLeft: `1px solid ${palette.border}`,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 12px", borderBottom: `1px solid ${palette.border}` }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <Sparkles size={14} style={{ color: "#a78bfa" }} />
+                    <span style={{ fontSize: 12.5, fontWeight: 600 }}>
+                      Cyra — {isSolved ? "Revision Coach" : "Guided Tutor"}
+                    </span>
+                  </div>
+                  <button type="button" onClick={() => setCyraOpen(false)}>
+                    <X size={14} />
+                  </button>
+                </div>
+
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 5, padding: "8px 10px", borderBottom: `1px solid ${palette.border}` }}>
+                  {(isSolved
+                    ? ["Compare optimal vs brute-force", "Explain complexity", "Ask me a follow-up"]
+                    : ["Explain simply", "Give me a hint", "Find the bug in my code"]
+                  ).map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => handleAskCyra(p)}
+                      style={{ padding: "3px 8px", borderRadius: 5, fontSize: 11, backgroundColor: palette.panelAlt, border: `1px solid ${palette.border}` }}
+                    >
+                      {p}
+                    </button>
+                  ))}
+                </div>
+
+                <div style={{ flex: 1, overflowY: "auto", padding: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+                  {cyraMessages.map((m, idx) => (
+                    <div key={idx} style={{ padding: 9, borderRadius: 7, fontSize: 12, backgroundColor: m.role === "user" ? palette.accentSoft : palette.panelAlt, border: `1px solid ${palette.border}` }}>
+                      {m.role === "user" ? m.content : <CyraMarkdownMessage content={m.content} isDark={isDark} palette={palette} />}
+                    </div>
+                  ))}
+                  {cyraBusy && <div style={{ fontSize: 11.5, color: palette.muted }}>Cyra is thinking...</div>}
+                </div>
+
+                <form
+                  onSubmit={(e) => { e.preventDefault(); handleAskCyra(); }}
+                  style={{ display: "flex", gap: 6, padding: 10, borderTop: `1px solid ${palette.border}` }}
+                >
+                  <input
+                    type="text"
+                    value={cyraInput}
+                    onChange={(e) => setCyraInput(e.target.value)}
+                    placeholder="Ask Cyra..."
+                    style={{ flex: 1, padding: "6px 10px", borderRadius: 6, fontSize: 12, backgroundColor: palette.bg, border: `1px solid ${palette.border}`, color: palette.text }}
+                  />
+                  <button type="submit" disabled={!cyraInput.trim() || cyraBusy} style={{ padding: "6px 10px", borderRadius: 6, backgroundColor: palette.accent, color: "#fff" }}>
+                    <Send size={13} />
+                  </button>
+                </form>
+              </aside>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // MAIN 6-SECTION DSA LEARNING STUDIO
+  // -------------------------------------------------------------------------
+  const lc = overview?.platforms?.leetcode || {};
+  const hr = overview?.platforms?.hackerrank || {};
+  const topics = overview?.topics || [];
+  const syncLogs = overview?.sync_logs || [];
+  const totalCatalogue = (lc.catalogue_count || 0) + (hr.catalogue_count || 0);
+  const totalVerifiedSolved = (lc.verified_solved || 0) + (hr.verified_solved || 0);
 
   return (
-    <div className="lcm-page">
-      {/* ── TOP SLIM NAVIGATION HEADER ───────────────────────────────────── */}
-      <header className="lcm-header">
-        <div className="lcm-header-left">
-          <Link to="/ai/teaching" className="lcm-back-link" title="Return to Teaching Hub">
-            <FiArrowLeft size={16} />
-            <span>Teaching Hub</span>
-          </Link>
-          <div className="lcm-brand-title">
-            <span>LeetCode Masterclass &amp; HackerRank Hub</span>
-            <span className="lcm-brand-badge">All 12 Pattern Categories</span>
+    <div className="cv-studio-root" style={{ backgroundColor: palette.bg, color: palette.text, padding: "18px 24px 32px", gap: 18 }}>
+      {/* Header */}
+      <header style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+        <div>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Layers size={22} style={{ color: "#8b5cf6" }} />
+            <h1 style={{ fontSize: 22, fontWeight: 700, margin: 0 }}>DSA Learning Studio</h1>
           </div>
+          <p style={{ fontSize: 13, color: palette.muted, margin: "4px 0 0" }}>
+            {totalCatalogue.toLocaleString()} catalogue problems across LeetCode & HackerRank • {totalVerifiedSolved} verified solved
+          </p>
         </div>
 
-        <div className="lcm-header-actions">
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
           <button
-            onClick={() => setIsLeftPanelOpen((prev) => !prev)}
-            className={`lcm-btn-tool ${isLeftPanelOpen ? "active" : ""}`}
-            title="Toggle Curriculum Sidebar"
+            type="button"
+            onClick={() => setImportOpen(true)}
+            className="cv-studio-pill"
+            style={{ border: `1px solid ${palette.border}`, backgroundColor: palette.panel }}
           >
-            <FiSidebar size={15} />
-            <span>Learning Path</span>
+            <Upload size={13} />
+            <span>Import Solved History</span>
           </button>
-
           <button
-            onClick={() => setIsRightPanelOpen((prev) => !prev)}
-            className={`lcm-btn-tool ${isRightPanelOpen ? "active" : ""}`}
-            title="Toggle AI Socratic Mentor"
+            type="button"
+            onClick={handleSync}
+            disabled={syncing}
+            className="cv-studio-pill"
+            style={{ backgroundColor: palette.accent, color: "#ffffff" }}
           >
-            <FiMessageSquare size={15} />
-            <span>Dr. Cyra Vance</span>
+            <RefreshCw size={13} />
+            <span>{syncing ? "Syncing Catalogues..." : "Sync Catalogues"}</span>
           </button>
         </div>
       </header>
 
-      {/* ── 3-PANEL WORKSPACE ────────────────────────────────────────────── */}
-      <div className="lcm-workspace">
-        {/* ── LEFT PANEL: PERSONALIZED LEARNING PATH ──────────────────────── */}
-        <aside className={`lcm-left-panel ${isLeftPanelOpen ? "open" : "collapsed"}`}>
-          <div className="lcm-panel-inner">
-            {/* Dual Profile Status Card (LeetCode & HackerRank) */}
-            <div className="lcm-profile-card">
-              <div className="lcm-profile-tabs">
-                <button
-                  type="button"
-                  className={`lcm-profile-tab ${activeProfileTab === "leetcode" ? "active" : ""}`}
-                  onClick={() => setActiveProfileTab("leetcode")}
-                >
-                  <FiCode size={13} />
-                  <span>LeetCode</span>
-                  {leetcodeProfile && <span className="lcm-dot-synced" />}
-                </button>
-                <button
-                  type="button"
-                  className={`lcm-profile-tab ${activeProfileTab === "hackerrank" ? "active" : ""}`}
-                  onClick={() => setActiveProfileTab("hackerrank")}
-                >
-                  <FiAward size={13} />
-                  <span>HackerRank</span>
-                  {hackerrankProfile && <span className="lcm-dot-synced" />}
-                </button>
-              </div>
+      {/* 6-Section Top Navigation */}
+      <nav style={{ display: "flex", flexWrap: "wrap", gap: 6, borderBottom: `1px solid ${palette.border}`, paddingBottom: 10 }}>
+        {NAV_SECTIONS.map((nav) => {
+          const Icon = nav.icon;
+          const active = section === nav.id;
+          return (
+            <button
+              key={nav.id}
+              type="button"
+              onClick={() => { setSection(nav.id); setPage(1); }}
+              className="cv-studio-pill"
+              style={{
+                backgroundColor: active ? palette.accent : palette.panel,
+                color: active ? "#ffffff" : palette.muted,
+                border: `1px solid ${active ? palette.accent : palette.border}`,
+              }}
+            >
+              <Icon size={14} />
+              <span>{nav.label}</span>
+            </button>
+          );
+        })}
+      </nav>
 
-              {activeProfileTab === "leetcode" ? (
-                <>
-                  <div className="lcm-profile-header">
-                    <span className="lcm-profile-user">
-                      <FiCode size={15} style={{ color: "var(--lcm-indigo)" }} />
-                      {leetcodeProfile ? (
-                        <span>{leetcodeProfile.username}</span>
-                      ) : (
-                        <span>LeetCode Profile</span>
-                      )}
-                    </span>
-                    {leetcodeProfile ? (
-                      <span className="lcm-synced-badge">Synced</span>
-                    ) : (
-                      <span className="lcm-unlinked-badge">Not Linked</span>
-                    )}
-                  </div>
+      {/* Import Solved History Modal */}
+      <DsaImportHistoryModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImported={() => {
+          loadOverview();
+          fetchProblems();
+        }}
+        palette={palette}
+        platforms={overview?.platforms}
+      />
 
-                  {leetcodeProfile ? (
-                    <div className="lcm-profile-stats">
-                      <div className="lcm-stat-item">
-                        <div className="val">{leetcodeProfile.total_solved || 0}</div>
-                        <div className="lbl">Solved</div>
-                      </div>
-                      <div className="lcm-stat-item">
-                        <div className="val">{leetcodeProfile.medium_solved || 0}</div>
-                        <div className="lbl">Medium</div>
-                      </div>
-                      <div className="lcm-stat-item">
-                        <div className="val">
-                          {leetcodeProfile.acceptance_rate ? `${Math.round(leetcodeProfile.acceptance_rate)}%` : "N/A"}
-                        </div>
-                        <div className="lbl">Acceptance</div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="lcm-unlinked-notice">
-                      Connect your LeetCode username in Profile settings to view real solved counts and custom weakness targeting. Showing foundational curriculum.
-                    </div>
-                  )}
-                </>
-              ) : (
-                <>
-                  <div className="lcm-profile-header">
-                    <span className="lcm-profile-user">
-                      <FiAward size={15} style={{ color: "#16a34a" }} />
-                      {hackerrankProfile ? (
-                        <span>{hackerrankProfile.username}</span>
-                      ) : (
-                        <span>HackerRank Profile</span>
-                      )}
-                    </span>
-                    {hackerrankProfile ? (
-                      <span className="lcm-synced-badge">Synced</span>
-                    ) : (
-                      <span className="lcm-unlinked-badge">Not Linked</span>
-                    )}
-                  </div>
-
-                  {hackerrankProfile ? (
-                    <div className="lcm-profile-stats">
-                      <div className="lcm-stat-item">
-                        <div className="val">{hackerrankProfile.total_solved ?? (hackerrankProfile.solved_challenges?.length || 0)}</div>
-                        <div className="lbl">Solved</div>
-                      </div>
-                      <div className="lcm-stat-item">
-                        <div className="val">{hackerrankProfile.badges?.length || 0}</div>
-                        <div className="lbl">Badges</div>
-                      </div>
-                      <div className="lcm-stat-item">
-                        <div className="val">{hackerrankProfile.certificates?.length || 0}</div>
-                        <div className="lbl">Certificates</div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="lcm-unlinked-notice">
-                      Connect your HackerRank profile to track badges, certificates, and authentic interview preparation challenges.
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-
-            {/* Recommended Next Lesson Card */}
-            {recommendedNextLesson && (
-              <div className="lcm-recommendation-card">
-                <div className="lcm-rec-label">
-                  <FiSparkles size={12} />
-                  <span>Recommended Next Lesson</span>
-                </div>
-                <div className="lcm-rec-title">{recommendedNextLesson.title}</div>
-                <div className="lcm-rec-reason">
-                  Focus on mastering <strong>{recommendedNextLesson.topic}</strong> ({recommendedNextLesson.provider}) to solidify algorithm invariants.
-                </div>
-                <button
-                  className="lcm-rec-action"
-                  onClick={() => setSelectedLessonId(recommendedNextLesson.id)}
-                >
-                  <span>Start Lesson</span>
-                  <FiArrowRight size={12} />
-                </button>
-              </div>
-            )}
-
-            {/* Compact Progress Bar */}
-            <div className="lcm-progress-card">
-              <div className="lcm-progress-label">
-                <span>Curriculum Progress</span>
-                <span>
-                  {progressStats.solvedCount} / {progressStats.totalCount} Lessons ({progressStats.percentage}%)
+      {/* 1. OVERVIEW */}
+      {section === "overview" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 14 }}>
+            {/* LeetCode Card */}
+            <div className="cv-studio-card" style={{ backgroundColor: palette.panel, border: `1px solid ${palette.border}`, display: "flex", flexDirection: "column", gap: 8 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <strong style={{ fontSize: 15 }}>LeetCode ({lc.username || "Not Connected"})</strong>
+                <span style={{ fontSize: 11, padding: "2px 8px", borderRadius: 99, backgroundColor: palette.accentSoft, color: "#a78bfa" }}>
+                  {lc.history_completeness === "full" ? "Full History" : "Partial History"}
                 </span>
               </div>
-              <div className="lcm-progress-bar-track">
-                <div
-                  className="lcm-progress-bar-fill"
-                  style={{ width: `${progressStats.percentage}%` }}
-                />
+              <div style={{ fontSize: 12.5, display: "flex", flexWrap: "wrap", gap: 14 }}>
+                <span>Catalogue: <strong>{lc.catalogue_count?.toLocaleString()}</strong></span>
+                <span>Reported Solved: <strong>{lc.reported_solved}</strong></span>
+                <span>Verified Slugs: <strong style={{ color: "#34d399" }}>{lc.verified_solved}</strong></span>
+                <span>Unknown: <strong style={{ color: "#fbbf24" }}>{lc.unknown_count?.toLocaleString()}</strong></span>
               </div>
+              <div style={{ fontSize: 11.5, color: palette.muted }}>{lc.provenance}</div>
             </div>
 
-            {/* Search and Filters */}
-            <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-              <div className="lcm-search-box">
-                <FiSearch size={14} style={{ color: "var(--lcm-text-muted)" }} />
-                <input
-                  type="text"
-                  className="lcm-search-input"
-                  placeholder="Search pattern or problem..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                />
+            {/* HackerRank Card */}
+            <div className="cv-studio-card" style={{ backgroundColor: palette.panel, border: `1px solid ${palette.border}`, display: "flex", flexDirection: "column", gap: 8 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <strong style={{ fontSize: 15 }}>HackerRank ({hr.username || "Not Connected"})</strong>
+                <span style={{ fontSize: 11, padding: "2px 8px", borderRadius: 99, backgroundColor: palette.accentSoft, color: "#a78bfa" }}>
+                  {hr.history_completeness === "full" ? "Full History" : "Aggregate Stats Only"}
+                </span>
               </div>
-
-              {/* Platform Selector Filter */}
-              <div className="lcm-platform-pills">
-                {[
-                  { id: "all", label: `All (${platformCounts.all})` },
-                  { id: "LeetCode", label: `LeetCode (${platformCounts.leetcode})` },
-                  { id: "HackerRank", label: `HackerRank (${platformCounts.hackerrank})` },
-                ].map((plat) => (
-                  <button
-                    key={plat.id}
-                    type="button"
-                    className={`lcm-plat-pill ${platformFilter === plat.id ? "active" : ""}`}
-                    onClick={() => setPlatformFilter(plat.id)}
-                  >
-                    {plat.label}
-                  </button>
-                ))}
+              <div style={{ fontSize: 12.5, display: "flex", flexWrap: "wrap", gap: 14 }}>
+                <span>Catalogue: <strong>{hr.catalogue_count?.toLocaleString()}</strong></span>
+                <span>Reported Solved: <strong>{hr.reported_solved}</strong></span>
+                <span>Verified Slugs: <strong style={{ color: "#34d399" }}>{hr.verified_solved}</strong></span>
+                <span>Unknown: <strong style={{ color: "#fbbf24" }}>{hr.unknown_count?.toLocaleString()}</strong></span>
               </div>
-
-              {/* Difficulty Filter */}
-              <div className="lcm-filter-pills">
-                {["all", "Easy", "Medium", "Hard"].map((diff) => (
-                  <button
-                    key={diff}
-                    type="button"
-                    className={`lcm-filter-pill ${difficultyFilter === diff ? "active" : ""}`}
-                    onClick={() => setDifficultyFilter(diff)}
-                  >
-                    {diff === "all" ? "All Levels" : diff}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* All 12 Categories Pattern Accordions */}
-            <div className="lcm-curriculum-groups">
-              {groupedLessons.map((group) => {
-                const isCollapsed = Boolean(collapsedCategories[group.id]);
-
-                return (
-                  <div key={group.id} className="lcm-group-section">
-                    <button
-                      type="button"
-                      className="lcm-group-header"
-                      onClick={() => toggleCategory(group.id)}
-                    >
-                      <div className="lcm-group-title-row">
-                        <FiChevronRight
-                          size={13}
-                          className={`lcm-group-chevron ${isCollapsed ? "" : "expanded"}`}
-                        />
-                        <span className="lcm-group-title">{group.name}</span>
-                      </div>
-                      <span className="lcm-group-count">{group.lessons.length}</span>
-                    </button>
-
-                    {!isCollapsed && (
-                      <div className="lcm-group-items">
-                        {group.lessons.map((lesson) => {
-                          const status = getProblemStatus(lesson);
-                          const isSelected = lesson.id === activeLesson.id;
-
-                          return (
-                            <button
-                              key={lesson.id}
-                              data-testid={`problem-btn-${lesson.id}`}
-                              className={`lcm-problem-item ${isSelected ? "active" : ""}`}
-                              onClick={() => setSelectedLessonId(lesson.id)}
-                            >
-                              <div className="lcm-problem-item-left">
-                                {status === "solved" && (
-                                  <FiCheckCircle size={14} className="lcm-status-icon solved" title="Solved" />
-                                )}
-                                {status === "attempted" && (
-                                  <FiAlertTriangle size={14} className="lcm-status-icon attempted" title="Attempted" />
-                                )}
-                                {status === "recommended" && (
-                                  <FiSparkles size={14} className="lcm-status-icon recommended" title="Recommended" />
-                                )}
-                                {status === "not_started" && (
-                                  <div className="lcm-status-bullet" title="Not started" />
-                                )}
-                                <span className="lcm-problem-name" title={lesson.title}>{lesson.title}</span>
-                              </div>
-                              <div className="lcm-problem-item-right">
-                                <span className={`lcm-provider-tag ${lesson.provider === "HackerRank" ? "hr" : "lc"}`}>
-                                  {lesson.provider === "HackerRank" ? "HR" : "LC"}
-                                </span>
-                                <span className={`lcm-diff-pill ${lesson.difficulty}`}>{lesson.difficulty}</span>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-
-              {groupedLessons.length === 0 && (
-                <div className="lcm-empty-results">
-                  No lessons match the selected filters.
-                </div>
-              )}
+              <div style={{ fontSize: 11.5, color: palette.muted }}>{hr.provenance}</div>
             </div>
           </div>
-        </aside>
 
-        {/* ── CENTER PANEL: CONTINUOUS TECHNICAL LESSON DOCUMENT ───────────── */}
-        <main className="lcm-center-panel" tabIndex={0}>
-          <article className="lcm-doc-container">
-            {/* Meta Header */}
-            <header className="lcm-doc-header">
-              <div className="lcm-nav-row">
-                <div className="lcm-topic-badge-row">
-                  <span className="lcm-badge topic">{activeLesson.topic}</span>
-                  <span className={`lcm-diff-pill ${activeLesson.difficulty}`}>
-                    {activeLesson.difficulty}
-                  </span>
-                  <span
-                    style={{
-                      fontSize: "0.74rem",
-                      fontWeight: 600,
-                      color: "var(--lcm-text-muted)",
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "4px",
-                    }}
-                  >
-                    Provider: {activeLesson.provider}
-                  </span>
-                </div>
-
-                <div className="lcm-nav-buttons">
-                  <button
-                    className="lcm-btn-nav"
-                    disabled={!prevLesson}
-                    onClick={() => prevLesson && setSelectedLessonId(prevLesson.id)}
-                    title="Previous Lesson"
-                  >
-                    <FiChevronLeft size={14} />
-                    <span>Previous</span>
-                  </button>
-                  <button
-                    className="lcm-btn-nav"
-                    disabled={!nextLesson}
-                    onClick={() => nextLesson && setSelectedLessonId(nextLesson.id)}
-                    title="Next Lesson"
-                  >
-                    <span>Next</span>
-                    <FiChevronRight size={14} />
-                  </button>
-                </div>
-              </div>
-
-              <h1 className="lcm-doc-title">{activeLesson.title}</h1>
-              <div className="lcm-doc-subtitle">{activeLesson.subtitle}</div>
-
-              <div className="lcm-meta-links">
-                {activeLesson.problem_url && (
-                  <a
-                    href={activeLesson.problem_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="lcm-ext-link"
-                  >
-                    <span>View Official {activeLesson.provider || "Problem"} Challenge</span>
-                    <FiExternalLink size={13} />
-                  </a>
-                )}
-              </div>
-            </header>
-
-            {/* Section 1: What You Will Learn */}
-            {activeLesson.learning_objectives && activeLesson.learning_objectives.length > 0 && (
-              <section className="lcm-section">
-                <h2 className="lcm-section-title">
-                  <FiBookOpen size={18} className="icon" />
-                  <span>What You Will Learn</span>
-                </h2>
-                <div className="lcm-outcomes-grid">
-                  {activeLesson.learning_objectives.map((obj, idx) => (
-                    <div key={idx} className="lcm-outcome-item">
-                      <FiCheck size={16} className="lcm-outcome-check" />
-                      <span>{obj}</span>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Section 2: Prerequisites & Mental Model */}
-            {activeLesson.prerequisites && activeLesson.prerequisites.length > 0 && (
-              <section className="lcm-section">
-                <h2 className="lcm-section-title">
-                  <FiLayers size={18} className="icon" />
-                  <span>Prerequisites & Conceptual Foundations</span>
-                </h2>
-                <div className="lcm-prereqs-row">
-                  {activeLesson.prerequisites.map((p, idx) => (
-                    <div key={idx} className="lcm-prereq-card">
-                      <div className="lcm-prereq-name">{p.name}</div>
-                      <div className="lcm-prereq-detail">{p.detail}</div>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Section 3: Problem Formulation & Constraints */}
-            <section className="lcm-section">
-              <h2 className="lcm-section-title">
-                <FiCompass size={18} className="icon" />
-                <span>Problem Statement & Test Cases</span>
-              </h2>
-              <div className="lcm-prose" style={{ whiteSpace: "pre-line" }}>
-                {activeLesson.problem_statement}
-              </div>
-
-              {activeLesson.examples && (
-                <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-                  {activeLesson.examples.map((eg, idx) => (
-                    <div key={idx} className="lcm-example-card">
-                      <div className="lcm-example-row">
-                        <strong>Example {idx + 1} Input:</strong>
-                        <span>{eg.input}</span>
-                      </div>
-                      <div className="lcm-example-row">
-                        <strong>Output:</strong>
-                        <span>{eg.output}</span>
-                      </div>
-                      {eg.explanation && (
-                        <div className="lcm-example-row">
-                          <strong>Explanation:</strong>
-                          <span style={{ fontFamily: "var(--lcm-font-sans)" }}>{eg.explanation}</span>
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {activeLesson.constraints && (
-                <div className="lcm-callout lcm-callout-warning">
-                  <strong style={{ display: "block", marginBottom: "4px" }}>System Constraints & Complexity Clues:</strong>
-                  <ul style={{ margin: 0, paddingLeft: "18px" }}>
-                    {activeLesson.constraints.map((c, idx) => (
-                      <li key={idx}>{c}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </section>
-
-            {/* Section 4: Intuition & Mental Model */}
-            <section className="lcm-section">
-              <h2 className="lcm-section-title">
-                <FiLightbulb size={18} className="icon" />
-                <span>Intuition & The "Aha!" Moment</span>
-              </h2>
-              <div className="lcm-prose" style={{ whiteSpace: "pre-line" }}>
-                {activeLesson.intuition}
-              </div>
-            </section>
-
-            {/* Section 5: Step-by-Step Visual State Walkthrough */}
-            {activeLesson.visual_trace && (
-              <section className="lcm-section">
-                <h2 className="lcm-section-title">
-                  <FiTrendingUp size={18} className="icon" />
-                  <span>Execution Trace & Intermediate States</span>
-                </h2>
-                <div className="lcm-trace-box">
-                  <div className="lcm-trace-header">
-                    {activeLesson.visual_trace.description}
-                  </div>
-                  <div style={{ overflowX: "auto" }}>
-                    <table className="lcm-trace-table">
-                      <thead>
-                        <tr>
-                          <th>Step</th>
-                          <th>Index / Pointers</th>
-                          <th>Current State</th>
-                          <th>Invariant Check / Action</th>
-                          <th>Explanation</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {activeLesson.visual_trace.steps.map((st, sIdx) => (
-                          <tr key={sIdx} className={activeTraceStepIndex === sIdx ? "active-step" : ""}>
-                            <td className="lcm-mono">#{st.step}</td>
-                            <td className="lcm-mono">
-                              {st.index !== undefined ? `i = ${st.index}` : st.day !== undefined ? `day = ${st.day}` : st.left !== undefined ? `l=${st.left}, r=${st.right}` : st.action || "-"}
-                            </td>
-                            <td className="lcm-mono">
-                              {st.seen_state || st.stack || st.map || st.seen_map || st.state || st.window || "-"}
-                            </td>
-                            <td className="lcm-mono" style={{ color: "var(--lcm-indigo)", fontWeight: 600 }}>
-                              {st.complement && <div style={{ marginBottom: "2px" }}>{st.complement}</div>}
-                              <div>{st.lookup_result || st.current_area || st.action || "-"}</div>
-                            </td>
-                            <td>{st.explanation}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </section>
-            )}
-
-            {/* Section 6: Baseline vs Optimal Solution */}
-            <section className="lcm-section">
-              <h2 className="lcm-section-title">
-                <FiGitBranch size={18} className="icon" />
-                <span>Algorithm Derivation: Baseline vs Optimal</span>
-              </h2>
-              <div className="lcm-compare-grid">
-                {activeLesson.baseline_solution && (
-                  <div className="lcm-compare-card">
-                    <div className="lcm-compare-header">
-                      <span className="lcm-compare-name">{activeLesson.baseline_solution.name}</span>
-                      <span className="lcm-compare-badge baseline">Suboptimal</span>
-                    </div>
-                    <div className="lcm-complexity-tag">{activeLesson.baseline_solution.complexity}</div>
-                    <p style={{ fontSize: "0.85rem", color: "var(--lcm-text-muted)", margin: 0, lineHeight: 1.5 }}>
-                      {activeLesson.baseline_solution.description}
-                    </p>
-                    {activeLesson.baseline_solution.code && (
-                      <pre
-                        style={{
-                          margin: "6px 0 0 0",
-                          padding: "10px",
-                          borderRadius: "6px",
-                          background: "var(--lcm-surface-subtle)",
-                          border: "1px solid var(--lcm-border)",
-                          fontFamily: "var(--lcm-font-mono)",
-                          fontSize: "0.8rem",
-                          overflowX: "auto",
-                        }}
-                      >
-                        {activeLesson.baseline_solution.code}
-                      </pre>
-                    )}
-                  </div>
-                )}
-
-                {activeLesson.optimal_solution && (
-                  <div className="lcm-compare-card optimal">
-                    <div className="lcm-compare-header">
-                      <span className="lcm-compare-name">{activeLesson.optimal_solution.name}</span>
-                      <span className="lcm-compare-badge optimal">Mastery Pattern</span>
-                    </div>
-                    <div className="lcm-complexity-tag" style={{ color: "var(--lcm-emerald)" }}>
-                      {activeLesson.optimal_solution.complexity}
-                    </div>
-                    <p style={{ fontSize: "0.85rem", color: "var(--lcm-text)", margin: 0, lineHeight: 1.5 }}>
-                      {activeLesson.optimal_solution.description}
-                    </p>
-                    <div className="lcm-callout lcm-callout-tip" style={{ marginTop: "6px", padding: "8px 12px" }}>
-                      Eliminates redundant inner scans by holding past state in an amortized O(1) hash structure.
-                    </div>
-                  </div>
-                )}
-              </div>
-            </section>
-
-            {/* Section 7: Code with Meaningful Comments */}
-            {activeLesson.optimal_solution && (
-              <section className="lcm-section">
-                <h2 className="lcm-section-title">
-                  <FiCode size={18} className="icon" />
-                  <span>Production Code Implementation</span>
-                </h2>
-
-                <div className="lcm-code-container">
-                  <div className="lcm-code-topbar">
-                    <div className="lcm-lang-tabs">
-                      <button
-                        className={`lcm-lang-tab ${activeCodeLang === "python" ? "active" : ""}`}
-                        onClick={() => setActiveCodeLang("python")}
-                      >
-                        Python 3
-                      </button>
-                      <button
-                        className={`lcm-lang-tab ${activeCodeLang === "javascript" ? "active" : ""}`}
-                        onClick={() => setActiveCodeLang("javascript")}
-                      >
-                        JavaScript (ES6)
-                      </button>
-                    </div>
-
-                    <button
-                      className="lcm-copy-btn"
-                      onClick={() =>
-                        handleCopyCode(
-                          activeCodeLang === "javascript"
-                            ? activeLesson.optimal_solution.javascript_code
-                            : activeLesson.optimal_solution.python_code
-                        )
-                      }
-                      title="Copy code to clipboard"
-                    >
-                      {hasCopiedCode ? <FiCheck size={13} /> : <FiCopy size={13} />}
-                      <span>{hasCopiedCode ? "Copied!" : "Copy Code"}</span>
-                    </button>
-                  </div>
-
-                  <pre className="lcm-code-pre">
-                    <code>
-                      {activeCodeLang === "javascript"
-                        ? activeLesson.optimal_solution.javascript_code
-                        : activeLesson.optimal_solution.python_code}
-                    </code>
-                  </pre>
-                </div>
-              </section>
-            )}
-
-            {/* Section 8: Line-by-Line Breakdown */}
-            {activeLesson.optimal_solution?.line_by_line && (
-              <section className="lcm-section">
-                <h2 className="lcm-section-title">
-                  <FiZap size={18} className="icon" />
-                  <span>Line-by-Line Code Breakdown</span>
-                </h2>
-                <div className="lcm-line-breakdown">
-                  {activeLesson.optimal_solution.line_by_line.map((item, idx) => (
-                    <div key={idx} className="lcm-line-item">
-                      <div className="lcm-line-code">{item.line}</div>
-                      <div className="lcm-line-text">{item.explanation}</div>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Section 9: Time & Space Complexity */}
-            {activeLesson.time_space_analysis && (
-              <section className="lcm-section">
-                <h2 className="lcm-section-title">
-                  <FiAward size={18} className="icon" />
-                  <span>Time & Space Complexity Invariants</span>
-                </h2>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "14px" }}>
-                  <div className="lcm-callout lcm-callout-info">
-                    <strong>Time Complexity:</strong>
-                    <div style={{ marginTop: "4px" }}>{activeLesson.time_space_analysis.time}</div>
-                  </div>
-                  <div className="lcm-callout lcm-callout-tip">
-                    <strong>Space Complexity:</strong>
-                    <div style={{ marginTop: "4px" }}>{activeLesson.time_space_analysis.space}</div>
-                  </div>
-                </div>
-              </section>
-            )}
-
-            {/* Section 10: Edge Cases & Common Traps */}
-            {activeLesson.edge_cases && (
-              <section className="lcm-section">
-                <h2 className="lcm-section-title">
-                  <FiShieldAlert size={18} className="icon" />
-                  <span>Edge Cases & Common Traps</span>
-                </h2>
-                <table className="lcm-edge-table">
-                  <thead>
-                    <tr>
-                      <th style={{ width: "26%" }}>Edge Scenario</th>
-                      <th style={{ width: "37%" }}>Trap / Bug Risk</th>
-                      <th style={{ width: "37%" }}>Mitigation Invariant</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {activeLesson.edge_cases.map((ec, idx) => (
-                      <tr key={idx}>
-                        <td style={{ fontWeight: 700, color: "var(--lcm-text)" }}>{ec.case}</td>
-                        <td style={{ color: "var(--lcm-amber)" }}>{ec.risk}</td>
-                        <td style={{ color: "var(--lcm-emerald)", fontWeight: 600 }}>{ec.mitigation}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </section>
-            )}
-
-            {/* Section 11: Guided Practice Sequence */}
-            <section className="lcm-section">
-              <h2 className="lcm-section-title">
-                <FiSliders size={18} className="icon" />
-                <span>Guided Practice & Interactive Sandbox</span>
-              </h2>
-
-              {/* Step 1: Comprehension Question */}
-              {activeLesson.guided_checkpoints?.comprehension && (
-                <div className="lcm-quiz-card">
-                  <div style={{ fontSize: "0.74rem", textTransform: "uppercase", fontWeight: 700, color: "var(--lcm-indigo)" }}>
-                    Checkpoint 1: Conceptual Invariant Check
-                  </div>
-                  <div className="lcm-quiz-question">
-                    {activeLesson.guided_checkpoints.comprehension.question}
-                  </div>
-                  <div className="lcm-quiz-options">
-                    {activeLesson.guided_checkpoints.comprehension.options.map((opt, optIdx) => (
-                      <label
-                        key={optIdx}
-                        className={`lcm-quiz-option ${quizAnswer === optIdx ? "selected" : ""}`}
-                        onClick={() => {
-                          setQuizAnswer(optIdx);
-                          setIsQuizSubmitted(true);
-                        }}
-                      >
-                        <input
-                          type="radio"
-                          name="quiz-opt"
-                          checked={quizAnswer === optIdx}
-                          onChange={() => {}}
-                        />
-                        <span>{opt}</span>
-                      </label>
-                    ))}
-                  </div>
-
-                  {isQuizSubmitted && quizAnswer !== null && (
-                    <div
-                      className={`lcm-quiz-feedback ${
-                        quizAnswer === activeLesson.guided_checkpoints.comprehension.correct_index
-                          ? "correct"
-                          : "wrong"
-                      }`}
-                    >
-                      <strong>
-                        {quizAnswer === activeLesson.guided_checkpoints.comprehension.correct_index
-                          ? "✓ Correct!"
-                          : "⚠️ Not quite right."}
-                      </strong>{" "}
-                      {activeLesson.guided_checkpoints.comprehension.explanation}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Step 2: Step Prediction */}
-              {activeLesson.guided_checkpoints?.trace_prediction && (
-                <div className="lcm-quiz-card">
-                  <div style={{ fontSize: "0.74rem", textTransform: "uppercase", fontWeight: 700, color: "var(--lcm-indigo)" }}>
-                    Checkpoint 2: Intermediate State Prediction
-                  </div>
-                  <div className="lcm-quiz-question">
-                    {activeLesson.guided_checkpoints.trace_prediction.question}
-                  </div>
-                  <div className="lcm-quiz-options">
-                    {activeLesson.guided_checkpoints.trace_prediction.options.map((opt, optIdx) => (
-                      <label
-                        key={optIdx}
-                        className={`lcm-quiz-option ${traceQuizAnswer === optIdx ? "selected" : ""}`}
-                        onClick={() => {
-                          setTraceQuizAnswer(optIdx);
-                          setIsTraceQuizSubmitted(true);
-                        }}
-                      >
-                        <input
-                          type="radio"
-                          name="trace-quiz-opt"
-                          checked={traceQuizAnswer === optIdx}
-                          onChange={() => {}}
-                        />
-                        <span>{opt}</span>
-                      </label>
-                    ))}
-                  </div>
-
-                  {isTraceQuizSubmitted && traceQuizAnswer !== null && (
-                    <div
-                      className={`lcm-quiz-feedback ${
-                        traceQuizAnswer === activeLesson.guided_checkpoints.trace_prediction.correct_index
-                          ? "correct"
-                          : "wrong"
-                      }`}
-                    >
-                      <strong>
-                        {traceQuizAnswer === activeLesson.guided_checkpoints.trace_prediction.correct_index
-                          ? "✓ Verified!"
-                          : "⚠️ Incorrect prediction."}
-                      </strong>{" "}
-                      {activeLesson.guided_checkpoints.trace_prediction.explanation}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Step 3: Interactive Code Sandbox */}
-              <div className="lcm-sandbox-container">
-                <div className="lcm-sandbox-header">
-                  <span style={{ fontWeight: 700, fontSize: "0.84rem", display: "flex", alignItems: "center", gap: "6px" }}>
-                    <FiPlay size={14} style={{ color: "var(--lcm-emerald)" }} />
-                    Interactive Code Sandbox ({activeCodeLang})
-                  </span>
-                  <span style={{ fontSize: "0.74rem", color: "var(--lcm-text-muted)" }}>
-                    Safe Execution Environment
-                  </span>
-                </div>
-
-                <textarea
-                  className="lcm-sandbox-editor"
-                  value={sandboxCode}
-                  onChange={(e) => setSandboxCode(e.target.value)}
-                  placeholder="Implement or modify your solution..."
-                  rows={8}
-                />
-
-                <div className="lcm-sandbox-actions">
-                  <div style={{ display: "flex", gap: "8px" }}>
-                    <button
-                      className="lcm-btn-run"
-                      onClick={handleRunSandbox}
-                      disabled={runningSandbox}
-                    >
-                      {runningSandbox ? <FiRefreshCw className="spin-icon" size={14} /> : <FiPlay size={14} />}
-                      <span>Run & Test Code</span>
-                    </button>
-
-                    <button
-                      className="lcm-btn-hint"
-                      onClick={handleGetSocraticHint}
-                      disabled={hintLoading}
-                    >
-                      {hintLoading ? <FiRefreshCw className="spin-icon" size={13} /> : <FiHelpCircle size={13} />}
-                      <span>Get Socratic Hint</span>
-                    </button>
-                  </div>
-
-                  <button
-                    className="lcm-btn-tool"
-                    onClick={() =>
-                      setSandboxCode(
-                        activeCodeLang === "javascript"
-                          ? activeLesson.optimal_solution?.javascript_code || ""
-                          : activeLesson.optimal_solution?.python_code || ""
-                      )
-                    }
-                    title="Reset to solution blueprint"
-                  >
-                    Reset Code
-                  </button>
-                </div>
-
-                {sandboxOutput && (
-                  <div className="lcm-sandbox-output">
-                    <strong style={{ color: sandboxOutput.success ? "var(--lcm-emerald)" : sandboxOutput.isHint ? "var(--lcm-indigo-border)" : "var(--lcm-rose)", display: "block", marginBottom: "4px" }}>
-                      {sandboxOutput.message}
-                    </strong>
-                    <div style={{ whiteSpace: "pre-line" }}>{sandboxOutput.details}</div>
-                  </div>
-                )}
-              </div>
-            </section>
-
-            {/* Section 12: Independent Practice & Transfer Challenge */}
-            {activeLesson.transfer_challenge && (
-              <section className="lcm-section">
-                <h2 className="lcm-section-title">
-                  <FiCompass size={18} className="icon" />
-                  <span>Independent Practice & Transfer Challenge</span>
-                </h2>
-                <div className="lcm-example-card" style={{ background: "#faf8f5" }}>
-                  <div style={{ fontSize: "0.78rem", textTransform: "uppercase", fontWeight: 700, color: "var(--lcm-indigo)" }}>
-                    {activeLesson.transfer_challenge.title}
-                  </div>
-                  <p style={{ margin: "4px 0 8px 0", fontSize: "0.92rem", lineHeight: 1.6, fontWeight: 600 }}>
-                    {activeLesson.transfer_challenge.question}
-                  </p>
-
-                  <textarea
-                    rows={3}
-                    value={transferInput}
-                    onChange={(e) => setTransferInput(e.target.value)}
-                    placeholder="Explain how the invariant shifts for this variant problem..."
-                    style={{
-                      width: "100%",
-                      padding: "10px",
-                      borderRadius: "6px",
-                      border: "1px solid var(--lcm-border)",
-                      background: "#ffffff",
-                      fontSize: "0.84rem",
-                      lineHeight: 1.5,
-                      outline: "none",
-                      marginBottom: "8px",
-                    }}
-                  />
-
-                  <div style={{ display: "flex", justifyContent: "flex-end" }}>
-                    <button
-                      className="lcm-btn-run"
-                      onClick={handleTransferSubmit}
-                      disabled={!transferInput.trim() || evaluatingTransfer}
-                    >
-                      {evaluatingTransfer ? <FiRefreshCw className="spin-icon" size={13} /> : <FiSend size={13} />}
-                      <span>Evaluate Transfer Answer</span>
-                    </button>
-                  </div>
-
-                  {transferFeedback && (
-                    <div className="lcm-callout lcm-callout-info" style={{ marginTop: "10px" }}>
-                      <strong>Dr. Cyra Vance Evaluation:</strong>
-                      <div style={{ marginTop: "4px", fontSize: "0.86rem" }}>{transferFeedback}</div>
-                    </div>
-                  )}
-                </div>
-              </section>
-            )}
-
-            {/* Section 13: Verified External Resources */}
-            {activeLesson.verified_resources && activeLesson.verified_resources.length > 0 && (
-              <section className="lcm-section">
-                <h2 className="lcm-section-title">
-                  <FiExternalLink size={18} className="icon" />
-                  <span>Verified External Learning Resources</span>
-                </h2>
-                <div className="lcm-resources-grid">
-                  {activeLesson.verified_resources.map((res, rIdx) => (
-                    <a
-                      key={rIdx}
-                      href={res.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="lcm-resource-card"
-                    >
-                      <div className="lcm-res-top">
-                        <span className="lcm-res-pub">{res.publisher}</span>
-                        <FiExternalLink size={13} style={{ color: "var(--lcm-indigo)" }} />
-                      </div>
-                      <div className="lcm-res-title">{res.title}</div>
-                      <div className="lcm-res-summary">{res.summary}</div>
-                    </a>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Bottom Lesson Navigator */}
-            <div className="lcm-bottom-nav">
-              <button
-                className="lcm-btn-nav"
-                disabled={!prevLesson}
-                onClick={() => prevLesson && setSelectedLessonId(prevLesson.id)}
-              >
-                <FiChevronLeft size={16} />
-                <span>Previous: {prevLesson?.title || "Beginning of Course"}</span>
-              </button>
-
-              <button
-                className="lcm-btn-nav"
-                disabled={!nextLesson}
-                onClick={() => nextLesson && setSelectedLessonId(nextLesson.id)}
-              >
-                <span>Next: {nextLesson?.title || "End of Track"}</span>
-                <FiChevronRight size={16} />
+          {/* Compact Topic Mastery Preview */}
+          <div className="cv-studio-card" style={{ backgroundColor: palette.panel, border: `1px solid ${palette.border}` }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+              <strong style={{ fontSize: 14 }}>Topic Breakdown Across Full Catalogue</strong>
+              <button type="button" onClick={() => setSection("curriculum")} style={{ fontSize: 12, color: "#a78bfa" }}>
+                View Curriculum →
               </button>
             </div>
-          </article>
-        </main>
-
-        {/* ── RIGHT PANEL: AI MENTOR (DR. CYRA VANCE) ──────────────────────── */}
-        <aside className={`lcm-right-panel ${isRightPanelOpen ? "open" : "collapsed"}`}>
-          <div className="lcm-mentor-header">
-            <div className="lcm-mentor-profile">
-              <div className="lcm-mentor-avatar">CV</div>
-              <div>
-                <div className="lcm-mentor-name">Dr. Cyra Vance</div>
-                <div className="lcm-mentor-status">
-                  <span style={{ width: 6, height: 6, borderRadius: "50%", background: "var(--lcm-emerald)" }} />
-                  <span>Active • {activeLesson.title}</span>
-                </div>
-              </div>
-            </div>
-
-            <button
-              onClick={() => setIsRightPanelOpen(false)}
-              className="lcm-btn-tool"
-              style={{ padding: "4px 8px" }}
-              title="Close Mentor Drawer"
-            >
-              <FiX size={14} />
-            </button>
-          </div>
-
-          {/* Quick Action Pills */}
-          <div className="lcm-mentor-quick-actions">
-            <div className="lcm-quick-label">Pedagogical Actions</div>
-            <div className="lcm-quick-chips">
-              {MENTOR_QUICK_ACTIONS.map((action) => (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 10 }}>
+              {topics.slice(0, 8).map((t) => (
                 <button
-                  key={action.id}
-                  className="lcm-quick-chip"
-                  onClick={() => handleSendMentorMessage(action.prompt)}
-                  title={action.prompt}
+                  key={t.topic}
+                  type="button"
+                  onClick={() => { setTopicFilter(t.topic); setSection("explorer"); setPage(1); }}
+                  style={{ textAlign: "left", padding: 10, borderRadius: 8, backgroundColor: palette.panelAlt, border: `1px solid ${palette.border}` }}
                 >
-                  {action.label}
+                  <div style={{ fontWeight: 600, fontSize: 12.5 }}>{t.topic}</div>
+                  <div style={{ fontSize: 11.5, color: palette.muted, marginTop: 3 }}>
+                    {t.total} total • {t.solved} solved • {t.unknown > 0 ? `${t.unknown} unknown` : `${t.unsolved} unsolved`}
+                  </div>
                 </button>
               ))}
             </div>
           </div>
+        </div>
+      )}
 
-          {/* Chat Messages */}
-          <div className="lcm-mentor-chat-body">
-            {mentorMessages.map((msg) => (
-              <div key={msg.id} className={`lcm-msg ${msg.sender}`}>
-                <div className="lcm-msg-bubble">
-                  {msg.sender === "mentor" ? (
-                    <div
-                      className="teaching-markdown-content"
-                      dangerouslySetInnerHTML={{ __html: marked.parse(msg.text) }}
-                    />
-                  ) : (
-                    <span>{msg.text}</span>
-                  )}
-                </div>
+      {/* 2. SOLVED, 3. LEARN & SOLVE, 5. PROBLEM EXPLORER (SERVER-PAGINATED TABLE) */}
+      {["solved", "learn", "explorer"].includes(section) && (
+        <div className="cv-studio-card" style={{ backgroundColor: palette.panel, border: `1px solid ${palette.border}`, display: "flex", flexDirection: "column", gap: 12 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between" }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "5px 10px", borderRadius: 7, backgroundColor: palette.bg, border: `1px solid ${palette.border}` }}>
+                <Search size={13} style={{ color: palette.muted }} />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => { setSearchQuery(e.target.value); setPage(1); }}
+                  placeholder="Search full catalogue..."
+                  style={{ background: "transparent", border: "none", outline: "none", fontSize: 12, color: palette.text, width: 170 }}
+                />
               </div>
-            ))}
-            {isMentorTyping && (
-              <div className="lcm-msg mentor">
-                <div className="lcm-msg-bubble" style={{ color: "var(--lcm-text-muted)" }}>
-                  Dr. Cyra Vance is formulating algorithmic guidance...
-                </div>
-              </div>
-            )}
-            <div ref={chatBottomRef} />
+
+              <select value={platformFilter} onChange={(e) => { setPlatformFilter(e.target.value); setPage(1); }} style={{ padding: "5px 8px", borderRadius: 6, backgroundColor: palette.panelAlt, border: `1px solid ${palette.border}`, color: palette.text, fontSize: 12 }}>
+                <option value="all">All Platforms</option>
+                <option value="LeetCode">LeetCode ({lc.catalogue_count || 0})</option>
+                <option value="HackerRank">HackerRank ({hr.catalogue_count || 0})</option>
+              </select>
+
+              <select value={topicFilter} onChange={(e) => { setTopicFilter(e.target.value); setPage(1); }} style={{ padding: "5px 8px", borderRadius: 6, backgroundColor: palette.panelAlt, border: `1px solid ${palette.border}`, color: palette.text, fontSize: 12 }}>
+                <option value="all">All Topics</option>
+                {topics.map((t) => <option key={t.topic} value={t.topic}>{t.topic} ({t.total})</option>)}
+              </select>
+
+              <select value={difficultyFilter} onChange={(e) => { setDifficultyFilter(e.target.value); setPage(1); }} style={{ padding: "5px 8px", borderRadius: 6, backgroundColor: palette.panelAlt, border: `1px solid ${palette.border}`, color: palette.text, fontSize: 12 }}>
+                <option value="all">All Difficulties</option>
+                <option value="Easy">Easy</option>
+                <option value="Medium">Medium</option>
+                <option value="Hard">Hard</option>
+              </select>
+
+              {section !== "solved" && (
+                <select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }} style={{ padding: "5px 8px", borderRadius: 6, backgroundColor: palette.panelAlt, border: `1px solid ${palette.border}`, color: palette.text, fontSize: 12 }}>
+                  <option value="all">All Statuses</option>
+                  <option value="solved">Solved</option>
+                  <option value="unsolved">Unsolved (Full History)</option>
+                  <option value="unknown">Unknown (Partial History)</option>
+                </select>
+              )}
+
+              <select value={revisionFilter} onChange={(e) => { setRevisionFilter(e.target.value); setPage(1); }} style={{ padding: "5px 8px", borderRadius: 6, backgroundColor: palette.panelAlt, border: `1px solid ${palette.border}`, color: palette.text, fontSize: 12 }}>
+                <option value="all">All Revision</option>
+                <option value="Not Revised">Not Revised</option>
+                <option value="Revising">Revising</option>
+                <option value="Mastered">Mastered</option>
+              </select>
+            </div>
+
+            <div style={{ fontSize: 12, color: palette.muted }}>
+              {problemsRes.total?.toLocaleString()} matching problems • Page {problemsRes.page} of {problemsRes.total_pages}
+            </div>
           </div>
 
-          {/* Input Bar */}
-          <form
-            className="lcm-mentor-input-bar"
-            onSubmit={(e) => {
-              e.preventDefault();
-              handleSendMentorMessage();
-            }}
-          >
-            <textarea
-              className="lcm-mentor-textarea"
-              placeholder="Ask Dr. Cyra Vance a question..."
-              value={mentorInput}
-              onChange={(e) => setMentorInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  handleSendMentorMessage();
-                }
-              }}
-            />
+          {problemsLoading ? (
+            <LoadingState message="Querying catalogue..." />
+          ) : (
+            <div style={{ overflowX: "auto" }}>
+              <table className="cv-studio-table">
+                <thead>
+                  <tr style={{ borderBottom: `1px solid ${palette.border}`, color: palette.muted }}>
+                    <th>Problem</th>
+                    <th>Platform</th>
+                    <th>Topic</th>
+                    <th>Difficulty</th>
+                    <th>Status</th>
+                    <th>Revision</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(problemsRes.items || []).map((p) => (
+                    <tr key={`${p.platform}-${p.id}`} style={{ borderBottom: `1px solid ${palette.border}` }}>
+                      <td style={{ fontWeight: 600 }}>{p.title}</td>
+                      <td>{p.platform}</td>
+                      <td style={{ color: palette.muted }}>{p.topic}</td>
+                      <td>{p.difficulty}</td>
+                      <td style={{ color: p.solved ? "#34d399" : p.status === "unsolved" ? "#a78bfa" : "#fbbf24" }}>
+                        {p.solved ? "Solved" : p.status === "unsolved" ? "Unsolved" : "Unknown"}
+                      </td>
+                      <td style={{ color: palette.muted }}>{p.revision_status}</td>
+                      <td>
+                        <button
+                          type="button"
+                          onClick={() => openProblemWorkspace(p)}
+                          className="cv-studio-pill"
+                          style={{
+                            backgroundColor: p.solved ? "rgba(16,185,129,0.16)" : palette.accent,
+                            color: p.solved ? "#34d399" : "#ffffff",
+                            padding: "4px 10px",
+                          }}
+                        >
+                          {p.solved ? "Revise" : "Open"}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {problemsRes.total_pages > 1 && (
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="cv-studio-pill"
+                style={{ border: `1px solid ${palette.border}`, opacity: page <= 1 ? 0.45 : 1 }}
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                disabled={page >= problemsRes.total_pages}
+                onClick={() => setPage((p) => Math.min(problemsRes.total_pages, p + 1))}
+                className="cv-studio-pill"
+                style={{ border: `1px solid ${palette.border}`, opacity: page >= problemsRes.total_pages ? 0.45 : 1 }}
+              >
+                Next
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 4. TOPIC CURRICULUM */}
+      {section === "curriculum" && (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(270px, 1fr))", gap: 12 }}>
+          {topics.map((t, idx) => (
             <button
-              type="submit"
-              className="lcm-mentor-send-btn"
-              disabled={!mentorInput.trim() || isMentorTyping}
-              title="Send Message"
+              key={t.topic}
+              type="button"
+              onClick={() => { setTopicFilter(t.topic); setSection("explorer"); setPage(1); }}
+              className="cv-studio-card"
+              style={{ textAlign: "left", backgroundColor: palette.panel, border: `1px solid ${palette.border}`, display: "flex", flexDirection: "column", gap: 6 }}
             >
-              <FiSend size={15} />
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <strong style={{ fontSize: 13.5 }}>{idx + 1}. {t.topic}</strong>
+                <ChevronRight size={14} style={{ color: palette.muted }} />
+              </div>
+              <div style={{ fontSize: 12, color: palette.muted }}>
+                Total: {t.total} • Solved: {t.solved} • Revised: {t.revised}
+              </div>
+              <div style={{ fontSize: 11.5, color: palette.muted }}>
+                E:{t.difficulty_dist.Easy} • M:{t.difficulty_dist.Medium} • H:{t.difficulty_dist.Hard}
+                {t.unknown > 0 ? ` • Unknown: ${t.unknown}` : ` • Unsolved: ${t.unsolved}`}
+              </div>
             </button>
-          </form>
-        </aside>
-      </div>
+          ))}
+        </div>
+      )}
+
+      {/* 6. REVISION & SYNC HISTORY */}
+      {section === "history" && (
+        <div className="cv-studio-card" style={{ backgroundColor: palette.panel, border: `1px solid ${palette.border}`, display: "flex", flexDirection: "column", gap: 10 }}>
+          <strong style={{ fontSize: 15 }}>Platform Synchronization & Provenance History</strong>
+          {syncLogs.map((l) => (
+            <div key={l.id} style={{ padding: 10, borderRadius: 8, backgroundColor: palette.panelAlt, border: `1px solid ${palette.border}`, fontSize: 12 }}>
+              <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <strong>{l.platform} — {l.sync_status}</strong>
+                <span style={{ color: palette.muted }}>{l.synced_at ? new Date(l.synced_at).toLocaleString() : ""}</span>
+              </div>
+              <div style={{ color: palette.muted, marginTop: 4 }}>
+                Catalogue: {l.catalogue_count} • Verified Solved: {l.verified_solved_count} • Reported: {l.reported_solved_count}
+              </div>
+              <div style={{ fontSize: 11.5, color: palette.muted, marginTop: 2 }}>{l.provenance}</div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

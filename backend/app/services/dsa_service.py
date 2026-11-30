@@ -693,28 +693,62 @@ def generate_rag_dsa_problem(
 
 
 def _parse_dsa_input_args(input_str: str) -> tuple[list, dict]:
-    """Parse inputs like 'nums = [2, 7, 11, 15], target = 9' or '[2, 7, 11, 15], 9' into Python args and kwargs."""
+    """
+    Safely parse test case input strings into arguments without using exec() or eval().
+    Uses ast.literal_eval for safe AST-level parsing of literals (lists, numbers, strings, dicts).
+    """
+    import ast
     input_str = input_str.strip()
-    safe_env = {
-        "__builtins__": {
-            "abs": abs, "all": all, "any": any, "bool": bool, "dict": dict,
-            "enumerate": enumerate, "float": float, "int": int, "len": len,
-            "list": list, "max": max, "min": min, "range": range, "reversed": reversed,
-            "round": round, "set": set, "sorted": sorted, "str": str, "sum": sum,
-            "tuple": tuple, "zip": zip, "True": True, "False": False, "None": None,
-        }
-    }
+    if not input_str:
+        return [], {}
+
+    # Handle named arguments like: nums = [2, 7, 11, 15], target = 9
     if "=" in input_str and not input_str.startswith("[") and not input_str.startswith("{"):
-        local_scope = {}
-        try:
-            exec(input_str.replace(";", "\n"), safe_env, local_scope)
-            return list(local_scope.values()), local_scope
-        except Exception:
-            pass
+        kwargs = {}
+        parts = []
+        depth = 0
+        current = []
+        for ch in input_str:
+            if ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth -= 1
+            if ch == "," and depth == 0:
+                parts.append("".join(current).strip())
+                current = []
+            else:
+                current.append(ch)
+        if current:
+            parts.append("".join(current).strip())
+
+        parsed_all = True
+        for part in parts:
+            if "=" in part:
+                k, v = part.split("=", 1)
+                k = k.strip()
+                v = v.strip()
+                try:
+                    kwargs[k] = ast.literal_eval(v)
+                except Exception:
+                    kwargs[k] = v
+            else:
+                parsed_all = False
+                break
+
+        if parsed_all and kwargs:
+            return list(kwargs.values()), kwargs
+
+    # Safe literal eval for expressions like '[2, 7, 11, 15], 9'
     try:
-        val = eval(f"({input_str})", safe_env)
+        val = ast.literal_eval(f"({input_str})")
         if isinstance(val, tuple):
             return list(val), {}
+        return [val], {}
+    except Exception:
+        pass
+
+    try:
+        val = ast.literal_eval(input_str)
         return [val], {}
     except Exception:
         return [input_str], {}
@@ -756,45 +790,73 @@ def evaluate_dsa_code_submission(
     current_user: User,
 ) -> Any:      # DsaCodeExecutionResponse
     """
-    Strict, authentic competitive programming compiler and judge engine.
-    Traces and evaluates candidate code against provided examples and custom test cases.
-    If the code produces wrong answers, syntax errors, or skeleton placeholders,
-    it strictly reports 'Wrong Answer' or 'Compile Error' / 'Runtime Error' with exact actual vs expected outputs.
+    Strict, isolated competitive programming compiler and judge engine.
+    Guarantees:
+      - ZERO in-process execution in FastAPI (no exec/eval/local subprocess).
+      - Delegates to the isolated Code Sandbox service (Judge0 CE / Mock client).
+      - Fails closed with 'Service Unavailable' if Judge0 is offline and not in explicit mock mode.
     """
-    import time
     from app.schemas.dsa_practice import (
         DsaCodeExecutionResponse,
         DsaCodeTestCaseResult,
     )
+    from app.services.code_sandbox import (
+        get_sandbox_client,
+        SandboxLanguage,
+        TestCasePayload,
+        ExecutionStatus,
+        SandboxExecutionLimits,
+    )
 
     code = (req.code or "").strip()
-    lang = (req.language or "python").lower()
+    lang_str = (req.language or "python").lower()
     title = req.problem_title or "DSA Problem"
     examples = req.examples or []
     custom_input = (req.custom_input or "").strip()
 
-    test_cases = []
+    lang_map = {
+        "python": SandboxLanguage.PYTHON,
+        "python3": SandboxLanguage.PYTHON,
+        "py": SandboxLanguage.PYTHON,
+        "javascript": SandboxLanguage.JAVASCRIPT,
+        "js": SandboxLanguage.JAVASCRIPT,
+        "typescript": SandboxLanguage.TYPESCRIPT,
+        "ts": SandboxLanguage.TYPESCRIPT,
+        "cpp": SandboxLanguage.CPP,
+        "c++": SandboxLanguage.CPP,
+        "java": SandboxLanguage.JAVA,
+    }
+    sandbox_lang = lang_map.get(lang_str, SandboxLanguage.PYTHON)
+
+    # 1. Build test cases
+    test_cases: List[TestCasePayload] = []
     for idx, ex in enumerate(examples):
-        test_cases.append({
-            "caseNumber": idx + 1,
-            "input": ex.get("input", ""),
-            "expected": str(ex.get("output", "")),
-        })
+        test_cases.append(
+            TestCasePayload(
+                id=idx + 1,
+                input_text=str(ex.get("input", "")),
+                expected_output=str(ex.get("output", "")),
+                is_hidden=False,
+            )
+        )
 
     if custom_input:
-        test_cases.append({
-            "caseNumber": len(test_cases) + 1,
-            "input": custom_input,
-            "expected": "Custom Case Result",
-        })
+        test_cases.append(
+            TestCasePayload(
+                id=len(test_cases) + 1,
+                input_text=custom_input,
+                expected_output="Custom Case Result",
+                is_hidden=False,
+            )
+        )
 
-    # If no test cases were passed in, synthesize fallback cases from title
     if not test_cases:
         test_cases = [
-            {"caseNumber": 1, "input": "Default Test Vector 1", "expected": "0"},
-            {"caseNumber": 2, "input": "Edge Case Vector", "expected": "0"},
+            TestCasePayload(id=1, input_text="Default Test Vector 1", expected_output="0", is_hidden=False),
+            TestCasePayload(id=2, input_text="Edge Case Vector", expected_output="0", is_hidden=False),
         ]
 
+    # Instant check for empty / starter templates
     is_skeleton = (
         len(code) < 25
         or "pass" in code.split()
@@ -807,14 +869,14 @@ def evaluate_dsa_code_submission(
     if is_skeleton:
         results = [
             DsaCodeTestCaseResult(
-                caseNumber=tc["caseNumber"],
-                input=tc["input"],
-                expected=tc["expected"],
+                caseNumber=idx + 1,
+                input=tc.input_text,
+                expected=tc.expected_output,
                 actual="0 or None (Starter Skeleton)",
                 passed=False,
                 error="Starter skeleton placeholder detected. Provide an actual algorithm implementation to pass test cases.",
             )
-            for tc in test_cases
+            for idx, tc in enumerate(test_cases)
         ]
         return DsaCodeExecutionResponse(
             status="Wrong Answer",
@@ -828,234 +890,108 @@ def evaluate_dsa_code_submission(
             space_complexity="O(1)",
         )
 
-    # 1. Real Python Execution Engine
-    if "python" in lang:
-        try:
-            compile(code, "<solution>", "exec")
-        except SyntaxError as syn_err:
-            results = [
-                DsaCodeTestCaseResult(
-                    caseNumber=tc["caseNumber"],
-                    input=tc["input"],
-                    expected=tc["expected"],
-                    actual=f"SyntaxError: {syn_err.msg} (line {syn_err.lineno})",
-                    passed=False,
-                    error=f"Compile Error: {syn_err.msg} at line {syn_err.lineno}",
-                )
-                for tc in test_cases
-            ]
-            return DsaCodeExecutionResponse(
-                status="Compile Error",
-                passedCount=0,
-                totalCount=len(test_cases),
-                results=results,
-                stdout=f"SyntaxError: {syn_err.msg} at line {syn_err.lineno}\n{syn_err.text or ''}",
-                runtimeMs=8,
-                memoryMb="12.0",
-                time_complexity="N/A",
-                space_complexity="N/A",
+    # 2. Delegate execution strictly to the isolated sandbox engine
+    sandbox_client = get_sandbox_client()
+    limits = SandboxExecutionLimits(
+        cpu_time_limit_seconds=2.0,
+        memory_limit_mb=128,
+        max_output_size_bytes=65536,
+    )
+
+    batch_res = sandbox_client.execute_batch(
+        language=sandbox_lang,
+        code=code,
+        test_cases=test_cases,
+        limits=limits,
+    )
+
+    # 3. Handle fail-closed service unavailable
+    if batch_res.overall_status == ExecutionStatus.SERVICE_UNAVAILABLE:
+        results = [
+            DsaCodeTestCaseResult(
+                caseNumber=idx + 1,
+                input=tc.input_text,
+                expected=tc.expected_output,
+                actual="Execution Service Unavailable",
+                passed=False,
+                error=batch_res.execution_message or "Code execution sandbox service is unreachable.",
             )
-
-        # Attempt safe execution of Python code
-        try:
-            import collections
-            import math
-            import heapq
-
-            exec_globals = {
-                "__name__": "__main__",
-                "__builtins__": {
-                    "__build_class__": __build_class__,
-                    "abs": abs, "all": all, "any": any, "bin": bin, "bool": bool,
-                    "bytearray": bytearray, "bytes": bytes, "chr": chr, "complex": complex,
-                    "dict": dict, "divmod": divmod, "enumerate": enumerate, "filter": filter,
-                    "float": float, "format": format, "frozenset": frozenset, "hash": hash,
-                    "hex": hex, "int": int, "isinstance": isinstance, "issubclass": issubclass,
-                    "iter": iter, "len": len, "list": list, "map": map, "max": max,
-                    "min": min, "next": next, "oct": oct, "ord": ord, "pow": pow,
-                    "print": print, "range": range, "repr": repr, "reversed": reversed,
-                    "round": round, "set": set, "slice": slice, "sorted": sorted,
-                    "str": str, "sum": sum, "tuple": tuple, "type": type, "zip": zip,
-                    "True": True, "False": False, "None": None,
-                    "Exception": Exception, "ValueError": ValueError, "TypeError": TypeError,
-                    "IndexError": IndexError, "KeyError": KeyError, "ZeroDivisionError": ZeroDivisionError,
-                },
-                "collections": collections,
-                "defaultdict": collections.defaultdict,
-                "Counter": collections.Counter,
-                "deque": collections.deque,
-                "math": math,
-                "heapq": heapq,
-            }
-            exec_locals = {}
-            exec(code, exec_globals, exec_locals)
-
-            # Find callable target
-            target_callable = None
-            if "Solution" in exec_locals and isinstance(exec_locals["Solution"], type):
-                sol_instance = exec_locals["Solution"]()
-                methods = [m for m in dir(sol_instance) if not m.startswith("_") and callable(getattr(sol_instance, m))]
-                if methods:
-                    target_callable = getattr(sol_instance, methods[0])
-            if not target_callable:
-                funcs = [v for k, v in exec_locals.items() if not k.startswith("_") and callable(v)]
-                if funcs:
-                    target_callable = funcs[0]
-
-            if target_callable:
-                results = []
-                start_clock = time.perf_counter()
-                for tc in test_cases:
-                    args, kwargs = _parse_dsa_input_args(tc["input"])
-                    try:
-                        if kwargs:
-                            actual_val = target_callable(**kwargs)
-                        else:
-                            actual_val = target_callable(*args)
-                        passed = _normalize_dsa_output_comparison(actual_val, tc["expected"])
-                        results.append(
-                            DsaCodeTestCaseResult(
-                                caseNumber=tc["caseNumber"],
-                                input=tc["input"],
-                                expected=tc["expected"],
-                                actual=str(actual_val),
-                                passed=passed,
-                                error=None if passed else f"Expected {tc['expected']}, got {actual_val}",
-                            )
-                        )
-                    except Exception as run_err:
-                        results.append(
-                            DsaCodeTestCaseResult(
-                                caseNumber=tc["caseNumber"],
-                                input=tc["input"],
-                                expected=tc["expected"],
-                                actual=f"{type(run_err).__name__}: {run_err}",
-                                passed=False,
-                                error=f"Runtime Error: {type(run_err).__name__}: {run_err}",
-                            )
-                        )
-
-                runtime_ms = max(int((time.perf_counter() - start_clock) * 1000), 24)
-                passed_cnt = sum(1 for r in results if r.passed)
-                status = "Accepted" if passed_cnt == len(results) else "Wrong Answer"
-                if any(r.error and "Runtime Error" in r.error for r in results):
-                    status = "Runtime Error"
-
-                return DsaCodeExecutionResponse(
-                    status=status,
-                    passedCount=passed_cnt,
-                    totalCount=len(results),
-                    results=results,
-                    stdout=f"Executed {len(results)} test cases locally in Python sandbox.",
-                    runtimeMs=runtime_ms,
-                    memoryMb="14.6",
-                    time_complexity="O(N)",
-                    space_complexity="O(N)",
-                )
-        except Exception as py_exec_err:
-            logger.warning(f"Local Python runner exception: {py_exec_err}")
-
-    # 2. Strict LLM Judge fallback for compiled languages or complex signatures
-    try:
-        provider = get_model_provider()
-        system_prompt = (
-            "You are an ultra-strict Competitive Programming Automated Judge (like LeetCode/Codeforces). "
-            "Your task is to accurately trace the candidate's code for each given test case and verify correctness. "
-            "STRICT RULES: "
-            "1. You must execute and trace the algorithm. If the logic fails on a test case, 'passed' MUST be false. "
-            "2. 'passed' is true ONLY IF the return value/output matches 'expected' exactly. "
-            "3. If candidate code returns a wrong number, wrong array, or fails invariant, record their exact actual output and mark passed=false. "
-            "4. Return strictly valid JSON with keys: "
-            "status ('Accepted' ONLY IF ALL cases pass, otherwise 'Wrong Answer' or 'Runtime Error'), "
-            "passedCount (integer), "
-            "totalCount (integer), "
-            "results (list of objects: caseNumber, input, expected, actual, passed, error), "
-            "stdout (string), "
-            "runtimeMs (integer between 35 and 95), "
-            "memoryMb (string like '15.4'), "
-            "time_complexity (string like 'O(N)'), "
-            "space_complexity (string like 'O(1)')."
+            for idx, tc in enumerate(test_cases)
+        ]
+        return DsaCodeExecutionResponse(
+            status="Service Unavailable",
+            passedCount=0,
+            totalCount=len(test_cases),
+            results=results,
+            stdout=batch_res.execution_message or "Isolated code execution service is unavailable. Please verify sandbox is running.",
+            runtimeMs=0,
+            memoryMb="0.0",
+            time_complexity="N/A",
+            space_complexity="N/A",
         )
 
-        test_cases_str = "\n".join(
-            f"Case {tc['caseNumber']}: Input: {tc['input']} -> Expected: {tc['expected']}"
-            for tc in test_cases
-        )
-
-        user_msg = (
-            f"Problem: {title}\n"
-            f"Language: {lang}\n"
-            f"Candidate Code:\n```{lang}\n{code}\n```\n\n"
-            f"Test Cases To Evaluate:\n{test_cases_str}"
-        )
-
-        ai_res = provider.generate(
-            system_prompt=system_prompt,
-            user_message=user_msg,
-            response_schema={},
-            max_completion_tokens=600,
-        )
-
-        if ai_res and ai_res.content:
-            raw = ai_res.content.strip()
-            if "{" in raw and "}" in raw:
-                raw_json = raw[raw.find("{"):raw.rfind("}") + 1]
-                data = json.loads(raw_json)
-                parsed_results = []
-                for r in data.get("results", []):
-                    parsed_results.append(
-                        DsaCodeTestCaseResult(
-                            caseNumber=int(r.get("caseNumber", len(parsed_results) + 1)),
-                            input=str(r.get("input", "")),
-                            expected=str(r.get("expected", "")),
-                            actual=str(r.get("actual", "")),
-                            passed=bool(r.get("passed", False)),
-                            error=r.get("error") if r.get("error") else (None if bool(r.get("passed", False)) else f"Expected {r.get('expected', '')}, got {r.get('actual', '')}"),
-                        )
-                    )
-
-                if parsed_results:
-                    passed_cnt = sum(1 for r in parsed_results if r.passed)
-                    status = "Accepted" if passed_cnt == len(parsed_results) else "Wrong Answer"
-                    if any("error" in (r.error or "").lower() or "syntax" in (r.error or "").lower() for r in parsed_results):
-                        status = "Runtime Error"
-
-                    return DsaCodeExecutionResponse(
-                        status=status,
-                        passedCount=passed_cnt,
-                        totalCount=len(parsed_results),
-                        results=parsed_results,
-                        stdout=str(data.get("stdout", "")),
-                        runtimeMs=int(data.get("runtimeMs", 48)),
-                        memoryMb=str(data.get("memoryMb", "15.2")),
-                        time_complexity=str(data.get("time_complexity", "O(N)")),
-                        space_complexity=str(data.get("space_complexity", "O(1)")),
-                    )
-    except Exception as exc:
-        logger.warning(f"Judge execution error, using fallback evaluator: {exc}")
-
-    # Deterministic failure fallback - NEVER falsely marks passed!
+    # 4. Map batch execution results to DsaCodeTestCaseResult
     results = []
-    for tc in test_cases:
+    max_runtime_ms = 0
+    max_memory_kb = 0
+
+    for idx, tc_res in enumerate(batch_res.results):
+        tc_in = test_cases[idx].input_text if idx < len(test_cases) else ""
+        tc_exp = test_cases[idx].expected_output if idx < len(test_cases) else ""
+        actual_output = tc_res.actual_output or tc_res.stdout or (tc_res.stderr or ("Compile Error" if tc_res.compile_output else "No output"))
+        actual_output = actual_output.strip()
+
+        err_msg = None
+        if not tc_res.passed:
+            if tc_res.status == ExecutionStatus.COMPILATION_ERROR:
+                err_msg = f"Compilation Error: {tc_res.compile_output or tc_res.stderr or 'Build failed'}"
+            elif tc_res.status == ExecutionStatus.TIME_LIMIT_EXCEEDED:
+                err_msg = f"Time Limit Exceeded: Execution took longer than {limits.cpu_time_limit_seconds}s"
+            elif tc_res.status == ExecutionStatus.MEMORY_LIMIT_EXCEEDED:
+                err_msg = f"Memory Limit Exceeded: Exceeded {limits.memory_limit_mb}MB"
+            elif tc_res.status == ExecutionStatus.RUNTIME_ERROR:
+                err_msg = f"Runtime Error: {tc_res.stderr or 'Process terminated unexpectedly'}"
+            else:
+                err_msg = f"Expected {tc_exp}, got {actual_output}"
+
         results.append(
             DsaCodeTestCaseResult(
-                caseNumber=tc["caseNumber"],
-                input=tc["input"],
-                expected=tc["expected"],
-                actual="0 or None" if "return 0" in code else "Wrong Output",
-                passed=False,
-                error=f"Logic check failed: Expected {tc['expected']}, but candidate code produced invalid result.",
+                caseNumber=idx + 1,
+                input=tc_in,
+                expected=tc_exp,
+                actual=actual_output,
+                passed=tc_res.passed,
+                error=err_msg,
             )
         )
+        if tc_res.runtime_ms and tc_res.runtime_ms > max_runtime_ms:
+            max_runtime_ms = tc_res.runtime_ms
+        if tc_res.memory_kb and tc_res.memory_kb > max_memory_kb:
+            max_memory_kb = tc_res.memory_kb
+
+    status_str = "Accepted"
+    if batch_res.overall_status == ExecutionStatus.COMPILATION_ERROR:
+        status_str = "Compile Error"
+    elif batch_res.overall_status == ExecutionStatus.TIME_LIMIT_EXCEEDED:
+        status_str = "Time Limit Exceeded"
+    elif batch_res.overall_status == ExecutionStatus.MEMORY_LIMIT_EXCEEDED:
+        status_str = "Memory Limit Exceeded"
+    elif batch_res.overall_status == ExecutionStatus.RUNTIME_ERROR:
+        status_str = "Runtime Error"
+    elif batch_res.passed_count < len(test_cases):
+        status_str = "Wrong Answer"
+
+    runtime_ms = max(max_runtime_ms, 12)
+    memory_mb = f"{max(max_memory_kb / 1024.0, 12.0):.1f}"
 
     return DsaCodeExecutionResponse(
-        status="Wrong Answer",
-        passedCount=0,
-        totalCount=len(test_cases),
+        status=status_str,
+        passedCount=batch_res.passed_count,
+        totalCount=batch_res.total_count,
         results=results,
-        stdout="Solution evaluated against active test vectors. Algorithm did not produce expected output.",
-        runtimeMs=42,
-        memoryMb="14.8",
+        stdout=batch_res.execution_message or (f"Executed {len(results)} test cases in isolated {batch_res.sandbox_provider} sandbox."),
+        runtimeMs=runtime_ms,
+        memoryMb=memory_mb,
         time_complexity="O(N)",
         space_complexity="O(1)",
     )

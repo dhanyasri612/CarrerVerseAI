@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from pydantic import ValidationError
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.ai.agents.interview_agent import interview_agent
@@ -1178,33 +1179,40 @@ CATEGORY_COMPETENCY_RULES: Dict[str, Dict[str, List[str]]] = {
     "github": {
         "forbidden": [
             "group anagrams", "two sum", "container with most water", "trapping rain water",
-            "longest substring without repeating"
+            "longest substring without repeating", "coin change", "coins representing coins",
+            "dynamic programming", "dp recurrence", "knapsack", "binary search in rotated",
+            "lowest common ancestor", "monotonic stack", "minstack", "top k frequent",
+            "leetcode", "tell me about a time when you had a conflict"
         ],
         "required_indicators": [
             "repo", "repository", "codebase", "implementation", "architecture", "tradeoff",
-            "module", "file", "design", "component", "service", "project", "dependency"
+            "trade-off", "module", "file", "design", "component", "service", "project",
+            "dependency", "endpoint", "database", "api", "function", "folder", "structure"
         ],
     },
     "project": {
         "forbidden": [
             "group anagrams", "two sum", "container with most water", "trapping rain water",
-            "longest substring without repeating"
+            "longest substring without repeating", "coin change", "dynamic programming",
+            "dp recurrence", "knapsack", "leetcode"
         ],
         "required_indicators": [
-            "project", "architecture", "implementation", "decision", "tradeoff",
-            "system", "service", "module", "stack", "component"
+            "project", "architecture", "implementation", "decision", "tradeoff", "trade-off",
+            "system", "service", "module", "stack", "component", "api", "database"
         ],
     },
     "resume": {
         "forbidden": [
             "write a function to find the two sum", "write a sql query to join",
-            "react hook", "css flexbox", "b-tree index"
+            "react hook", "css flexbox", "b-tree index", "coin change",
+            "coins representing coins", "dynamic programming", "dp recurrence",
+            "group anagrams", "trapping rain water", "sliding window"
         ],
         "required_indicators": [
             "resume", "experience", "project", "role", "skill", "technical",
             "production", "built", "developed", "certification", "company",
             "team", "worked", "stack", "responsibilities", "achievements",
-            "technologies", "implemented"
+            "technologies", "implemented", "decision", "challenge"
         ],
     },
     "hackerrank": {
@@ -1300,7 +1308,9 @@ def calculate_text_similarity(text1: str, text2: str) -> float:
 
 def localize_question_payload(question: InterviewQuestionPayload, language: str) -> InterviewQuestionPayload:
     if not language or language.lower() in ["en", "en-us", "en-in", "english"]:
-        return question
+        q_en = question.model_copy(deep=True)
+        q_en.language = "en"
+        return q_en
 
     lang = language.lower()
     concept = getattr(question, "normalized_concept", "") or ""
@@ -1615,7 +1625,11 @@ def localize_question_payload(question: InterviewQuestionPayload, language: str)
         return q_copy
 
     # Fallback respectful conversational localization if no exact concept match:
-    if lang.startswith("ta"):
+    if lang == "tanglish":
+        topic_disp = q_copy.topic or "technical architecture"
+        q_copy.question = f"Vanakkam! {topic_disp} pathi pesalam:\n{orig_q}\n\nIdhukku unga approach, trade-offs, and complexity-ai explain pannunga."
+        q_copy.question_text = q_copy.question
+    elif lang.startswith("ta"):
         topic_disp = q_copy.topic or "தொழில்நுட்ப கட்டமைப்பு"
         q_copy.question = f"வணக்கம்! {topic_disp} தொடர்பாக:\n{orig_q}\n\nஇந்த சிக்கலுக்கான உங்கள் அணுகுமுறை, trade-offs மற்றும் time/space complexity-ஐ விளக்குங்கள்."
         q_copy.question_text = q_copy.question
@@ -1653,6 +1667,7 @@ def _fallback_next_question(
     competency_phase: Optional[str] = None,
     is_follow_up: bool = False,
     follow_up_reason: Optional[str] = None,
+    probing_concept: Optional[str] = None,
 ) -> InterviewQuestionPayload:
     role = session.target_role or "Software Engineer"
     projects = evidence.get("projects") or []
@@ -1707,31 +1722,40 @@ def _fallback_next_question(
     ev_status = proj_evidence.get("evidence_status", "grounded" if has_real_repos else "ungrounded_limitation")
 
     if is_follow_up:
-        fu_prompt_text = follow_up_reason or "Clarify the edge-case failure modes, concurrency, and trade-offs in your proposed approach."
-        if has_real_repos and gh_name:
-            fu_q_text = f"Following up on your answer for '{gh_name}': {fu_prompt_text}"
+        probe_target = probing_concept or competency_phase or "this design trade-off"
+        mode_lower = (session.interview_mode or "").lower().strip()
+        if mode_lower in ("github", "project") and has_real_repos and gh_name:
+            fu_q_text = f"Following up on '{gh_name}' regarding {probe_target}: how does your implementation handle failure recovery and edge cases here?"
+        elif mode_lower in ("dsa", "coding"):
+            fu_q_text = f"Following up on {probe_target}: how would you optimize the time and space complexity, and what edge cases could break your solution?"
+        elif mode_lower in ("resume",):
+            fu_q_text = f"Following up on your project experience with {probe_target}: what measurable impact or production trade-offs did your approach introduce?"
+        elif mode_lower in ("behavioral", "hr"):
+            fu_q_text = f"Following up on that situation regarding {probe_target}: what specific action did you personally take, and what would you do differently?"
         else:
-            fu_q_text = f"Following up on your previous answer: {fu_prompt_text}"
+            fu_prompt_text = follow_up_reason or f"Clarify the edge-case failure modes, concurrency, and trade-offs around {probe_target}."
+            fu_q_text = f"Following up on {probe_target}: {fu_prompt_text}"
         fu_copy = InterviewQuestionPayload(
-            question_id=f"follow_up_c{core_question_index}",
+            question_id=f"follow_up_c{core_question_index}_{session.question_number}",
             session_id=session.session_id,
             track=session.interview_mode,
             language=session.language,
             question=fu_q_text,
             question_type="technical",
             difficulty="medium",
-            topic=f"Follow-up: {competency_phase or 'Technical Verification'}",
+            topic=f"Follow-up: {probe_target}",
             normalized_concept=f"follow_up:core_{core_question_index}_{session.question_number}",
-            rationale=f"Targeted Socratic follow-up probing gaps or trade-offs in Core Question {core_question_index}.",
-            evidence_source=f"Connected GitHub Repository: {gh_name}" if has_real_repos else "Target Role Standards",
+            rationale=f"Targeted Socratic follow-up probing {probe_target} in Core Question {core_question_index}.",
+            evidence_source=f"Connected GitHub Repository: {gh_name}" if (mode_lower in ("github", "project") and has_real_repos) else "Interview Session Context",
             core_question_index=core_question_index,
             total_core_questions=5,
             is_follow_up=True,
             follow_up_of_core=core_question_index,
+            probing_concept=probe_target,
             competency_phase=competency_phase or COMPETENCY_PHASES[min(core_question_index - 1, 4)],
-            repository_citations=repo_citations[:2],
+            repository_citations=repo_citations[:2] if mode_lower in ("github", "project") else [],
             evidence_status=ev_status,
-            hints=["Address the specific edge cases, failure states, or trade-offs mentioned in the prompt."],
+            hints=[f"Focus specifically on {probe_target} and explain concrete trade-offs."],
         )
         return localize_question_payload(fu_copy, session.language)
 
@@ -2883,7 +2907,7 @@ def _fallback_next_question(
 
     stage_info = None
     # 1. Deterministic Category/Mode Selection (STRICT CATEGORY ISOLATION):
-    # Category selected by candidate takes absolute precedence over generic role fallbacks.
+    # Explicit interview_mode takes absolute precedence over focus_topic substrings!
     if mode_str in ["comprehensive", "all_in_one", "mastery"]:
         stage_info = get_comprehensive_stage_info(transcript, getattr(session, "total_core_questions", 7) or 7, evidence)
         stage_cat = stage_info["category"]
@@ -2893,9 +2917,7 @@ def _fallback_next_question(
             topic_pool = [*dsa_questions]
         elif stage_cat == "database":
             topic_pool = [*db_questions]
-        elif stage_cat == "github":
-            topic_pool = [*project_questions]
-        elif stage_cat == "project":
+        elif stage_cat in ["github", "project"]:
             topic_pool = [*project_questions]
         elif stage_cat == "backend":
             topic_pool = [*backend_questions]
@@ -2903,26 +2925,40 @@ def _fallback_next_question(
             topic_pool = [*behavioral_questions]
         else:
             topic_pool = [*resume_questions, *dsa_questions, *backend_questions, *behavioral_questions]
-    elif mode_str in ["frontend"] or any(k in focus_str for k in ["frontend", "react", "ui", "client"]):
-        topic_pool = [*frontend_questions]
-    elif mode_str in ["backend"] or any(k in focus_str for k in ["backend", "api", "fastapi"]):
-        topic_pool = [*backend_questions]
-    elif mode_str in ["database", "sql"] or any(k in focus_str for k in ["database", "sql", "db", "relational", "query"]):
-        topic_pool = [*db_questions]
-    elif mode_str in ["dsa", "coding"] or any(k in focus_str for k in ["dsa", "algo", "algorithm", "leetcode", "data structure", "problem solving"]):
+    elif mode_str in ["github", "project"]:
+        topic_pool = [*project_questions]
+    elif mode_str in ["dsa", "coding", "leetcode"]:
         topic_pool = [*dsa_questions]
-    elif mode_str in ["system_design"] or any(k in focus_str for k in ["system_design", "distributed", "scalability"]):
-        topic_pool = [*system_design_questions]
-    elif mode_str in ["behavioral"] or any(k in focus_str for k in ["behavioral", "leadership", "star", "conflict"]):
-        topic_pool = [*behavioral_questions]
-    elif mode_str in ["github"] or any(k in focus_str for k in ["github", "codebase", "repo"]):
-        topic_pool = [*project_questions]
-    elif mode_str in ["project"]:
-        topic_pool = [*project_questions]
-    elif mode_str in ["resume"] or any(k in focus_str for k in ["resume", "experience"]):
+    elif mode_str in ["resume"]:
         topic_pool = [*resume_questions]
-    elif mode_str in ["hackerrank"] or any(k in focus_str for k in ["hackerrank"]):
+    elif mode_str in ["behavioral", "hr"]:
+        topic_pool = [*behavioral_questions]
+    elif mode_str in ["frontend"]:
+        topic_pool = [*frontend_questions]
+    elif mode_str in ["backend"]:
+        topic_pool = [*backend_questions]
+    elif mode_str in ["database", "sql"]:
+        topic_pool = [*db_questions]
+    elif mode_str in ["system_design"]:
+        topic_pool = [*system_design_questions]
+    elif mode_str in ["hackerrank"]:
         topic_pool = [*db_questions, *dsa_questions]
+    elif any(k in focus_str for k in ["github", "codebase", "repo"]):
+        topic_pool = [*project_questions]
+    elif any(k in focus_str for k in ["resume", "experience"]):
+        topic_pool = [*resume_questions]
+    elif any(k in focus_str for k in ["dsa", "algo", "algorithm", "leetcode", "data structure", "problem solving"]):
+        topic_pool = [*dsa_questions]
+    elif any(k in focus_str for k in ["behavioral", "leadership", "star", "conflict", "hr"]):
+        topic_pool = [*behavioral_questions]
+    elif any(k in focus_str for k in ["frontend", "react", "ui", "client"]):
+        topic_pool = [*frontend_questions]
+    elif any(k in focus_str for k in ["backend", "api", "fastapi"]):
+        topic_pool = [*backend_questions]
+    elif any(k in focus_str for k in ["database", "sql", "db", "relational", "query"]):
+        topic_pool = [*db_questions]
+    elif any(k in focus_str for k in ["system_design", "distributed", "scalability"]):
+        topic_pool = [*system_design_questions]
     # Otherwise ground strictly by target role:
     elif any(k in role_lower for k in ["architect", "system design", "architecture"]):
         topic_pool = [*system_design_questions, *backend_questions]
@@ -3451,6 +3487,18 @@ def _candidate_context(
                 )
                 InterviewCacheManager.set_candidate_evidence(candidate_id, {"retrieved_context": ctx})
                 return ctx
+            # Even if CandidateProfile row is missing, avoid 9.5s cold SentenceTransformer/Chroma load when db is present
+            u_name = getattr(user, "name", None) or f"Candidate {candidate_id}"
+            ctx = RAGRetrievedContext(
+                candidate_id=candidate_id,
+                query=query,
+                semantic_results=[],
+                graph_context=None,
+                context_text=f"Candidate: {u_name}. Technical interview session.",
+                metadata={"source": "fast_sql_fallback", "status": "optimized"},
+            )
+            InterviewCacheManager.set_candidate_evidence(candidate_id, {"retrieved_context": ctx})
+            return ctx
         except Exception as exc:
             logger.debug("Fast SQL candidate context extraction fallback: %s", exc)
 
@@ -4119,6 +4167,29 @@ def _compact_evidence_for_prompt(evidence: Dict[str, Any]) -> Dict[str, Any]:
     return compacted or evidence
 
 
+def _compact_transcript_for_prompt(transcript: List[Dict[str, Any]], limit: int = 2) -> List[Dict[str, Any]]:
+    """Compress transcript turns to high-signal summaries to prevent HTTP 413/429 prompt bloat."""
+    compacted: List[Dict[str, Any]] = []
+    for entry in (transcript or [])[-limit:]:
+        if not isinstance(entry, dict):
+            continue
+        q_obj = entry.get("question")
+        q_text = q_obj.get("question", "") if isinstance(q_obj, dict) else str(q_obj or "")
+        topic = q_obj.get("topic", "") if isinstance(q_obj, dict) else ""
+        eval_obj = entry.get("evaluation") or {}
+        score = eval_obj.get("score") if isinstance(eval_obj, dict) else None
+        compacted.append(
+            {
+                "q_num": entry.get("question_number"),
+                "topic": str(topic)[:80],
+                "question": str(q_text)[:260],
+                "answer": str(entry.get("answer") or "")[:360],
+                "score": score,
+            }
+        )
+    return compacted
+
+
 def _base_prompt(
     session: InterviewSession,
     context_text: str,
@@ -4139,6 +4210,18 @@ def _base_prompt(
     has_repo = proj_evidence.get("has_repository", False)
     ev_status = proj_evidence.get("evidence_status", "grounded" if has_repo else "ungrounded_limitation")
     compact_evidence = _compact_evidence_for_prompt(evidence)
+    mode_lower = (session.interview_mode or "").lower().strip()
+
+    # Enforce strict category context boundaries in the prompt payload
+    if mode_lower in ("dsa", "coding", "leetcode"):
+        compact_evidence.pop("project_evidence", None)
+        compact_evidence.pop("projects", None)
+    elif mode_lower in ("github", "project"):
+        compact_evidence.pop("leetcode", None)
+        compact_evidence.pop("hackerrank", None)
+    elif mode_lower in ("behavioral", "hr"):
+        compact_evidence.pop("leetcode", None)
+        compact_evidence.pop("hackerrank", None)
 
     return json.dumps(
         {
@@ -4156,14 +4239,14 @@ def _base_prompt(
             "follow_up_depth": follow_up_depth,
             "difficulty_tier": difficulty_tier,
             "evidence_status": ev_status,
-            "repository_name": proj_evidence.get("repository_name"),
-            "repository_language": proj_evidence.get("repository_language"),
-            "repository_citations": proj_evidence.get("repository_citations", [])[:5],
-            "verified_candidate_context": context_text[:2000],
+            "repository_name": proj_evidence.get("repository_name") if mode_lower not in ("dsa", "coding", "behavioral", "hr") else None,
+            "repository_language": proj_evidence.get("repository_language") if mode_lower not in ("dsa", "coding", "behavioral", "hr") else None,
+            "repository_citations": (proj_evidence.get("repository_citations", [])[:4] if mode_lower in ("github", "project", "comprehensive", "all_in_one", "mastery") else []),
+            "verified_candidate_context": (context_text or "")[:900],
             "verified_graph_evidence": compact_evidence,
-            "previous_transcript": transcript[-3:],
-            "recently_asked_in_last_30_days": (recently_asked_in_last_30_days or [])[:15],
-            "excluded_concepts_already_covered": (excluded_concepts or [])[:15],
+            "previous_transcript": _compact_transcript_for_prompt(transcript, limit=2),
+            "recently_asked_in_last_30_days": [str(q)[:100] for q in (recently_asked_in_last_30_days or [])[:8]],
+            "excluded_concepts_already_covered": (excluded_concepts or [])[:12],
         },
         ensure_ascii=False,
     )
@@ -4211,7 +4294,7 @@ def _provider_json(
             sig = inspect.signature(provider.generate_text)
             has_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
             if "preferred_model" in sig.parameters or has_kwargs:
-                repair_kwargs["preferred_model"] = "qwen/qwen3.8-27b"
+                repair_kwargs["preferred_model"] = "openai/gpt-oss-20b"
         except Exception:
             pass
         try:
@@ -4420,7 +4503,8 @@ Provide a structured educational breakdown:
 CRITICAL MULTILINGUAL EVALUATION MANDATE:
 - Check the 'language' property in the user payload JSON ('ta', 'hi', 'te', 'kn', 'ml', 'es', 'fr', 'de', 'en').
 - Formulate all evaluation commentary ('assessment', 'strengths', 'improvements', 'how_to_explain', 'ideal_pitch_script') in the candidate's chosen language:
-  * In Tamil ('ta' / Tanglish): Formulate evaluation verdict, explanations, and model answer in natural, friendly conversational Tamil / Tanglish. Keep technical terms in standard English.
+  * In Tanglish ('tanglish'): Formulate in natural conversational Tamil written strictly in Latin/English characters (NO Tamil Unicode script). Keep technical terms in English.
+  * In Tamil ('ta'): Formulate evaluation verdict, explanations, and model answer in natural, friendly conversational Tamil script. Keep technical terms in standard English.
   * In Hindi ('hi' / Hinglish): Formulate in natural conversational Hindi / Hinglish. Keep technical terms in English.
   * In Malayalam ('ml'): Formulate in natural conversational Malayalam / Manglish with English technical terms.
   * In English ('en'): Formulate in clear professional English.
@@ -4653,6 +4737,7 @@ def get_candidate_question_history(db: Session, current_user: User, days_cooldow
                         mastery_status = "practiced"
 
                     history_items.append({
+                        "question_number": entry.get("question_number"),
                         "question": q_text.strip(),
                         "question_type": q.get("question_type", "technical") if isinstance(q, dict) else "technical",
                         "topic": q.get("topic", "Technical Assessment") if isinstance(q, dict) else "Technical Assessment",
@@ -4661,6 +4746,7 @@ def get_candidate_question_history(db: Session, current_user: User, days_cooldow
                         "interview_mode": s.interview_mode,
                         "session_id": s.session_id,
                         "asked_at": asked_at_dt.isoformat(),
+                        "created_at": asked_at_dt.isoformat(),
                         "days_ago": days_ago,
                         "ready_for_retest": ready_for_retest,
                         "days_until_retest": days_remaining,
@@ -4673,6 +4759,7 @@ def get_candidate_question_history(db: Session, current_user: User, days_cooldow
                         "missing_elements": missing,
                         "answer_snippet": entry.get("answer", "")[:180] if entry.get("answer") else None,
                         "candidate_answer": entry.get("answer", "") or "",
+                        "answer_guidance": entry.get("answer_guidance"),
                         "follow_ups": q.get("follow_ups") if isinstance(q, dict) else [],
                         "constraints": q.get("constraints") if isinstance(q, dict) else [],
                         "examples": q.get("examples") if isinstance(q, dict) else [],
@@ -4785,10 +4872,20 @@ def build_targeted_question_prompt(
     )
 
     lang = (language or "en").lower().strip()
-    if lang == "ta":
-        sections.append("LANGUAGE: Tamil / Tanglish. Speak in natural conversational spoken Tamil / Tanglish. Keep all technical terms in English (SQL, React, Python). Do NOT use ancient book Tamil.")
+    if lang == "tanglish":
+        sections.append(
+            "LANGUAGE: Tanglish (Natural conversational Tamil written strictly in Latin/English letters, NO Tamil Unicode script).\n"
+            "- Example: 'Vanakkam! Indha module-la concurrency handle panna enna locking mechanism use pannirukkeenga?'\n"
+            "- Keep all technical terms in standard English."
+        )
+    elif lang == "ta":
+        sections.append(
+            "LANGUAGE: Tamil / Tanglish (Natural Spoken Tamil).\n"
+            "- Use natural, clear conversational Tamil script with standard English technical terms (API, Database, SQL, React, Index, Cache).\n"
+            "- Do NOT use archaic/literary book Tamil or confusing random half-English sentences."
+        )
     elif lang == "hi":
-        sections.append("LANGUAGE: Hindi / Hinglish. Speak in natural conversational Hinglish as used by tech engineers. Keep technical terms in English.")
+        sections.append("LANGUAGE: Hindi / Hinglish. Speak in natural conversational Hindi with standard English technical terms.")
     elif lang == "ml":
         sections.append("LANGUAGE: Malayalam / Manglish. Speak in natural conversational Malayalam with English technical terms.")
     elif lang == "te":
@@ -4986,6 +5083,7 @@ def _generate_question_with_diversity(
         competency_phase=effective_phase,
         is_follow_up=is_follow_up,
         follow_up_reason=follow_up_reason,
+        probing_concept=probing_concept,
     )
     fallback.session_id = session.session_id
     fallback.track = session.interview_mode
@@ -5124,23 +5222,51 @@ def create_interview_session(db: Session, current_user: User, request: Interview
             if weak_areas:
                 recently_asked = [rq for rq in recently_asked if not any(w.lower() in rq.lower() for w in weak_areas)]
 
-        with InterviewPerformanceTracker(
-            operation_name="generate_first_question",
-            session_id=session.session_id,
-            candidate_id=current_user.id,
-            track=request.interview_mode,
-        ):
-            question = _generate_question_with_diversity(
-                session,
-                [],
-                context.context_text,
-                evidence,
-                recently_asked,
+        seed_q = getattr(request, "seed_question", None)
+        if isinstance(seed_q, dict) and (seed_q.get("question") or seed_q.get("question_text")):
+            q_text = str(seed_q.get("question") or seed_q.get("question_text")).strip()
+            q_cat = str(seed_q.get("category") or request.interview_mode or "technical")
+            q_type = str(seed_q.get("question_type") or ("coding" if q_cat.lower() in {"dsa", "coding"} else q_cat.lower().replace(" ", "_")))
+            q_diff = str(seed_q.get("difficulty") or "medium").lower()
+            question = InterviewQuestionPayload(
+                question=q_text,
+                question_text=q_text,
+                question_id=str(seed_q.get("question_id") or f"qb_{session.session_id[:8]}"),
+                session_id=session.session_id,
+                track=request.interview_mode,
+                question_type=q_type,
+                difficulty=q_diff if q_diff in {"easy", "medium", "hard"} else "medium",
+                topic=str(seed_q.get("topic") or seed_q.get("technology_role") or q_cat),
+                category=q_cat,
+                rationale=str(seed_q.get("evidence_label") or "Selected directly from CareerVerse Question Bank."),
+                evidence_source=str(seed_q.get("personalization_source") or "Question Bank"),
+                language=request.language or "en",
+                constraints=seed_q.get("constraints") or [],
+                examples=seed_q.get("examples") or [],
+                hints=seed_q.get("hints") or [],
+                test_cases=seed_q.get("test_cases") or [],
                 core_question_index=1,
-                competency_phase=COMPETENCY_PHASES[0],
-                is_follow_up=False,
                 total_core_questions=total_core,
+                is_follow_up=False,
             )
+        else:
+            with InterviewPerformanceTracker(
+                operation_name="generate_first_question",
+                session_id=session.session_id,
+                candidate_id=current_user.id,
+                track=request.interview_mode,
+            ):
+                question = _generate_question_with_diversity(
+                    session,
+                    [],
+                    context.context_text,
+                    evidence,
+                    recently_asked,
+                    core_question_index=1,
+                    competency_phase=COMPETENCY_PHASES[0],
+                    is_follow_up=False,
+                    total_core_questions=total_core,
+                )
         question = _attach_technical_citations(question, context)
         question.core_question_index = 1
         question.total_core_questions = total_core
@@ -5151,9 +5277,12 @@ def create_interview_session(db: Session, current_user: User, request: Interview
         if proj_evidence.get("evidence_status"):
             question.evidence_status = proj_evidence["evidence_status"]
 
+        if not question.question_id:
+            question.question_id = f"q_{session.session_id[:8]}_{session.question_number}"
         dumped_q = question.model_dump(mode="json")
         dumped_q["session_mode"] = session_mode
         dumped_q["repository_id"] = request.repository_id
+        dumped_q = _init_canonical_question_dict(dumped_q)
         session.current_question = dumped_q
 
         db.add(session)
@@ -5261,7 +5390,7 @@ def submit_interview_answer(
                     INTENT_SYSTEM_PROMPT,
                     intent_payload,
                     max_completion_tokens=150,
-                    preferred_model="qwen/qwen3.8-27b",
+                    preferred_model="openai/gpt-oss-20b",
                 )
                 classified_intent = raw_intent.get("intent", "technical_answer")
                 requested_topic = raw_intent.get("requested_topic")
@@ -5291,11 +5420,16 @@ def submit_interview_answer(
                 "target_role": session.target_role,
                 "interview_mode": session.interview_mode,
                 "language": session.language,
-                "verified_candidate_context": context_text[:2000],
+                "verified_candidate_context": (context_text or "")[:900],
                 "verified_graph_evidence": compact_evidence,
-                "previous_transcript": transcript[-3:],
-                "latest_question": question.model_dump(),
-                "latest_answer": effective_answer,
+                "previous_transcript": _compact_transcript_for_prompt(transcript, limit=2),
+                "latest_question": {
+                    "question": (question.question or "")[:400],
+                    "topic": question.topic,
+                    "competency_phase": question.competency_phase,
+                    "expected_answer_points": (getattr(question, "expected_answer_points", None) or [])[:4],
+                },
+                "latest_answer": effective_answer[:1800],
                 "classified_intent": classified_intent,
                 "requested_topic": requested_topic,
             },
@@ -5482,7 +5616,15 @@ def submit_interview_answer(
             evaluation=evaluation,
             created_at=datetime.utcnow(),
         )
-        new_transcript = transcript + [entry.model_dump(mode="json")]
+        entry_dict = entry.model_dump(mode="json")
+        # Preserve any viewed answer guidance on the history entry without affecting evaluation
+        active_coaching_map = (session.current_question or {}).get("coaching") if isinstance(session.current_question, dict) else None
+        if isinstance(active_coaching_map, dict):
+            active_lang_key = (session.language or "en").strip().lower()
+            viewed_guidance = active_coaching_map.get(active_lang_key) or active_coaching_map.get("en")
+            if isinstance(viewed_guidance, dict):
+                entry_dict["answer_guidance"] = viewed_guidance
+        new_transcript = transcript + [entry_dict]
         session.transcript = new_transcript
         session.question_number += 1
 
@@ -5549,9 +5691,12 @@ def submit_interview_answer(
             next_question.difficulty_tier = next_proficiency
             if next_is_fu and target_probing_concept:
                 next_question.follow_up_motivation = f"Probing depth on {target_probing_concept}"
+            if not next_question.question_id:
+                next_question.question_id = f"q_{session.session_id[:8]}_{session.question_number}"
             dumped_next = next_question.model_dump(mode="json")
             dumped_next["session_mode"] = sess_mode
             dumped_next["repository_id"] = repo_id
+            dumped_next = _init_canonical_question_dict(dumped_next)
             session.current_question = dumped_next
 
         db.commit()
@@ -5778,6 +5923,7 @@ def end_interview_session(db: Session, current_user: User, session_id: str) -> I
 def generate_cyra_chat_response(
     req: Any,  # CyraChatRequest
     current_user: User,
+    db: Optional[Session] = None,
 ) -> Any:      # CyraChatResponse
     """
     Direct, conversational LLM endpoint for real-time chat with Dr. Cyra Vance
@@ -5793,11 +5939,68 @@ def generate_cyra_chat_response(
     action = req.action_type or "chat"
     lang = (getattr(req, "language", "en") or "en").strip().lower()
 
+    # Grounding Cyra strictly in authoritative persisted sandbox execution evidence (Sprint 2 Phase 3)
+    # SECURITY INVARIANT: Client-supplied coding evidence is NEVER accepted or trusted.
+    # Evidence must come from the authenticated candidate's verified interview session in the database.
+    evidence_clause = ""
+    sess_id = getattr(req, "session_id", None)
+    if sess_id:
+        from app.models.interview_session import InterviewSession
+        _db = db
+        _close_db = False
+        if _db is None:
+            from app.database.session import SessionLocal
+            _db = SessionLocal()
+            _close_db = True
+        try:
+            _sess = _db.query(InterviewSession).filter_by(session_id=sess_id).first()
+            if not _sess:
+                raise HTTPException(status_code=404, detail=f"Interview session '{sess_id}' not found.")
+            if _sess.candidate_id != current_user.id:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Forbidden: You are not authorized to access coding evidence for this interview session.",
+                )
+
+            coding_ev = None
+            if _sess.adaptive_state:
+                _subs = _sess.adaptive_state.get("coding_submissions", [])
+                if _subs:
+                    coding_ev = _subs[-1]
+
+            if coding_ev and isinstance(coding_ev, dict):
+                evidence_clause = (
+                    "\n\nVERIFIED CODE EXECUTION EVIDENCE (JUDGE0 SANDBOX - DATABASE AUTHORITATIVE):\n"
+                    f"- Problem ID: {coding_ev.get('problem_id', 'Active Problem')}\n"
+                    f"- Verified Execution Status: {coding_ev.get('status', 'Submitted')}\n"
+                    f"- Public Tests Passed: {coding_ev.get('public_passed', 0)}\n"
+                    f"- All Hidden Tests Passed: {coding_ev.get('all_hidden_passed', False)}\n"
+                    f"- Estimated Runtime: {coding_ev.get('runtime_ms', 0)}ms\n"
+                    f"- Target Concept: {coding_ev.get('target_concept', 'Data Structures & Algorithms')}\n"
+                    "CRITICAL GROUNDING MANDATE: Ground your response strictly in these verified execution results. "
+                    "Do NOT invent test results or claim the code passed if the status is Wrong Answer, Compilation Error, or TLE. "
+                    "Never reveal hidden test vector inputs or expected outputs!\n"
+                )
+            else:
+                evidence_clause = (
+                    "\n\nCODE EXECUTION STATUS: No verified sandbox execution records exist for this session yet. "
+                    "Candidate has not submitted passing code through the sandbox. Guide them to run or submit their solution in the workbench.\n"
+                )
+        finally:
+            if _close_db:
+                _db.close()
+
     lang_clause = ""
-    if lang.startswith("ta"):
+    if lang == "tanglish":
         lang_clause = (
-            "\n\nCRITICAL MULTILINGUAL MANDATE (TAMIL / TANGLISH):\n"
-            "You MUST reply in natural, friendly conversational Tamil (Tanglish) as spoken by software engineers. "
+            "\n\nCRITICAL MULTILINGUAL MANDATE (TANGLISH):\n"
+            "You MUST reply in natural conversational Tamil written strictly in Latin/English characters (Tanglish). "
+            "Do NOT use Tamil Unicode script. Keep technical terms in standard English."
+        )
+    elif lang.startswith("ta"):
+        lang_clause = (
+            "\n\nCRITICAL MULTILINGUAL MANDATE (TAMIL):\n"
+            "You MUST reply in natural, clear conversational Tamil script. "
             "Keep programming identifiers, API names, code keywords, and technical terms in standard English (e.g. hash map, Big-O, loop, array). "
             "NEVER respond solely in English!"
         )
@@ -5924,6 +6127,7 @@ def generate_cyra_chat_response(
             "2. 📐 The Top-Tier Answer Framework: Outline the structured 4-step framework elite engineers use to solve this. "
             "3. ⚖️ Critical Trade-offs: Contrast optimal time/space complexity with brute force, and discuss scalability or edge cases. "
             "4. ❓ Check-in Question: Ask one engaging question to test the candidate's understanding before they write code."
+            f"{evidence_clause}"
             f"{lang_clause}"
         )
         prompt = f"Candidate wants you to teach them: {curr_q}. Candidate says: {user_msg or 'Please teach me the core concepts and solution framework.'}"
@@ -5935,6 +6139,7 @@ def generate_cyra_chat_response(
             f"Active Interview Question: {curr_q}. "
             "Provide one subtle, intuitive, high-yield hint that points them toward the key mathematical or data-structure invariant, "
             "without giving away the complete solution or code. Do NOT evaluate an answer that was not submitted."
+            f"{evidence_clause}"
             f"{lang_clause}"
         )
         prompt = f"Candidate asks for a pedagogical hint on: {curr_q}. Candidate's current code: {code}"
@@ -5944,6 +6149,7 @@ def generate_cyra_chat_response(
             "The candidate wants to try answering the question again with a revised approach. "
             "Encouragingly welcome their second attempt. Briefly remind them of the core problem objective "
             f"on '{curr_q}', and invite them to share their revised approach or code."
+            f"{evidence_clause}"
             f"{lang_clause}"
         )
         prompt = f"Candidate wants to try again on: '{curr_q}'. Welcome their attempt and invite their revised thoughts."
@@ -5969,6 +6175,7 @@ def generate_cyra_chat_response(
             "2. If they propose an architecture or algorithmic approach, evaluate its latency, scalability, and asymptotic bounds. "
             "3. If they ask about constraints or edge cases, clarify the boundaries and failure modes. "
             "4. Never output canned placeholder responses. Address the candidate's exact question or idea."
+            f"{evidence_clause}"
             f"{lang_clause}"
         )
         prompt = f"Candidate says: {user_msg}"
@@ -6182,6 +6389,129 @@ def generate_cyra_chat_response(
     )
 
 
+TRANSLATION_SYSTEM_PROMPT = """You are a precise technical interview translator.
+Translate the given interview question JSON into the requested target_language.
+Rules:
+1. Preserve exact technical meaning, difficulty, constraints, and intent. Do NOT change the question into a different topic.
+2. Translate ALL prose sentences completely into target_language. Never truncate the question and never leave full English sentences untranslated when target_language is ta, tanglish, or hi.
+3. Keep programming identifiers, framework/tool names, API paths, file paths, code snippets, and Big-O notation in standard English.
+4. Language-specific rules:
+   - "ta" (Tamil): Write natural, clear spoken Tamil in Tamil Unicode script (தமிழ்) with standard English technical terms. Avoid archaic literary Tamil or random untranslated English sentences.
+   - "tanglish" (Tanglish): Write natural conversational Tamil strictly in Latin/English characters (NO Tamil Unicode script!). Translate the ENTIRE question into conversational Tanglish. Example: "Unga repository-la FastAPI endpoints eppadi structure pannirukkeenga?"
+   - "ml" (Malayalam): Write natural, clear spoken Malayalam in Malayalam Unicode script (മലയാളം) with standard English technical terms. Avoid random untranslated English sentences.
+   - "hi" (Hindi): Write natural conversational Hindi in Devanagari script (हिन्दी) with standard English technical terms.
+   - "en" (English): Write clear, natural professional English.
+5. Return ONLY valid JSON with keys:
+   {"question": "...", "topic": "...", "constraints": ["..."], "hints": ["..."], "rationale": "..."}
+"""
+
+
+def _extract_translatable_fields(q_dict: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "language": (q_dict.get("language") or "en").strip().lower(),
+        "question": q_dict.get("question") or q_dict.get("question_text") or "",
+        "topic": q_dict.get("topic") or "",
+        "constraints": list(q_dict.get("constraints") or []),
+        "hints": list(q_dict.get("hints") or []),
+        "rationale": q_dict.get("rationale") or "",
+    }
+
+
+def _init_canonical_question_dict(q_dict: Dict[str, Any]) -> Dict[str, Any]:
+    out = dict(q_dict)
+    lang = (out.get("language") or "en").strip().lower()
+    fields = _extract_translatable_fields(out)
+    if "canonical_question" not in out or not isinstance(out["canonical_question"], dict):
+        out["canonical_question"] = dict(fields)
+    translations = dict(out.get("translations") or {})
+    if lang not in translations:
+        translations[lang] = dict(fields)
+    out["translations"] = translations
+    return out
+
+
+def _has_expected_script(text: str, lang: str) -> bool:
+    if not text:
+        return False
+    if lang == "ta":
+        tamil_chars = len(re.findall(r"[\u0B80-\u0BFF]", text))
+        return tamil_chars >= 12
+    if lang == "ml":
+        ml_chars = len(re.findall(r"[\u0D00-\u0D7F]", text))
+        return ml_chars >= 12
+    if lang == "hi":
+        hindi_chars = len(re.findall(r"[\u0900-\u097F]", text))
+        return hindi_chars >= 12
+    if lang == "tanglish":
+        return not bool(re.search(r"[\u0B80-\u0BFF]", text))
+    return True
+
+
+def _is_complete_translation(translated_q: str, canonical_q: str, target_lang: str) -> bool:
+    if not translated_q or not _has_expected_script(translated_q, target_lang):
+        return False
+    min_len = max(25, int(len(canonical_q or "") * 0.45))
+    return len(translated_q.strip()) >= min_len
+
+
+def _translate_question_dict(canonical: Dict[str, Any], q_dict: Dict[str, Any], target_lang: str) -> Dict[str, Any]:
+    """
+    Translates canonical question fields into target_lang using LLM with bounded retry,
+    falling back to deterministic localization ONLY if LLM is unavailable or returns wrong script.
+    """
+    canonical_q = str(canonical.get("question") or "")
+    payload = json.dumps(
+        {
+            "target_language": target_lang,
+            "source_language": canonical.get("language", "en"),
+            "question": canonical_q,
+            "topic": canonical.get("topic", ""),
+            "constraints": canonical.get("constraints", []),
+            "hints": canonical.get("hints", []),
+            "rationale": canonical.get("rationale", ""),
+        },
+        ensure_ascii=False,
+    )
+    for attempt in range(2):
+        try:
+            raw = _provider_json(
+                TRANSLATION_SYSTEM_PROMPT,
+                payload,
+                max_completion_tokens=1200,
+            )
+            translated_q = str(raw.get("question") or "").strip()
+            if _is_complete_translation(translated_q, canonical_q, target_lang):
+                return {
+                    "language": target_lang,
+                    "question": translated_q,
+                    "topic": str(raw.get("topic") or canonical.get("topic") or ""),
+                    "constraints": list(raw.get("constraints") if isinstance(raw.get("constraints"), list) else canonical.get("constraints", [])),
+                    "hints": list(raw.get("hints") if isinstance(raw.get("hints"), list) else canonical.get("hints", [])),
+                    "rationale": str(raw.get("rationale") or canonical.get("rationale") or ""),
+                }
+            logger.warning(
+                "LLM translation attempt %d to '%s' was incomplete (len=%d vs canonical=%d); retrying",
+                attempt + 1,
+                target_lang,
+                len(translated_q),
+                len(canonical_q),
+            )
+        except Exception as exc:
+            logger.warning("LLM translation attempt %d to '%s' failed (%s)", attempt + 1, target_lang, exc)
+
+    # Fallback: deterministic localization on canonical payload (preserves question identity)
+    base_payload = InterviewQuestionPayload.model_validate({**q_dict, **canonical})
+    localized = localize_question_payload(base_payload, target_lang)
+    return {
+        "language": target_lang,
+        "question": localized.question,
+        "topic": localized.topic,
+        "constraints": list(localized.constraints or []),
+        "hints": list(localized.hints or []),
+        "rationale": localized.rationale or "",
+    }
+
+
 def update_session_language(
     db: Session,
     current_user: User,
@@ -6190,8 +6520,8 @@ def update_session_language(
 ) -> InterviewSessionResponse:
     """
     Dynamically update active interview session language mid-interview.
-    Updates the session entity, localizes the active question immediately,
-    and returns the updated session payload without disturbing prior transcript history.
+    Translates the CURRENT question into new_language (using cached translations by question_id + lang
+    when available), preserves exact question identity, and persists both canonical and translated variants.
     """
     session = _get_owned_session(db, current_user, session_id)
     lang = (new_language or "en").strip().lower()
@@ -6200,12 +6530,279 @@ def update_session_language(
     session.language = lang
 
     if session.current_question and isinstance(session.current_question, dict):
-        q_payload = InterviewQuestionPayload.model_validate(session.current_question)
-        localized = localize_question_payload(q_payload, lang)
-        session.current_question = localized.model_dump(mode="json")
+        q_dict = _init_canonical_question_dict(session.current_question)
+        if not q_dict.get("question_id"):
+            q_dict["question_id"] = f"q_{session.session_id[:8]}_{session.question_number}"
+
+        canonical = dict(q_dict["canonical_question"])
+        translations = dict(q_dict.get("translations") or {})
+
+        if lang in translations and isinstance(translations[lang], dict) and translations[lang].get("question"):
+            translated_fields = translations[lang]
+        else:
+            translated_fields = _translate_question_dict(canonical, q_dict, lang)
+            translations[lang] = translated_fields
+
+        q_dict["translations"] = translations
+        q_dict["language"] = lang
+        q_dict["question"] = translated_fields["question"]
+        q_dict["question_text"] = translated_fields["question"]
+        if translated_fields.get("topic"):
+            q_dict["topic"] = translated_fields["topic"]
+        if translated_fields.get("constraints") is not None:
+            q_dict["constraints"] = translated_fields["constraints"]
+        if translated_fields.get("hints") is not None:
+            q_dict["hints"] = translated_fields["hints"]
+        if translated_fields.get("rationale"):
+            q_dict["rationale"] = translated_fields["rationale"]
+
+        session.current_question = q_dict
 
     db.commit()
     db.refresh(session)
     return _to_response(session)
+
+
+COACHING_SYSTEM_PROMPT = """You are an elite personal technical interview coach at CareerVerse AI.
+Given an active interview question, its category, target_language, and verified candidate context/evidence,
+generate structured, practical coaching on HOW the candidate should answer this exact question.
+
+Strict Rules:
+1. NEVER invent or fabricate repository files, commits, metrics, skills, code, or resume stories.
+   If verified candidate context lacks specific details for this question, explicitly state that in `candidate_evidence`, set `has_grounded_evidence` to false, and provide general conceptual guidance.
+2. Category-specific structure:
+   - "github": Evaluate architecture/modularity, reference relevant repo/files from verified context, implementation details, suggested structure, technical concepts, follow-ups, and grounded sample answer.
+   - "dsa": Explain what the problem asks, relevant data structure/algorithm, brute-force vs optimal approach, step-by-step strategy, edge cases, Big-O time/space complexity. In `sample_answer`, provide a clear conceptual walkthrough WITHOUT full ready-to-paste code unless `include_code_solution` is true.
+   - "resume": Identify relevant resume experience/project, what the interviewer wants to understand, personal contribution framing ("I" vs "we"), measurable impact guidance without inventing numbers.
+   - "behavioral": Use the STAR framework (Situation, Task, Action, Result) grounded in real candidate experience if available.
+   - "system_design": Cover requirement clarification (functional/non-functional), core components, architecture & data flow, scalability, and trade-offs.
+   - "technical": Cover definition, core working principle, key concepts, practical example, advantages & limitations.
+3. Language rules for target_language:
+   - "ta": Natural spoken Tamil in Tamil Unicode script (தமிழ்) with English technical terms/identifiers.
+   - "tanglish": Natural conversational Tamil in Latin/English characters ONLY (NO Tamil script).
+   - "hi": Natural conversational Hindi in Devanagari script (हिन्दी) with English technical terms.
+   - "ml": Natural spoken Malayalam in Malayalam Unicode script (മലയാളം) with English technical terms.
+   - "en": Clear, concise professional English.
+   Never mix multiple translations in one response.
+4. Return ONLY valid JSON with exact keys:
+{
+  "interviewer_expects": "...",
+  "answer_structure": ["Step 1...", "Step 2..."],
+  "key_points": ["Point 1...", "Point 2..."],
+  "candidate_evidence": "...",
+  "has_grounded_evidence": true,
+  "common_mistakes": ["Mistake 1...", "Mistake 2..."],
+  "potential_followups": ["Follow-up 1...", "Follow-up 2..."],
+  "technical_concepts": ["Concept 1", "Concept 2"],
+  "sample_answer": "..."
+}
+"""
+
+
+def _classify_coaching_category(session: InterviewSession, q_dict: Dict[str, Any]) -> str:
+    mode = (session.interview_mode or "").strip().lower()
+    q_type = (q_dict.get("question_type") or "").strip().lower()
+    topic = (q_dict.get("topic") or "").strip().lower()
+    if mode in ("dsa", "hackerrank") or q_type in ("dsa", "coding") or "algorithm" in topic:
+        return "dsa"
+    if mode in ("github", "project") or "repo" in topic or "codebase" in topic:
+        return "github"
+    if mode == "resume" or q_type == "resume":
+        return "resume"
+    if mode == "behavioral" or q_type in ("behavioral", "hr") or "star" in topic:
+        return "behavioral"
+    if mode == "system_design" or q_type in ("system_design", "design", "architecture"):
+        return "system_design"
+    return "technical"
+
+
+def _fallback_answer_coaching(
+    category: str,
+    q_dict: Dict[str, Any],
+    lang: str,
+    context_text: str,
+) -> Dict[str, Any]:
+    topic = q_dict.get("topic") or "the core engineering concept"
+    evidence_line = (
+        f"Reference your verified profile context: {context_text[:240].strip()}..."
+        if context_text and len(context_text.strip()) > 30
+        else "General Conceptual Guidance: no specific repository or resume artifact was matched for this prompt."
+    )
+    has_ev = bool(context_text and len(context_text.strip()) > 30)
+
+    if category == "behavioral":
+        structure = [
+            "Situation: Briefly set the engineering context and constraints.",
+            "Task: Clarify your specific ownership and target outcome.",
+            "Action: Detail the technical decisions and steps YOU personally took.",
+            "Result: Share observable outcomes and what you learned.",
+        ]
+    elif category == "dsa":
+        structure = [
+            "Clarify input constraints, edge cases, and expected return format.",
+            "State the brute-force baseline and its time/space complexity.",
+            "Identify the optimal data structure or invariant (e.g., hash map, two pointers, DP).",
+            "Walk through a dry run on a small example and state final Big-O complexity.",
+        ]
+    elif category == "system_design":
+        structure = [
+            "Clarify functional and non-functional requirements (latency, throughput, consistency).",
+            "Sketch the core components and end-to-end data flow.",
+            "Discuss scaling bottlenecks, caching/partitioning, and failure recovery.",
+            "Summarize explicit architectural trade-offs.",
+        ]
+    elif category == "github":
+        structure = [
+            "Identify the relevant module, router, or service boundary in your codebase.",
+            "Explain how data flows across layers and why those boundaries exist.",
+            "Highlight error handling, validation, or concurrency safeguards.",
+            "Discuss maintainability and scalability trade-offs.",
+        ]
+    elif category == "resume":
+        structure = [
+            "Name the specific project or role from your resume.",
+            "Explain the technical problem and your personal architectural ownership.",
+            "Detail the implementation choices and trade-offs you made.",
+            "Conclude with verified impact or lessons learned without inventing metrics.",
+        ]
+    else:
+        structure = [
+            f"Define {topic} concisely in one or two sentences.",
+            "Explain the core working mechanism and key invariants.",
+            "Give one concrete practical engineering example.",
+            "Discuss advantages, limitations, and production trade-offs.",
+        ]
+
+    return {
+        "interviewer_expects": f"Clear, structured reasoning on {topic} with concrete engineering trade-offs.",
+        "answer_structure": structure,
+        "key_points": [
+            f"Address {topic} directly before branching into edge cases.",
+            "Explain why your chosen approach fits the constraints.",
+            "Mention failure modes, edge cases, or operational trade-offs.",
+        ],
+        "candidate_evidence": evidence_line,
+        "has_grounded_evidence": has_ev,
+        "common_mistakes": [
+            "Jumping into implementation details without stating constraints or context.",
+            "Describing team work vaguely ('we') instead of your specific technical ownership.",
+        ],
+        "potential_followups": [
+            f"What are the main failure modes or bottlenecks in {topic}?",
+            "How would you test or monitor this in production?",
+        ],
+        "technical_concepts": [topic],
+        "sample_answer": (
+            f"Start by framing {topic} around the core requirements, walk through your design step-by-step, "
+            f"and close with explicit complexity or operational trade-offs."
+        ),
+        "language": lang,
+        "category": category,
+    }
+
+
+def get_answer_coaching(
+    db: Session,
+    current_user: User,
+    session_id: str,
+    requested_language: Optional[str] = None,
+    include_code_solution: bool = False,
+) -> Dict[str, Any]:
+    """
+    Generate or return cached structured answer coaching ('How should I answer?')
+    for the active interview question. Strictly isolated from answer evaluation.
+    """
+    session = _get_owned_session(db, current_user, session_id)
+    if not session.current_question or not isinstance(session.current_question, dict):
+        raise HTTPException(status_code=400, detail="No active question in this interview session.")
+
+    lang = (requested_language or session.language or "en").strip().lower()
+    if lang not in SUPPORTED_LANGUAGES:
+        lang = "en"
+
+    q_dict = dict(session.current_question)
+    q_id = q_dict.get("question_id") or f"q_{session.session_id[:8]}_{session.question_number}"
+    q_dict["question_id"] = q_id
+    category = _classify_coaching_category(session, q_dict)
+
+    coaching_cache = dict(q_dict.get("coaching") or {})
+    if lang in coaching_cache and isinstance(coaching_cache[lang], dict) and not include_code_solution:
+        return {**coaching_cache[lang], "question_id": q_id, "category": category, "language": lang, "cached": True}
+
+    cached_data = InterviewCacheManager.get_session_context(session.session_id) or _SESSION_EVIDENCE_CACHE.get(session.session_id)
+    if cached_data and cached_data.get("context"):
+        context_text = cached_data.get("context_text") or getattr(cached_data["context"], "context_text", "") or ""
+        evidence = cached_data.get("evidence") or {}
+    else:
+        context = _candidate_context(
+            current_user.id,
+            f"Answer coaching for {session.target_role or 'the candidate'}",
+            db=db,
+            user=current_user,
+        )
+        context_text = context.context_text or ""
+        try:
+            evidence = _graph_evidence(current_user.id, db=db, current_user=current_user)
+        except TypeError:
+            evidence = _graph_evidence(current_user.id)
+    compact_evidence = _compact_evidence_for_prompt(evidence)
+    q_text = q_dict.get("question") or q_dict.get("question_text") or ""
+
+    payload = json.dumps(
+        {
+            "question_id": q_id,
+            "category": category,
+            "target_language": lang,
+            "target_role": session.target_role,
+            "question": q_text,
+            "topic": q_dict.get("topic", ""),
+            "constraints": q_dict.get("constraints", []),
+            "include_code_solution": bool(include_code_solution),
+            "verified_candidate_context": context_text[:1200],
+            "verified_graph_evidence": compact_evidence,
+        },
+        ensure_ascii=False,
+    )
+
+    result: Optional[Dict[str, Any]] = None
+    try:
+        raw = _provider_json(
+            COACHING_SYSTEM_PROMPT,
+            payload,
+            max_completion_tokens=1500,
+        )
+        if isinstance(raw, dict) and raw.get("interviewer_expects") and isinstance(raw.get("answer_structure"), list):
+            sample_ans = str(raw.get("sample_answer") or "").strip()
+            if not sample_ans:
+                sample_ans = (
+                    f"Frame your response around {q_dict.get('topic') or 'the core architecture'}, "
+                    f"walk through each step in the suggested structure above, and conclude with trade-offs."
+                )
+            result = {
+                "interviewer_expects": str(raw.get("interviewer_expects") or ""),
+                "answer_structure": [str(x) for x in (raw.get("answer_structure") or []) if x][:8],
+                "key_points": [str(x) for x in (raw.get("key_points") or []) if x][:8],
+                "candidate_evidence": str(raw.get("candidate_evidence") or ""),
+                "has_grounded_evidence": bool(raw.get("has_grounded_evidence", False)),
+                "common_mistakes": [str(x) for x in (raw.get("common_mistakes") or []) if x][:6],
+                "potential_followups": [str(x) for x in (raw.get("potential_followups") or []) if x][:5],
+                "technical_concepts": [str(x) for x in (raw.get("technical_concepts") or []) if x][:6],
+                "sample_answer": sample_ans,
+                "language": lang,
+                "category": category,
+            }
+    except Exception as exc:
+        logger.warning("Answer coaching LLM call failed (%s); using deterministic fallback", exc)
+
+    if not result:
+        result = _fallback_answer_coaching(category, q_dict, lang, context_text)
+
+    coaching_cache[lang] = result
+    q_dict["coaching"] = coaching_cache
+    session.current_question = q_dict
+    db.commit()
+
+    return {**result, "question_id": q_id, "category": category, "language": lang, "cached": False}
+
 
 

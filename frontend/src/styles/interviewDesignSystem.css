@@ -1,0 +1,161 @@
+/**
+ * CareerVerse AI — Unified Two-Mode Interview & App Design System
+ * Adapts seamlessly between Light Mode and Dark Mode via --cv-* tokens.
+ */
+
+:root,
+.cv-forest-studio,
+[data-studio="live"],
+.qb-page {
+  --iv-bg: var(--cv-bg, #F8FAFC);
+  --iv-bg-subtle: var(--cv-bg-subtle, #F1F5F9);
+  --iv-surface: var(--cv-surface, #FFFFFF);
+  --iv-surface-raised: var(--cv-surface-raised, #FFFFFF);
+  --iv-surface-active: var(--cv-surface-active, #E2E8F0);
+
+  --iv-text: var(--cv-text, #0F172A);
+  --iv-text-secondary: var(--cv-text-muted, #475569);
+  --iv-text-muted: var(--cv-text-faint, #64748B);
+  --iv-text-inverse: var(--cv-text-inverse, #FFFFFF);
+
+  --iv-accent: var(--cv-accent, #0D9488);
+  --iv-accent-hover: var(--cv-accent-hover, #0F766E);
+  --iv-accent-soft: var(--cv-accent-soft, rgba(13, 148, 136, 0.10));
+  --iv-accent-border: var(--cv-accent-border, rgba(13, 148, 136, 0.28));
+
+  --iv-success: var(--cv-success, #059669);
+  --iv-success-soft: var(--cv-success-soft, #ECFDF5);
+  --iv-warning: var(--cv-warning, #D97706);
+  --iv-warning-soft: var(--cv-warning-soft, #FFFBEB);
+  --iv-danger: var(--cv-danger, #DC2626);
+  --iv-danger-soft: var(--cv-danger-soft, #FEF2F2);
+
+  --iv-border: var(--cv-border, #E2E8F0);
+  --iv-border-subtle: var(--cv-border-subtle, #F1F5F9);
+  --iv-border-strong: var(--cv-border-strong, #CBD5E1);
+
+  --iv-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --iv-font-mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --iv-space-1: 4px;
+  --iv-space-2: 8px;
+  --iv-space-3: 12px;
+  --iv-space-4: 16px;
+  --iv-space-5: 20px;
+  --iv-space-6: 24px;
+  --iv-space-8: 32px;
+
+  --iv-radius-sm: 6px;
+  --iv-radius-md: 10px;
+  --iv-radius-lg: 14px;
+  --iv-radius-full: 9999px;
+
+  --iv-shadow-sm: var(--cv-shadow-sm, 0 1px 2px rgba(15, 23, 42, 0.05));
+  --iv-shadow-md: var(--cv-shadow-md, 0 4px 12px rgba(15, 23, 42, 0.08));
+}
+
+/* ── SHARED BUTTON & PANEL PRIMITIVES ───────────────────────────────────── */
+.cv-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 9px 18px;
+  border-radius: var(--iv-radius-sm);
+  border: 1px solid var(--iv-accent);
+  background: var(--iv-accent);
+  color: var(--iv-text-inverse);
+  font-family: var(--iv-font-sans);
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
+}
+
+.cv-btn-primary:hover:not(:disabled) {
+  background: var(--iv-accent-hover);
+}
+
+.cv-btn-primary:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.cv-btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.cv-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border-radius: var(--iv-radius-sm);
+  border: 1px solid var(--iv-border-strong);
+  background: var(--iv-bg-subtle);
+  color: var(--iv-text);
+  font-family: var(--iv-font-sans);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.cv-btn-secondary:hover:not(:disabled) {
+  background: var(--iv-surface-raised);
+  border-color: var(--iv-accent-border);
+}
+
+.cv-btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: var(--iv-radius-sm);
+  border: 1px solid rgba(239, 68, 68, 0.32);
+  background: var(--iv-danger-soft);
+  color: var(--iv-danger);
+  font-family: var(--iv-font-sans);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.cv-btn-danger:hover:not(:disabled) {
+  opacity: 0.88;
+}
+
+.cv-panel {
+  background: var(--iv-surface);
+  border: 1px solid var(--iv-border);
+  border-radius: var(--iv-radius-md);
+}
+
+.cv-panel-inset {
+  background: var(--iv-bg-subtle);
+  border: 1px solid var(--iv-border-subtle);
+  border-radius: var(--iv-radius-sm);
+}
+
+.cv-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--iv-radius-sm);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: var(--iv-bg-subtle);
+  border: 1px solid var(--iv-border);
+  color: var(--iv-text-secondary);
+}
+
+.cv-tag-accent {
+  background: var(--iv-accent-soft);
+  border-color: var(--iv-accent-border);
+  color: var(--iv-accent);
+}

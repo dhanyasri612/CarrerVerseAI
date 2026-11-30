@@ -308,3 +308,113 @@ export function getActivityMetrics() {
     };
   }
 }
+
+/**
+ * Normalizes an activity type into one of the 4 dashboard categories:
+ * 'dsa' | 'interview' | 'learning' | 'project'
+ */
+export function normalizeActivityCategory(type = "") {
+  const t = String(type).toLowerCase();
+  if (t.includes("dsa") || t.includes("coding") || t.includes("leetcode") || t.includes("hackerrank")) return "dsa";
+  if (t.includes("interview")) return "interview";
+  if (t.includes("project") || t.includes("github") || t.includes("repo")) return "project";
+  return "learning"; // 'teaching' | 'roadmap' | 'skill' | 'cert' | 'learning'
+}
+
+/**
+ * Builds a full-year 52/53-week heatmap, category counts, and streak stats
+ * from real stored activities + real backend activity records.
+ */
+export function getYearlyActivityData(targetYear = new Date().getFullYear(), filter = "all", extraActivities = []) {
+  const stored = getStoredActivities();
+  const seenKeys = new Set();
+  const merged = [];
+
+  for (const act of [...extraActivities, ...stored]) {
+    if (!act || !act.date) continue;
+    const key = act.id ? String(act.id) : `${act.date}_${act.type}_${act.title}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    merged.push({
+      ...act,
+      category: normalizeActivityCategory(act.type),
+    });
+  }
+
+  const yearPrefix = `${targetYear}-`;
+  const yearAll = merged.filter((a) => String(a.date).startsWith(yearPrefix));
+
+  const countsByCategory = {
+    dsa: yearAll.filter((a) => a.category === "dsa").length,
+    interview: yearAll.filter((a) => a.category === "interview").length,
+    learning: yearAll.filter((a) => a.category === "learning").length,
+    project: yearAll.filter((a) => a.category === "project").length,
+  };
+
+  const filtered =
+    filter === "all" ? yearAll : yearAll.filter((a) => a.category === filter);
+
+  const countByDate = new Map();
+  for (const act of filtered) {
+    countByDate.set(act.date, (countByDate.get(act.date) || 0) + 1);
+  }
+
+  // Build Sunday-aligned 53-week grid covering Jan 1 .. Dec 31 of targetYear
+  const jan1 = new Date(targetYear, 0, 1);
+  const dec31 = new Date(targetYear, 11, 31);
+  const startGrid = new Date(jan1);
+  startGrid.setDate(jan1.getDate() - jan1.getDay());
+
+  const weeks = [];
+  const monthLabels = [];
+  let cursor = new Date(startGrid);
+  let lastLabeledMonth = -1;
+  let weekIdx = 0;
+
+  while (cursor <= dec31 || cursor.getDay() !== 0) {
+    if (cursor > dec31 && cursor.getDay() === 0) break;
+    const weekDays = [];
+    for (let d = 0; d < 7; d++) {
+      const inYear = cursor.getFullYear() === targetYear;
+      const dateStr = getLocalDateString(cursor);
+      const count = inYear ? countByDate.get(dateStr) || 0 : 0;
+      let level = 0;
+      if (count >= 5) level = 3;
+      else if (count >= 3) level = 2;
+      else if (count >= 1) level = 1;
+
+      if (inYear && cursor.getDate() <= 7 && cursor.getMonth() !== lastLabeledMonth) {
+        lastLabeledMonth = cursor.getMonth();
+        monthLabels.push({
+          weekIdx,
+          label: cursor.toLocaleDateString("en-US", { month: "short" }),
+        });
+      }
+
+      weekDays.push({
+        date: dateStr,
+        inYear,
+        count,
+        level,
+      });
+      cursor.setDate(cursor.getDate() + 1);
+    }
+    weeks.push(weekDays);
+    weekIdx += 1;
+  }
+
+  const streaks = computeGlobalStreaks(filtered);
+
+  return {
+    year: targetYear,
+    filter,
+    totalActivities: filtered.length,
+    countsByCategory,
+    weeks,
+    monthLabels,
+    currentStreak: streaks.currentStreak,
+    longestStreak: streaks.maxStreak,
+    totalActiveDays: streaks.totalActiveDays,
+    recentActivities: merged.sort((a, b) => new Date(b.timestamp || b.date) - new Date(a.timestamp || a.date)),
+  };
+}

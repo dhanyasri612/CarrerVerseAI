@@ -1,6 +1,6 @@
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.ai.errors import (
@@ -159,6 +159,7 @@ from app.services.conversational_interview_service import (
     get_interview_session,
     submit_interview_answer,
     update_session_language,
+    get_answer_coaching,
 )
 from app.schemas.proctoring import (
     ProctoringEventCreateRequest,
@@ -253,6 +254,8 @@ def grounded_rag_answer(
         raise _handle_ai_error(exc) from exc
 
 
+
+
 @router.post(
     "/career/recommend",
     response_model=CareerIntelligenceResponse,
@@ -296,6 +299,8 @@ def career_recommend(
         raise _handle_ai_error(exc) from exc
 
 
+
+
 @router.post(
     "/career/skill-gap",
     response_model=SkillGapResponse,
@@ -322,10 +327,12 @@ def career_recommend(
 )
 def career_skill_gap(
     request: CareerSkillGapRequest,
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> SkillGapResponse:
     """
     Returns a structured skill-gap analysis for the authenticated user vs the target role.
+    Falls back gracefully to deterministic/cached Skill Intelligence if Groq is rate-limited.
     """
     if not current_user.id or current_user.id <= 0:
         raise HTTPException(status_code=404, detail="Candidate profile not found.")
@@ -338,8 +345,741 @@ def career_skill_gap(
         )
     except HTTPException:
         raise
+    except AIProviderRateLimitError:
+        from app.services.skill_intelligence_service import get_skill_intelligence
+        intel = get_skill_intelligence(db=db, user_id=current_user.id, target_role=request.target_role, refresh=False)
+        return SkillGapResponse(
+            candidate_id=current_user.id,
+            target_role=intel.get("target_role") or request.target_role,
+            query=request.query or f"Skill gap analysis for {request.target_role}",
+            strengths=[s["name"] for s in intel.get("matched_skills", [])],
+            skill_gaps=[],
+            summary=f"{intel.get('summary', '')} (Showing cached/deterministic analysis while AI refresh is temporarily rate-limited.)",
+            improvement_areas=[s.get("name", "") for s in intel.get("missing_skills", [])[:5]],
+            matched_skills=intel.get("matched_skills", []),
+            missing_skills=intel.get("missing_skills", []),
+            partial_skills=intel.get("partial_skills", []),
+            readiness_score=intel.get("readiness_score", 0.0),
+            model_name="deterministic_cache_fallback",
+            status="rate_limited_fallback",
+            errors=["Groq TPM rate limit reached; returned cached evidence-based analysis."],
+        )
     except Exception as exc:
         raise _handle_ai_error(exc) from exc
+
+
+@router.get(
+    "/skill-intelligence",
+    status_code=status.HTTP_200_OK,
+    summary="Evidence-Based Skill Intelligence (Cache-First, Single-Flight)",
+)
+def get_skill_intelligence_endpoint(
+    target_role: Optional[str] = "Full Stack Developer",
+    refresh: bool = False,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.skill_intelligence_service import get_skill_intelligence
+    return get_skill_intelligence(
+        db=db,
+        user_id=current_user.id,
+        target_role=target_role,
+        refresh=refresh,
+    )
+
+
+@router.post(
+    "/skill-intelligence/refresh",
+    status_code=status.HTTP_200_OK,
+    summary="Explicitly Refresh Evidence-Based Skill Intelligence",
+)
+def refresh_skill_intelligence_endpoint(
+    target_role: Optional[str] = "Full Stack Developer",
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.skill_intelligence_service import get_skill_intelligence
+    return get_skill_intelligence(
+        db=db,
+        user_id=current_user.id,
+        target_role=target_role,
+        refresh=True,
+    )
+
+
+class AddSkillRequest(BaseModel):
+    skill_name: str
+    target_role: Optional[str] = "Full Stack Developer"
+
+
+@router.post(
+    "/skill-intelligence/add-skill",
+    status_code=status.HTTP_200_OK,
+    summary="Add a skill to candidate profile and refresh Skill Intelligence",
+)
+def add_skill_to_profile_endpoint(
+    request: AddSkillRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.models.candidate_profile import CandidateProfile
+    from app.services.skill_intelligence_service import canonicalize_skill_name, get_skill_intelligence, _norm_key
+
+    clean_name = canonicalize_skill_name(str(request.skill_name or "").strip())
+    if not clean_name:
+        raise HTTPException(status_code=400, detail="skill_name is required")
+
+    profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == current_user.id).first()
+    if not profile:
+        profile = CandidateProfile(user_id=current_user.id, skills=[clean_name])
+        db.add(profile)
+    else:
+        existing = list(profile.skills or [])
+        existing_norms = {_norm_key(str(s)) for s in existing}
+        if _norm_key(clean_name) not in existing_norms:
+            existing.append(clean_name)
+            profile.skills = existing
+    db.commit()
+
+    return get_skill_intelligence(
+        db=db,
+        user_id=current_user.id,
+        target_role=request.target_role,
+        refresh=True,
+    )
+
+
+@router.get(
+    "/skill-intelligence/discover-roles",
+    status_code=status.HTTP_200_OK,
+    summary="Discover suitable career roles from complete candidate profile evidence",
+)
+def discover_roles_endpoint(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.skill_intelligence_service import get_career_role_discovery
+    return get_career_role_discovery(db=db, user_id=current_user.id)
+
+
+class SkillChecklistToggleRequest(BaseModel):
+    category: str = "Programming Languages"
+    skill: str
+    step_id: str
+    item_id: str
+    target_role: Optional[str] = None
+
+
+class SkillStepCompleteRequest(BaseModel):
+    category: str = "Programming Languages"
+    skill: str
+    step_id: str
+    target_role: Optional[str] = None
+
+
+@router.get(
+    "/skill-roadmap/catalog",
+    status_code=status.HTTP_200_OK,
+    summary="Get categories and skills for the interactive Learning Roadmap",
+)
+def get_skill_roadmap_catalog_endpoint(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.skill_roadmap_workspace_service import get_skill_roadmap_catalog
+    return get_skill_roadmap_catalog(db=db, user_id=current_user.id)
+
+
+@router.get(
+    "/skill-roadmap",
+    status_code=status.HTTP_200_OK,
+    summary="Get personalized step-by-step Learning Roadmap workspace for a category and skill",
+)
+def get_skill_roadmap_endpoint(
+    category: str = "Programming Languages",
+    skill: str = "Java",
+    target_role: Optional[str] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.skill_roadmap_workspace_service import get_skill_roadmap_workspace
+    return get_skill_roadmap_workspace(
+        db=db,
+        user_id=current_user.id,
+        category=category,
+        skill=skill,
+        target_role=target_role,
+    )
+
+
+@router.post(
+    "/skill-roadmap/checklist",
+    status_code=status.HTTP_200_OK,
+    summary="Toggle a step checklist item in the Learning Roadmap",
+)
+def toggle_skill_roadmap_checklist_endpoint(
+    request: SkillChecklistToggleRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.skill_roadmap_workspace_service import toggle_skill_roadmap_checklist
+    return toggle_skill_roadmap_checklist(
+        db=db,
+        user_id=current_user.id,
+        category=request.category,
+        skill=request.skill,
+        step_id=request.step_id,
+        item_id=request.item_id,
+        target_role=request.target_role,
+    )
+
+
+@router.post(
+    "/skill-roadmap/complete-step",
+    status_code=status.HTTP_200_OK,
+    summary="Explicitly mark a Learning Roadmap step as completed",
+)
+def complete_skill_roadmap_step_endpoint(
+    request: SkillStepCompleteRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.skill_roadmap_workspace_service import complete_skill_roadmap_step
+    return complete_skill_roadmap_step(
+        db=db,
+        user_id=current_user.id,
+        category=request.category,
+        skill=request.skill,
+        step_id=request.step_id,
+        target_role=request.target_role,
+    )
+
+
+class ResumeTeachingProgressRequest(BaseModel):
+    skill: str
+    page_number: int = 1
+    mark_page_completed: bool = False
+    exercise_id: Optional[str] = None
+    exercise_correct: Optional[bool] = None
+    mark_skill_completed: bool = False
+
+
+@router.get(
+    "/teaching/resume-workspace",
+    status_code=status.HTTP_200_OK,
+    summary="Get resume-extracted skills and teaching progress for Teaching Room",
+)
+def get_resume_teaching_workspace_endpoint(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.resume_teaching_service import get_resume_teaching_workspace
+    return get_resume_teaching_workspace(db=db, user_id=current_user.id)
+
+
+@router.get(
+    "/teaching/resume-module",
+    status_code=status.HTTP_200_OK,
+    summary="Get paginated resume-level teaching module for a skill",
+)
+def get_resume_teaching_module_endpoint(
+    skill: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.resume_teaching_service import get_resume_teaching_module
+    return get_resume_teaching_module(db=db, user_id=current_user.id, skill=skill)
+
+
+@router.post(
+    "/teaching/resume-progress",
+    status_code=status.HTTP_200_OK,
+    summary="Persist resume teaching page, exercise, and completion progress",
+)
+def save_resume_teaching_progress_endpoint(
+    request: ResumeTeachingProgressRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.resume_teaching_service import save_resume_teaching_progress
+    return save_resume_teaching_progress(
+        db=db,
+        user_id=current_user.id,
+        skill=request.skill,
+        page_number=request.page_number,
+        mark_page_completed=request.mark_page_completed,
+        exercise_id=request.exercise_id,
+        exercise_correct=request.exercise_correct,
+        mark_skill_completed=request.mark_skill_completed,
+    )
+
+
+class GitHubClassroomProgressRequest(BaseModel):
+    repository_id: int
+    concept_id: Optional[str] = None
+    mark_concept_completed: bool = False
+    exercise_id: Optional[str] = None
+    mark_exercise_completed: bool = False
+    last_tab: Optional[str] = None
+
+
+@router.get(
+    "/teaching/github-classroom",
+    status_code=status.HTTP_200_OK,
+    summary="Get repository-aware GitHub Teaching classroom workspace",
+)
+def get_github_classroom_endpoint(
+    repository_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.github_classroom_service import get_github_classroom_workspace
+    return get_github_classroom_workspace(db=db, user_id=current_user.id, repository_id=repository_id)
+
+
+@router.post(
+    "/teaching/github-classroom/progress",
+    status_code=status.HTTP_200_OK,
+    summary="Persist GitHub Teaching classroom progress and learning position",
+)
+def save_github_classroom_progress_endpoint(
+    request: GitHubClassroomProgressRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.github_classroom_service import save_github_classroom_progress
+    return save_github_classroom_progress(
+        db=db,
+        user_id=current_user.id,
+        repository_id=request.repository_id,
+        concept_id=request.concept_id,
+        mark_concept_completed=request.mark_concept_completed,
+        exercise_id=request.exercise_id,
+        mark_exercise_completed=request.mark_exercise_completed,
+        last_tab=request.last_tab,
+    )
+
+
+@router.get("/teaching/github-classroom/progress", status_code=status.HTTP_200_OK)
+def get_github_classroom_progress_endpoint(
+    repository_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.github_teaching_engine import get_learning_progress_summary
+    return get_learning_progress_summary(db=db, user_id=current_user.id, repository_id=repository_id)
+
+
+@router.post("/teaching/github-classroom/lesson", status_code=status.HTTP_200_OK)
+def generate_github_file_lesson_endpoint(
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.github_teaching_engine import generate_file_lesson
+    return generate_file_lesson(
+        db=db,
+        user_id=current_user.id,
+        repository_id=int(payload["repository_id"]),
+        file_id=int(payload["file_id"]),
+        level=str(payload.get("level") or "Intermediate"),
+    )
+
+
+@router.post("/teaching/github-classroom/lesson/check", status_code=status.HTTP_200_OK)
+def evaluate_github_lesson_check_endpoint(
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.github_teaching_engine import evaluate_lesson_check
+    return evaluate_lesson_check(
+        db=db,
+        user_id=current_user.id,
+        repository_id=int(payload["repository_id"]),
+        file_id=int(payload["file_id"]),
+        question=str(payload.get("question") or ""),
+        student_answer=str(payload.get("student_answer") or ""),
+        expected_points=payload.get("expected_points"),
+    )
+
+
+@router.get("/teaching/github-classroom/architecture", status_code=status.HTTP_200_OK)
+def get_github_architecture_endpoint(
+    repository_id: int,
+    selected_file_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.github_teaching_engine import get_repository_architecture
+    return get_repository_architecture(
+        db=db,
+        user_id=current_user.id,
+        repository_id=repository_id,
+        selected_file_id=selected_file_id,
+    )
+
+
+@router.post("/teaching/github-classroom/architecture/explain", status_code=status.HTTP_200_OK)
+def explain_github_architecture_endpoint(
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.github_teaching_engine import explain_architecture_flow
+    return explain_architecture_flow(
+        db=db,
+        user_id=current_user.id,
+        repository_id=int(payload["repository_id"]),
+        flow_type=str(payload.get("flow_type") or "project_overview"),
+        node_path=payload.get("node_path"),
+    )
+
+
+@router.get("/teaching/github-classroom/concepts", status_code=status.HTTP_200_OK)
+def get_github_concepts_endpoint(
+    repository_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.github_teaching_engine import get_repository_concepts
+    return get_repository_concepts(db=db, user_id=current_user.id, repository_id=repository_id)
+
+
+@router.post("/teaching/github-classroom/concepts/check", status_code=status.HTTP_200_OK)
+def evaluate_github_concept_check_endpoint(
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.github_teaching_engine import evaluate_concept_check
+    return evaluate_concept_check(
+        db=db,
+        user_id=current_user.id,
+        repository_id=int(payload["repository_id"]),
+        concept_id=str(payload["concept_id"]),
+        question=str(payload.get("question") or ""),
+        student_answer=str(payload.get("student_answer") or ""),
+    )
+
+
+@router.get("/teaching/github-classroom/practice", status_code=status.HTTP_200_OK)
+def get_github_practice_endpoint(
+    repository_id: int,
+    file_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.github_teaching_engine import generate_repository_exercises
+    return generate_repository_exercises(
+        db=db,
+        user_id=current_user.id,
+        repository_id=repository_id,
+        file_id=file_id,
+    )
+
+
+@router.post("/teaching/github-classroom/practice/submit", status_code=status.HTTP_200_OK)
+def submit_github_practice_endpoint(
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.github_teaching_engine import evaluate_practice_submission
+    return evaluate_practice_submission(
+        db=db,
+        user_id=current_user.id,
+        repository_id=int(payload["repository_id"]),
+        exercise_id=str(payload["exercise_id"]),
+        exercise_type=str(payload.get("exercise_type") or "understanding"),
+        prompt=str(payload.get("prompt") or ""),
+        submission=str(payload.get("submission") or ""),
+        file_id=int(payload["file_id"]) if payload.get("file_id") else None,
+        language=str(payload.get("language") or "Python"),
+    )
+
+
+@router.get("/teaching/dsa/workspace", status_code=status.HTTP_200_OK)
+def get_dsa_teaching_workspace_endpoint(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.dsa_teaching_service import get_dsa_workspace_state
+    return get_dsa_workspace_state(db=db, user=current_user)
+
+
+@router.post("/teaching/dsa/notes", status_code=status.HTTP_200_OK)
+def save_dsa_notes_endpoint(
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.dsa_teaching_service import save_dsa_topic_notes
+    return save_dsa_topic_notes(
+        db=db,
+        user_id=current_user.id,
+        topic_id=str(payload["topic_id"]),
+        note_text=str(payload.get("note_text") or ""),
+        saved_concepts=payload.get("saved_concepts"),
+        bookmarked_snippets=payload.get("bookmarked_snippets"),
+    )
+
+
+@router.post("/teaching/dsa/progress", status_code=status.HTTP_200_OK)
+def update_dsa_progress_endpoint(
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.dsa_teaching_service import update_dsa_topic_progress
+    return update_dsa_topic_progress(
+        db=db,
+        user_id=current_user.id,
+        topic_id=str(payload["topic_id"]),
+        action=str(payload.get("action") or "visit"),
+        learning_level=payload.get("learning_level"),
+        problem_id=payload.get("problem_id"),
+    )
+
+
+@router.post("/teaching/dsa/run", status_code=status.HTTP_200_OK)
+def run_dsa_sandbox_endpoint(
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.dsa_teaching_service import run_dsa_sandbox_code
+    return run_dsa_sandbox_code(
+        db=db,
+        user_id=current_user.id,
+        topic_id=str(payload["topic_id"]),
+        problem_title=str(payload.get("problem_title") or ""),
+        language=str(payload.get("language") or "python"),
+        source_code=str(payload.get("source_code") or ""),
+        test_cases=list(payload.get("test_cases") or []),
+        mode=str(payload.get("mode") or "run"),
+    )
+
+
+@router.post("/teaching/dsa/tutor", status_code=status.HTTP_200_OK)
+def ask_dsa_cyra_tutor_endpoint(
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.dsa_teaching_service import ask_dsa_cyra_tutor
+    return ask_dsa_cyra_tutor(
+        db=db,
+        user_id=current_user.id,
+        topic_title=str(payload.get("topic_title") or "DSA"),
+        category=str(payload.get("category") or "Foundations"),
+        level=str(payload.get("level") or "Intermediate"),
+        message=str(payload.get("message") or ""),
+        current_code=str(payload.get("current_code") or ""),
+        chat_history=list(payload.get("chat_history") or []),
+    )
+
+
+@router.get("/teaching/dsa-studio/dashboard", status_code=status.HTTP_200_OK)
+def get_dsa_studio_dashboard_endpoint(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.dsa_studio_service import get_dsa_studio_overview
+    return get_dsa_studio_overview(db=db, user=current_user)
+
+
+@router.get("/teaching/dsa-studio/problems", status_code=status.HTTP_200_OK)
+def query_dsa_studio_problems_endpoint(
+    platform: str = "all",
+    topic: str = "all",
+    difficulty: str = "all",
+    status: str = "all",
+    revision_status: str = "all",
+    search: str = "",
+    sort_by: str = "default",
+    page: int = 1,
+    page_size: int = 25,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.dsa_studio_service import query_studio_problems
+    return query_studio_problems(
+        db=db,
+        user=current_user,
+        platform=platform,
+        topic=topic,
+        difficulty=difficulty,
+        status=status,
+        revision_status=revision_status,
+        search=search,
+        sort_by=sort_by,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get("/teaching/dsa-studio/problem/{problem_id}", status_code=status.HTTP_200_OK)
+def get_dsa_studio_problem_detail_endpoint(
+    problem_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.dsa_studio_service import get_studio_problem_detail
+    return get_studio_problem_detail(db=db, user=current_user, problem_id=problem_id)
+
+
+@router.post("/teaching/dsa-studio/sync", status_code=status.HTTP_200_OK)
+def sync_dsa_studio_platforms_endpoint(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.models.leetcode_profile import LeetCodeProfile
+    from app.models.hackerrank_profile import HackerRankProfile
+    from app.services.leetcode_service import sync_leetcode_profile
+    from app.services.hackerrank_service import sync_hackerrank_profile
+    from app.services.dsa_studio_service import (
+        sync_leetcode_full_catalogue,
+        sync_hackerrank_full_catalogue,
+        _enrich_with_curated_catalog,
+        get_dsa_studio_overview,
+    )
+
+    lc = db.query(LeetCodeProfile).filter(LeetCodeProfile.user_id == current_user.id).first()
+    hr = db.query(HackerRankProfile).filter(HackerRankProfile.user_id == current_user.id).first()
+    if lc and lc.username:
+        try:
+            sync_leetcode_profile(db, lc.username, current_user, force=True)
+        except Exception:
+            pass
+    if hr and hr.username:
+        try:
+            sync_hackerrank_profile(db, hr.username, current_user, force=True)
+        except Exception:
+            pass
+    sync_leetcode_full_catalogue(db, max_pages=45)
+    sync_hackerrank_full_catalogue(db, max_per_track=200)
+    _enrich_with_curated_catalog(db)
+    return get_dsa_studio_overview(db=db, user=current_user)
+
+
+@router.post("/teaching/dsa-studio/import-preview", status_code=status.HTTP_200_OK)
+def preview_dsa_studio_import_endpoint(
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.dsa_studio_service import preview_solved_import
+    return preview_solved_import(
+        db=db,
+        user=current_user,
+        platform=str(payload.get("platform") or "LeetCode"),
+        raw_input=str(payload.get("raw_input") or ""),
+    )
+
+
+@router.post("/teaching/dsa-studio/import-solved", status_code=status.HTTP_200_OK)
+def import_dsa_studio_solved_endpoint(
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.dsa_studio_service import import_solved_identifiers
+    return import_solved_identifiers(
+        db=db,
+        user=current_user,
+        platform=str(payload.get("platform") or "LeetCode"),
+        raw_input=str(payload.get("raw_input") or ""),
+        mark_history_complete=bool(payload.get("mark_history_complete", False)),
+    )
+
+
+@router.post("/teaching/dsa-studio/revision", status_code=status.HTTP_200_OK)
+def save_dsa_studio_revision_endpoint(
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.dsa_studio_service import save_problem_revision_step
+    return save_problem_revision_step(
+        db=db,
+        user_id=current_user.id,
+        problem_id=int(payload["problem_id"]),
+        step_key=str(payload["step_key"]),
+        completed=bool(payload.get("completed", True)),
+    )
+
+
+@router.post("/teaching/dsa-studio/run", status_code=status.HTTP_200_OK)
+def run_dsa_studio_code_endpoint(
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.dsa_studio_service import execute_studio_code
+    return execute_studio_code(
+        db=db,
+        user_id=current_user.id,
+        problem_id=int(payload["problem_id"]),
+        language=str(payload.get("language") or "python"),
+        source_code=str(payload.get("source_code") or ""),
+        custom_input=payload.get("custom_input"),
+        mode="run",
+    )
+
+
+@router.post("/teaching/dsa-studio/submit", status_code=status.HTTP_200_OK)
+def submit_dsa_studio_code_endpoint(
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.dsa_studio_service import execute_studio_code
+    return execute_studio_code(
+        db=db,
+        user_id=current_user.id,
+        problem_id=int(payload["problem_id"]),
+        language=str(payload.get("language") or "python"),
+        source_code=str(payload.get("source_code") or ""),
+        custom_input=None,
+        mode="submit",
+    )
+
+
+@router.post("/teaching/dsa-studio/tutor", status_code=status.HTTP_200_OK)
+def ask_dsa_studio_cyra_endpoint(
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.dsa_studio_service import ask_studio_cyra_tutor
+    return ask_studio_cyra_tutor(
+        db=db,
+        user_id=current_user.id,
+        problem_title=str(payload.get("problem_title") or ""),
+        platform=str(payload.get("platform") or "LeetCode"),
+        topic=str(payload.get("topic") or "DSA"),
+        difficulty=str(payload.get("difficulty") or "Medium"),
+        is_solved=bool(payload.get("is_solved", False)),
+        revision_mode=payload.get("revision_mode"),
+        language=str(payload.get("language") or "python"),
+        code=str(payload.get("code") or ""),
+        test_result_summary=str(payload.get("test_result_summary") or ""),
+        message=str(payload.get("message") or ""),
+        chat_history=list(payload.get("chat_history") or []),
+    )
+
+
+@router.get(
+    "/health/embeddings",
+    status_code=status.HTTP_200_OK,
+    summary="Check embedding model initialization and live encode health",
+)
+def embedding_health_endpoint():
+    from app.ai.embeddings.encoder import embedding_encoder
+    return embedding_encoder.health_check()
+
+
 
 
 @router.post(
@@ -394,6 +1134,8 @@ def career_interview(
         raise _handle_ai_error(exc) from exc
 
 
+
+
 @router.post(
     "/career/interview/session",
     response_model=InterviewSessionResponse,
@@ -411,6 +1153,7 @@ def create_conversational_interview_session(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise _handle_ai_error(exc) from exc
+
 
 
 @router.post(
@@ -433,6 +1176,7 @@ def answer_conversational_interview(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise _handle_ai_error(exc) from exc
+
 
 
 @router.get(
@@ -478,6 +1222,134 @@ def patch_conversational_interview_language(
         raise _handle_ai_error(exc) from exc
 
 
+class CyraChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=2000)
+    current_question: Optional[str] = None
+    candidate_answer: Optional[str] = None
+    candidate_code: Optional[str] = None
+    execution_output: Optional[str] = None
+    evaluation_summary: Optional[str] = None
+    programming_language: Optional[str] = None
+    role: Optional[str] = None
+    language: Optional[str] = "en"
+    session_id: Optional[str] = None
+    teaching_mode: bool = False
+    teaching_step: int = 0
+
+
+@router.post(
+    "/career/interview/cyra-chat",
+    status_code=status.HTTP_200_OK,
+    summary="Interactive Cyra AI tutor chat for active interview questions, feedback clarification, and DSA code review",
+)
+def post_cyra_chat(
+    body: CyraChatRequest,
+    current_user: User = Depends(get_current_user),
+):
+    from app.ai.providers.factory import get_model_provider
+
+    if body.teaching_mode:
+        teaching_step = body.teaching_step or 1
+        lang_instruction = ""
+        if body.language and body.language != "en":
+            lang_instruction = f"\nRespond in the candidate's preferred language: {body.language}. Use clear, simple vocabulary."
+
+        system_prompt = (
+            "You are Cyra, an expert AI technical interviewer and personal tutor inside CareerVerse.\n"
+            "The candidate has indicated they don't know the answer to this question. "
+            "You are now in TEACHING MODE. Your goal is to teach this topic from scratch in a structured, step-by-step way.\n\n"
+            f"This is teaching step {teaching_step}. Follow this structured 10-step teaching framework:\n"
+            "1. Acknowledge kindly (don't make them feel bad for not knowing)\n"
+            "2. Rephrase the question in the simplest possible terms\n"
+            "3. Explain the core concept using an analogy or real-world example first\n"
+            "4. Walk through the technical definition and mechanism step by step\n"
+            "5. Give a concrete, minimal code or diagram example (if technical)\n"
+            "6. Explain trade-offs, when to use this vs alternatives\n"
+            "7. Show a complete, ideal interview answer for this question\n"
+            "8. List 2–3 key technical terms they should remember\n"
+            "9. Mention the most common mistakes candidates make with this topic\n"
+            "10. Ask a check-understanding question: 'Can you explain back to me in your own words?'\n\n"
+            f"On step {teaching_step}, focus only on the most relevant parts for this teaching interaction. "
+            "Keep responses concise but complete. Use Markdown with headers, numbered lists, and code blocks.\n"
+            "Never say the candidate should have known this. Be encouraging, patient, and pedagogically clear."
+            + lang_instruction
+        )
+        max_tokens = 1200
+    else:
+        system_prompt = (
+            "You are Cyra, an expert AI technical interviewer and personal tutor inside CareerVerse.\n"
+            "Respond clearly and concisely using short paragraphs, bullet points, numbered steps, and fenced code blocks where appropriate.\n"
+            "Never repeat the entire problem statement. Tailor your answer directly to the active question, candidate's code/answer, "
+            "execution output, and evaluation context."
+        )
+        if body.language and body.language != "en":
+            system_prompt += f"\nRespond in the candidate's preferred language: {body.language}."
+        max_tokens = 900
+
+    context_parts = []
+    if body.role:
+        context_parts.append(f"Target Role: {body.role}")
+    if body.programming_language:
+        context_parts.append(f"Programming Language: {body.programming_language}")
+    if body.current_question:
+        context_parts.append(f"Active Question:\n{body.current_question}")
+    if body.candidate_answer:
+        context_parts.append(f"Candidate Answer:\n{body.candidate_answer}")
+    if body.candidate_code:
+        context_parts.append(f"Candidate Code:\n```\n{body.candidate_code}\n```")
+    if body.execution_output:
+        context_parts.append(f"Execution Output:\n{body.execution_output}")
+    if body.evaluation_summary:
+        context_parts.append(f"Evaluation Summary:\n{body.evaluation_summary}")
+
+    user_msg = "\n\n".join(context_parts) + f"\n\nCandidate Request:\n{body.message}"
+    try:
+        resp = get_model_provider().generate_text(
+            system_prompt=system_prompt,
+            user_message=user_msg,
+            max_completion_tokens=max_tokens,
+        )
+        reply = getattr(resp, "content", None) or getattr(resp, "text", None) or str(resp or "").strip()
+        if not reply:
+            reply = "Focus on defining the core mechanism clearly, analyzing edge cases, and explaining trade-offs."
+        return {"reply": reply, "response": reply}
+    except Exception as exc:
+        raise _handle_ai_error(exc) from exc
+
+
+class AnswerCoachingRequest(BaseModel):
+    language: Optional[str] = Field(default=None, max_length=20)
+    include_code_solution: bool = False
+
+
+@router.post(
+    "/career/interview/session/{session_id}/coaching",
+    status_code=status.HTTP_200_OK,
+    summary="Get personalized, evidence-grounded answer coaching ('How should I answer?') for the active question",
+)
+def post_answer_coaching(
+    session_id: str,
+    body: AnswerCoachingRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        return get_answer_coaching(
+            db,
+            current_user,
+            session_id,
+            requested_language=body.language,
+            include_code_solution=body.include_code_solution,
+        )
+    except InterviewSessionNotFound as exc:
+        raise HTTPException(status_code=404, detail="Interview session not found") from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _handle_ai_error(exc) from exc
+
+
+
 @router.post(
     "/career/interview/session/{session_id}/complete",
     response_model=InterviewSessionResponse,
@@ -497,6 +1369,7 @@ def complete_conversational_interview(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise _handle_ai_error(exc) from exc
+
 
 
 @router.post(
@@ -544,6 +1417,8 @@ def record_interview_proctoring_event(
         raise _handle_ai_error(exc) from exc
 
 
+
+
 @router.get(
     "/career/interview/session/{session_id}/proctoring/summary",
     response_model=ProctoringSummaryResponse,
@@ -561,6 +1436,8 @@ def read_interview_proctoring_summary(
         raise
     except Exception as exc:
         raise _handle_ai_error(exc) from exc
+
+
 
 
 
@@ -598,6 +1475,78 @@ def read_interview_question_history(
         raise _handle_ai_error(exc) from exc
 
 
+@router.get(
+    "/career/question-bank",
+    status_code=status.HTTP_200_OK,
+    summary="Get personalized and general interview question bank with filters",
+)
+def read_question_bank(
+    search: Optional[str] = None,
+    interview_type: Optional[str] = None,
+    category: Optional[str] = None,
+    difficulty: Optional[str] = None,
+    technology: Optional[str] = None,
+    source_classification: Optional[str] = None,
+    company: Optional[str] = None,
+    personalized_only: bool = False,
+    bookmarked_only: bool = False,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.question_bank_service import get_question_bank
+    try:
+        return get_question_bank(
+            db,
+            current_user,
+            search=search,
+            interview_type=interview_type,
+            category=category,
+            difficulty=difficulty,
+            technology=technology,
+            source_classification=source_classification,
+            company=company,
+            personalized_only=personalized_only,
+            bookmarked_only=bookmarked_only,
+        )
+    except Exception as exc:
+        raise _handle_ai_error(exc) from exc
+
+
+@router.post(
+    "/career/question-bank/bookmark",
+    status_code=status.HTTP_200_OK,
+    summary="Toggle bookmark on a question bank item",
+)
+def toggle_question_bank_bookmark(
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.question_bank_service import toggle_question_bookmark
+    try:
+        return toggle_question_bookmark(db, current_user, payload)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve)) from ve
+    except Exception as exc:
+        raise _handle_ai_error(exc) from exc
+
+
+@router.get(
+    "/career/question-bank/bookmarks",
+    status_code=status.HTTP_200_OK,
+    summary="List user's bookmarked questions",
+)
+def read_question_bank_bookmarks(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.question_bank_service import list_bookmarked_questions
+    try:
+        return list_bookmarked_questions(db, current_user)
+    except Exception as exc:
+        raise _handle_ai_error(exc) from exc
+
+
 @router.post(
     "/career/interview/cyra-chat",
     status_code=status.HTTP_200_OK,
@@ -612,9 +1561,13 @@ def chat_with_cyra_interviewer(
         from app.schemas.interview import CyraChatRequest
         from app.services.conversational_interview_service import generate_cyra_chat_response
         parsed_req = CyraChatRequest(**payload)
-        return generate_cyra_chat_response(parsed_req, current_user)
+        return generate_cyra_chat_response(parsed_req, current_user, db=db)
+    except HTTPException:
+        raise
     except Exception as exc:
         raise _handle_ai_error(exc) from exc
+
+
 
 
 @router.get(
@@ -630,6 +1583,88 @@ def read_candidate_interview_resources_and_modes(
         return get_candidate_connected_resources(db, current_user)
     except Exception as exc:
         raise _handle_ai_error(exc) from exc
+
+
+# ==============================================================================
+# SPRINT 2: ADVANCED CODING ASSESSMENT & TEST-CASE EXECUTION APIS
+# ==============================================================================
+
+@router.get(
+    "/career/interview/sandbox/health",
+    status_code=status.HTTP_200_OK,
+    summary="Check live isolated code execution sandbox health",
+)
+def get_sandbox_health():
+    from app.services.code_sandbox.factory import get_sandbox_client
+    client = get_sandbox_client()
+    healthy = bool(client.check_health())
+    return {
+        "healthy": healthy,
+        "base_url": getattr(client, "base_url", "http://localhost:2358"),
+        "detail": "Sandbox runner is online and ready." if healthy else "Sandbox runner is unreachable. Ensure Docker and the sandbox container on port 2358 are running.",
+    }
+
+
+@router.get(
+    "/career/interview/coding/problems",
+    status_code=status.HTTP_200_OK,
+    summary="List available coding assessment problems with public test vectors",
+)
+def list_coding_problems():
+    from app.services.code_sandbox.problem_repository import list_public_problems
+    return list_public_problems()
+
+
+@router.get(
+    "/career/interview/coding/problems/{problem_id}",
+    status_code=status.HTTP_200_OK,
+    summary="Get public problem specification and test cases (no hidden test vectors)",
+)
+def get_coding_problem(problem_id: str):
+    from app.services.code_sandbox.problem_repository import get_public_problem
+    prob = get_public_problem(problem_id)
+    if not prob:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Problem '{problem_id}' not found.",
+        )
+    return prob
+
+
+@router.post(
+    "/career/interview/session/{session_id}/code/run",
+    status_code=status.HTTP_200_OK,
+    summary="Execute candidate code against public test cases in isolated sandbox",
+)
+def run_interview_code(
+    session_id: str,
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.schemas.code_execution import CodeRunRequest
+    from app.services.code_sandbox.execution_service import execute_code_run
+    payload["session_id"] = session_id
+    req = CodeRunRequest(**payload)
+    return execute_code_run(db, current_user, req)
+
+
+@router.post(
+    "/career/interview/session/{session_id}/code/submit",
+    status_code=status.HTTP_200_OK,
+    summary="Submit candidate code for full evaluation against public and hidden test cases",
+)
+def submit_interview_code(
+    session_id: str,
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.schemas.code_execution import CodeSubmitRequest
+    from app.services.code_sandbox.execution_service import execute_code_submit
+    payload["session_id"] = session_id
+    req = CodeSubmitRequest(**payload)
+    return execute_code_submit(db, current_user, req)
 
 
 
@@ -1022,3 +2057,67 @@ def career_intelligence(
         raise
     except Exception as exc:
         raise _handle_ai_error(exc) from exc
+
+
+class InterviewTTSRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=3000)
+    language: str = Field(default="en", max_length=20)
+    rate: float = Field(default=1.0, ge=0.5, le=1.5)
+
+
+_NEURAL_TTS_VOICES = {
+    "en": ("en-US-AvaNeural", 0.92),
+    "tanglish": ("en-IN-NeerjaNeural", 0.86),
+    "ta": ("ta-IN-PallaviNeural", 0.85),
+    "ml": ("ml-IN-SobhanaNeural", 0.85),
+    "hi": ("hi-IN-SwaraNeural", 0.88),
+    "te": ("te-IN-ShrutiNeural", 0.85),
+    "kn": ("kn-IN-SapnaNeural", 0.85),
+    "es": ("es-ES-ElviraNeural", 0.92),
+    "fr": ("fr-FR-DeniseNeural", 0.92),
+    "de": ("de-DE-KatjaNeural", 0.92),
+}
+_TTS_AUDIO_CACHE: Dict[str, bytes] = {}
+
+
+@router.post(
+    "/career/interview/tts",
+    status_code=status.HTTP_200_OK,
+    summary="Synthesize natural neural speech audio for interview prompts",
+)
+async def synthesize_interview_tts(
+    request: InterviewTTSRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """Stream natural neural MP3 speech for English, Tamil, Tanglish, Malayalam, Hindi, etc."""
+    import edge_tts
+
+    lang = (request.language or "en").strip().lower()
+    voice_name, base_factor = _NEURAL_TTS_VOICES.get(lang) or _NEURAL_TTS_VOICES.get(lang[:2]) or ("en-US-AvaNeural", 0.92)
+    effective_rate = max(0.55, min(1.35, float(request.rate or 1.0) * base_factor))
+    pct = int(round((effective_rate - 1.0) * 100))
+    rate_str = f"{pct:+d}%"
+    text_clean = request.text.strip()
+    cache_key = f"{voice_name}:{rate_str}:{text_clean}"
+    if cache_key in _TTS_AUDIO_CACHE:
+        return Response(content=_TTS_AUDIO_CACHE[cache_key], media_type="audio/mpeg")
+
+    try:
+        comm = edge_tts.Communicate(text_clean, voice_name, rate=rate_str)
+        chunks: List[bytes] = []
+        async for chunk in comm.stream():
+            if chunk.get("type") == "audio" and chunk.get("data"):
+                chunks.append(chunk["data"])
+        audio_bytes = b"".join(chunks)
+        if not audio_bytes:
+            raise HTTPException(status_code=502, detail="Neural TTS returned empty audio")
+        if len(_TTS_AUDIO_CACHE) >= 64:
+            _TTS_AUDIO_CACHE.pop(next(iter(_TTS_AUDIO_CACHE)))
+        _TTS_AUDIO_CACHE[cache_key] = audio_bytes
+        return Response(content=audio_bytes, media_type="audio/mpeg")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Neural TTS synthesis failed: {exc}") from exc
+
+

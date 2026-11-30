@@ -1,0 +1,59 @@
+.speech-section-player {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.7rem;
+  margin: 0.45rem 0;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 0.65rem;
+  background: rgba(15, 23, 42, 0.45);
+  color: inherit;
+  font-size: 0.82rem;
+}
+
+.speech-section-current {
+  padding: 0.55rem 0.65rem;
+  border-left: 3px solid #a78bfa;
+  border-radius: 0.25rem;
+  background: rgba(139, 92, 246, 0.1);
+}
+
+.speech-section-current strong {
+  display: block;
+  font-size: 0.78rem;
+}
+
+.speech-section-current p {
+  margin: 0.3rem 0 0;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.speech-section-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.speech-section-controls button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.38rem 0.55rem;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 0.4rem;
+  background: rgba(30, 41, 59, 0.75);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.speech-section-controls button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.speech-section-status {
+  margin: 0;
+  color: #fbbf24;
+  font-size: 0.76rem;
+}

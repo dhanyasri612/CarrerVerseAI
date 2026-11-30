@@ -18,10 +18,13 @@ import AIPage             from "./pages/AIPage";
 import CareerQuizPage     from "./pages/CareerQuizPage";
 import CareerDiscoveryPage from "./pages/CareerDiscoveryPage";
 import SkillGapPage       from "./pages/SkillGapPage";
+import CareerMatchesPage  from "./pages/CareerMatchesPage";
+import SkillGapExplorerPage from "./pages/SkillGapExplorerPage";
 import LearningRoadmapPage from "./pages/LearningRoadmapPage";
 import CareerIntelligencePage from "./pages/CareerIntelligencePage";
 import InterviewPage      from "./pages/InterviewPage";
 import DsaPracticePage    from "./pages/DsaPracticePage";
+import AdaptiveDsaRoom    from "./pages/AdaptiveDsaRoom";
 import TeachingStudioPage from "./pages/TeachingStudioPage";
 import RepositoryLearningPage from "./pages/RepositoryLearningPage";
 import CodingProfileLearningPage from "./pages/CodingProfileLearningPage";
@@ -53,32 +56,32 @@ function App() {
             <Route path="/ai/interview" element={<ProtectedRoute><InterviewPage /></ProtectedRoute>} />
             <Route path="/interview" element={<ProtectedRoute><InterviewPage /></ProtectedRoute>} />
 
-            {/* Dedicated Teaching Sub-Pages */}
-            <Route path="/teaching/repositories" element={<ProtectedRoute><RepositoryLearningPage /></ProtectedRoute>} />
-            <Route path="/ai/teaching/repositories" element={<ProtectedRoute><RepositoryLearningPage /></ProtectedRoute>} />
-
-            <Route path="/teaching/coding-profile" element={<ProtectedRoute><CodingProfileLearningPage /></ProtectedRoute>} />
-            <Route path="/ai/teaching/coding-profile" element={<ProtectedRoute><CodingProfileLearningPage /></ProtectedRoute>} />
-
-            <Route path="/teaching/resume-skills" element={<ProtectedRoute><ResumeSkillLearningPage /></ProtectedRoute>} />
-            <Route path="/ai/teaching/resume-skills" element={<ProtectedRoute><ResumeSkillLearningPage /></ProtectedRoute>} />
-
-            {/* Dedicated AI Teaching & Masterclass Room Entry Hub */}
-            <Route path="/ai/teaching" element={<ProtectedRoute><TeachingStudioPage /></ProtectedRoute>} />
-            <Route path="/ai/teaching-studio" element={<Navigate to="/ai/teaching" replace />} />
-            <Route path="/teaching" element={<ProtectedRoute><TeachingStudioPage /></ProtectedRoute>} />
+            {/* Dashboard & Profile — Standalone Command Center Shell */}
+            <Route path="/dashboard" element={<ProtectedRoute><DashboardReimagined /></ProtectedRoute>} />
+            <Route path="/profile"   element={<ProtectedRoute><ProfilePage /></ProtectedRoute>} />
 
             {/* Protected — inside reimagined layout */}
             <Route element={<ProtectedRoute><LayoutReimagined /></ProtectedRoute>}>
-              <Route path="/dashboard"      element={<DashboardReimagined />} />
-              <Route path="/profile"        element={<ProfilePage />} />
+              <Route path="/ai/teaching" element={<TeachingStudioPage />} />
+              <Route path="/ai/teaching-studio" element={<Navigate to="/ai/teaching" replace />} />
+              <Route path="/teaching" element={<TeachingStudioPage />} />
+              <Route path="/teaching/coding-profile" element={<CodingProfileLearningPage />} />
+              <Route path="/ai/teaching/coding-profile" element={<CodingProfileLearningPage />} />
               <Route path="/resume"         from="/resume" element={<ResumePage />} />
               <Route path="/career-discovery" element={<CareerDiscoveryPage />} />
               <Route path="/skill-gap"      element={<SkillGapPage />} />
+              <Route path="/skill-gap/career-matches" element={<CareerMatchesPage />} />
+              <Route path="/skill-gap/explorer"       element={<SkillGapExplorerPage />} />
+              <Route path="/skill-gap/roadmap"        element={<LearningRoadmapPage />} />
               <Route path="/career-roadmap" element={<LearningRoadmapPage />} />
+              <Route path="/teaching/resume-skills" element={<ResumeSkillLearningPage />} />
+              <Route path="/ai/teaching/resume-skills" element={<ResumeSkillLearningPage />} />
+              <Route path="/teaching/repositories" element={<RepositoryLearningPage />} />
+              <Route path="/ai/teaching/repositories" element={<RepositoryLearningPage />} />
               <Route path="/career-quiz"    element={<CareerQuizPage />} />
               <Route path="/ai/intelligence" element={<CareerIntelligencePage />} />
               <Route path="/dsa-practice"   element={<DsaPracticePage />} />
+              <Route path="/dsa-practice/adaptive" element={<AdaptiveDsaRoom />} />
               <Route path="/question-bank"  element={<QuestionBankPage />} />
               {/* Route aliases */}
               <Route path="/ai/question-bank"   element={<Navigate to="/question-bank" replace />} />

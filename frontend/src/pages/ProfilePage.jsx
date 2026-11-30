@@ -1,874 +1,1406 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, NavLink, useNavigate } from "react-router-dom";
 import {
+  AlertCircle,
   ArrowRight,
-  ArrowLeft,
-  Activity,
-  MapPin,
-  BriefcaseBusiness,
-  Pencil,
-  GitBranch,
   Award,
-  GraduationCap,
-  RefreshCw,
-  ShieldCheck,
-  X,
-  Check,
-  ExternalLink,
-  Code2,
+  Bell,
   BookOpen,
-  Plus,
-  FileText,
-  Upload,
-  Sparkles,
-  Layers,
-  ChevronRight,
+  Brain,
   CheckCircle2,
+  Clock,
+  Code2,
+  ExternalLink,
+  FileText,
+  GitBranch,
+  GraduationCap,
+  History,
+  Layers,
+  LayoutDashboard,
+  Mail,
+  MapPin,
+  Menu,
+  Mic,
+  Moon,
+  PanelLeft,
+  Pencil,
+  Phone,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings,
+  ShieldCheck,
+  Sparkles,
+  Sun,
+  Target,
+  Trash2,
+  UploadCloud,
+  User,
+  X,
 } from "lucide-react";
-import { EmptyState, ErrorState, LoadingState } from "../components/AsyncState";
+import { useAuth } from "../context/AuthContext";
+import { useTheme } from "../context/ThemeContext";
 import { getApiError } from "../services/api";
 import {
   clearProfileSnapshot,
+  deleteResume,
+  getCandidateKnowledgeGraph,
+  getCertifications,
   getProfileSnapshot,
+  getResumes,
+  importGoogleDriveCert,
+  parseResume,
   syncGithub,
   syncHackerRank,
   syncLeetCode,
   updateProfile,
-  getCertifications,
-  importGoogleDriveCert,
   uploadCertificate,
+  uploadResume,
 } from "../services/careerService";
-import { CVButton } from "../design-system/components/CVButton";
-import { CVDrawer } from "../design-system/components/CVDrawer";
-import { CVInput, CVTextarea } from "../design-system/components/CVInputs";
-import DsaPracticeModal from "../components/career/DsaPracticeModal";
-import { recordActivity } from "../services/activityTracker";
+import { clearSkillIntelligenceCache, getSkillIntelligence } from "../services/skillIntelligenceService";
+import { getActivityMetrics, recordActivity } from "../services/activityTracker";
+import CyraMascot from "../components/CyraMascot";
+import CareerVerseLogo from "../components/CareerVerseLogo";
+import CyraAssistantDrawer from "../components/dashboard/CyraAssistantDrawer";
+import ProfileKnowledgeGraph from "../components/profile/ProfileKnowledgeGraph";
+import TechnicalIdentitySection from "../components/profile/TechnicalIdentitySection";
+import { classifySkillDomain } from "../utils/skillTaxonomy";
+import { SIDEBAR_PRIMARY, SIDEBAR_SECONDARY, useSidebarCollapsed } from "../utils/navigationConfig";
+import "./DashboardReimagined.css";
 
-const FIELDS = [
-  ["name", "Full name", "text"],
-  ["email", "Email", "email"],
-  ["phone", "Phone", "tel"],
-  ["college", "College", "text"],
-  ["degree", "Degree", "text"],
-  ["graduation_year", "Graduation year", "number"],
-  ["location", "Location", "text"],
+const TECHNICAL_IDENTITY_CATEGORIES = [
+  { key: "Programming Languages", match: ["Programming Languages"] },
+  { key: "Frontend", match: ["Frontend Development"] },
+  { key: "Backend", match: ["Backend Development", "System Design"] },
+  { key: "Databases", match: ["Databases"] },
+  { key: "AI and Machine Learning", match: ["AI and Machine Learning"] },
+  { key: "Generative AI", match: ["Generative AI and RAG"] },
+  { key: "Cloud and DevOps", match: ["Cloud and DevOps"] },
+  { key: "Data Structures and Algorithms", match: ["Data Structures and Algorithms"] },
+  { key: "Software Engineering", match: ["Software Engineering", "Tools and Frameworks"] },
+  { key: "Human Skills", match: ["Technical and Human Skills"] },
 ];
 
-const list = (v) => (Array.isArray(v) ? v : []);
-const display = (v, fb = "Not provided") => v || fb;
+const PREFS_STORAGE_KEY = "cv_profile_career_prefs_v1";
+const AUTOSYNC_STORAGE_KEY = "cv_profile_autosync_v1";
+
+function loadCareerPrefs() {
+  try {
+    const raw = localStorage.getItem(PREFS_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : { interests: "", preferredRoles: "", careerGoals: "", customSkills: [] };
+  } catch {
+    return { interests: "", preferredRoles: "", careerGoals: "", customSkills: [] };
+  }
+}
 
 export default function ProfilePage() {
+  const { user: authUser } = useAuth();
+  const { theme, toggleTheme } = useTheme();
+  const navigate = useNavigate();
+
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [sidebarCollapsed, toggleSidebarCollapsed] = useSidebarCollapsed();
+  const [cyraOpen, setCyraOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+
   const [profile, setProfile] = useState(null);
+  const [resumes, setResumes] = useState([]);
   const [dbCerts, setDbCerts] = useState([]);
-  const [form, setForm] = useState(null);
+  const [skillIntel, setSkillIntel] = useState(null);
+  const [knowledgeGraph, setKnowledgeGraph] = useState(null);
+  const [selectedGraphSkillName, setSelectedGraphSkillName] = useState(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [saved, setSaved] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const [notice, setNotice] = useState("");
 
-  // Section tabs
-  const [activeTab, setActiveTab] = useState("overview"); // overview | github | dsa | certs | skills | exp
+  // Resume upload state
+  const fileInputRef = useRef(null);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadingResume, setUploadingResume] = useState(false);
+  const [parsingStatus, setParsingStatus] = useState("");
+  const [confirmDeleteResumeId, setConfirmDeleteResumeId] = useState(null);
 
-  // Modals
-  const [showDsaModal, setShowDsaModal] = useState(false);
-  const [showAddCertModal, setShowAddCertModal] = useState(false);
+  // Sync & Auto Sync state
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState(() => {
+    try { return localStorage.getItem(AUTOSYNC_STORAGE_KEY) === "true"; } catch { return false; }
+  });
+  const [syncingAll, setSyncingAll] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState(() => {
+    try { return localStorage.getItem("cv_last_profile_sync") || ""; } catch { return ""; }
+  });
+  const [sourceSyncState, setSourceSyncState] = useState({});
 
-  // New Cert Form State
-  const [newCertDriveUrl, setNewCertDriveUrl] = useState("");
-  const [newCertName, setNewCertName] = useState("");
-  const [newCertIssuer, setNewCertIssuer] = useState("");
-  const [certActionLoading, setCertActionLoading] = useState(false);
-  const [certActionMsg, setCertActionMsg] = useState("");
+  // Modals: Connect Coding Account, Add Certificate, Edit Profile, Skill Detail
+  const [connectModal, setConnectModal] = useState(null); // 'LeetCode' | 'HackerRank' | 'GitHub'
+  const [connectUsername, setConnectUsername] = useState("");
+  const [connecting, setConnecting] = useState(false);
 
-  const load = async ({ force = false } = {}) => {
+  const [certModalOpen, setCertModalOpen] = useState(false);
+  const [certName, setCertName] = useState("");
+  const [certIssuer, setCertIssuer] = useState("");
+  const [certDriveUrl, setCertDriveUrl] = useState("");
+  const [certFile, setCertFile] = useState(null);
+  const [certSaving, setCertSaving] = useState(false);
+
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [editForm, setEditForm] = useState({});
+  const [careerPrefs, setCareerPrefs] = useState(loadCareerPrefs);
+  const [newSkillInput, setNewSkillInput] = useState("");
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  const [selectedSkillDetail, setSelectedSkillDetail] = useState(null);
+  const [activityMetrics, setActivityMetrics] = useState(() => getActivityMetrics());
+
+  const loadAll = useCallback(async ({ force = false } = {}) => {
     setError("");
     try {
-      const [{ unified, basic }, certs] = await Promise.all([
+      const [snapRes, resumesRes, certsRes, intelRes, kgRes] = await Promise.allSettled([
         getProfileSnapshot({ force }),
-        getCertifications().catch(() => []),
+        getResumes(),
+        getCertifications(),
+        getSkillIntelligence(null, { refresh: force }),
+        getCandidateKnowledgeGraph(),
       ]);
-      setProfile(unified);
-      setForm(basic || unified.user_profile);
-      setDbCerts(Array.isArray(certs) ? certs : []);
+      if (snapRes.status === "fulfilled") {
+        setProfile(snapRes.value.unified);
+        const basic = snapRes.value.basic || snapRes.value.unified?.user_profile || {};
+        setEditForm({
+          name: basic.name || "",
+          email: basic.email || "",
+          phone: basic.phone || "",
+          college: basic.college || "",
+          degree: basic.degree || "",
+          graduation_year: basic.graduation_year || "",
+          location: basic.location || "",
+          bio: basic.bio || "",
+        });
+      }
+      if (resumesRes.status === "fulfilled") {
+        setResumes(Array.isArray(resumesRes.value) ? resumesRes.value : resumesRes.value ? [resumesRes.value] : []);
+      }
+      if (certsRes.status === "fulfilled") {
+        setDbCerts(Array.isArray(certsRes.value) ? certsRes.value : []);
+      }
+      if (intelRes.status === "fulfilled" && intelRes.value) {
+        setSkillIntel(intelRes.value);
+      }
+      if (kgRes.status === "fulfilled" && kgRes.value) {
+        setKnowledgeGraph(kgRes.value);
+      }
+      setActivityMetrics(getActivityMetrics());
     } catch (err) {
-      setError(getApiError(err, "Unable to load your profile."));
+      setError(getApiError(err, "Unable to load profile management data."));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
+
+  const handleToggleAutoSync = () => {
+    const next = !autoSyncEnabled;
+    setAutoSyncEnabled(next);
+    try { localStorage.setItem(AUTOSYNC_STORAGE_KEY, String(next)); } catch {}
+    if (next) {
+      handleSyncAll();
     }
   };
 
-  useEffect(() => {
-    load();
-  }, []);
+  const handleSyncAll = useCallback(async () => {
+    if (syncingAll) return;
+    setSyncingAll(true);
+    setSourceSyncState({ Resume: "syncing", GitHub: "syncing", LeetCode: "syncing", HackerRank: "syncing", Certificates: "syncing" });
+    try {
+      const ghUser = profile?.github_summary?.username;
+      const lcUser = profile?.leetcode_summary?.username;
+      const hrUser = profile?.hackerrank_summary?.username;
 
-  const user = profile?.user_profile;
-  const skills = profile?.unified_skills || [];
-  const projects = profile?.projects || [];
-  const experience = profile?.experience || [];
-  const education = profile?.education || [];
+      if (ghUser) await syncGithub(ghUser).catch(() => {});
+      setSourceSyncState((s) => ({ ...s, GitHub: ghUser ? "synced" : "idle" }));
 
-  // Combine unified summary certs with database certs to guarantee nothing is missed
-  const certifications = useMemo(() => {
-    const fromSummary = profile?.certifications_summary?.items || [];
-    const map = new Map();
-    // Prefer database records
-    dbCerts.forEach((c) => {
-      const key = (c.certification_name || c.name || "").toLowerCase().trim();
-      if (key) map.set(key, c);
-    });
-    fromSummary.forEach((c) => {
-      const key = (c.certification_name || c.name || "").toLowerCase().trim();
-      if (key && !map.has(key)) map.set(key, c);
-    });
-    return Array.from(map.values());
-  }, [profile, dbCerts]);
+      if (lcUser) await syncLeetCode(lcUser).catch(() => {});
+      setSourceSyncState((s) => ({ ...s, LeetCode: lcUser ? "synced" : "idle" }));
 
-  const completeness = profile?.completeness;
-  const groupedSkills = profile?.skills_by_category || [];
+      if (hrUser) await syncHackerRank(hrUser).catch(() => {});
+      setSourceSyncState((s) => ({ ...s, HackerRank: hrUser ? "synced" : "idle" }));
+
+      clearProfileSnapshot();
+      clearSkillIntelligenceCache();
+      await loadAll({ force: true });
+
+      const ts = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      setLastSyncedAt(ts);
+      try { localStorage.setItem("cv_last_profile_sync", ts); } catch {}
+      setSourceSyncState({ Resume: "synced", GitHub: ghUser ? "synced" : "idle", LeetCode: lcUser ? "synced" : "idle", HackerRank: hrUser ? "synced" : "idle", Certificates: "synced" });
+      recordActivity({ type: "skill", title: "Synchronized Career Profile & Knowledge Graph", detail: "Refreshed connected sources" });
+      setActivityMetrics(getActivityMetrics());
+    } finally {
+      setSyncingAll(false);
+    }
+  }, [syncingAll, profile, loadAll]);
+
+  const handleResumeUpload = async (file) => {
+    if (!file) return;
+    setUploadingResume(true);
+    setUploadProgress(25);
+    setParsingStatus("Uploading resume…");
+    setError("");
+    setNotice("");
+    try {
+      const uploaded = await uploadResume(file);
+      setUploadProgress(65);
+      setParsingStatus("Parsing skills, experience & projects…");
+      if (uploaded?.id) {
+        await parseResume(uploaded.id).catch(() => {});
+      }
+      setUploadProgress(100);
+      setParsingStatus("Analysis complete");
+      clearProfileSnapshot();
+      clearSkillIntelligenceCache();
+      recordActivity({ type: "skill", title: "Resume Uploaded & Analyzed", detail: file.name });
+      await loadAll({ force: true });
+      setNotice(`Resume "${file.name}" uploaded and analyzed.`);
+    } catch (err) {
+      setError(getApiError(err, "Resume upload failed. Backend accepts PDF files."));
+      setParsingStatus("Failed");
+    } finally {
+      setUploadingResume(false);
+    }
+  };
+
+  const handleDeleteResume = async (resumeId) => {
+    try {
+      await deleteResume(resumeId);
+      setConfirmDeleteResumeId(null);
+      clearProfileSnapshot();
+      clearSkillIntelligenceCache();
+      await loadAll({ force: true });
+      setNotice("Resume removed from your profile.");
+    } catch (err) {
+      setError(getApiError(err, "Unable to remove resume."));
+    }
+  };
+
+  const handleConnectSubmit = async (e) => {
+    e.preventDefault();
+    if (!connectUsername.trim() || !connectModal) return;
+    setConnecting(true);
+    setError("");
+    try {
+      if (connectModal === "LeetCode") await syncLeetCode(connectUsername.trim());
+      else if (connectModal === "HackerRank") await syncHackerRank(connectUsername.trim());
+      else if (connectModal === "GitHub") await syncGithub(connectUsername.trim());
+
+      clearProfileSnapshot();
+      clearSkillIntelligenceCache();
+      recordActivity({ type: "dsa", title: `Connected ${connectModal} (${connectUsername.trim()})`, detail: "Synced profile telemetry" });
+      await loadAll({ force: true });
+      setConnectModal(null);
+      setConnectUsername("");
+      setNotice(`${connectModal} connected and synchronized.`);
+    } catch (err) {
+      setError(getApiError(err, `Could not connect ${connectModal}. Verify the username and try again.`));
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  const handleSaveCertificate = async (e) => {
+    e.preventDefault();
+    setCertSaving(true);
+    setError("");
+    try {
+      if (certFile) {
+        await uploadCertificate(certFile);
+      } else if (certDriveUrl.trim()) {
+        await importGoogleDriveCert(certDriveUrl.trim(), certName.trim() || "Certificate.pdf");
+      } else {
+        setError("Please upload a certificate file or provide a Google Drive credential URL.");
+        setCertSaving(false);
+        return;
+      }
+      clearProfileSnapshot();
+      clearSkillIntelligenceCache();
+      recordActivity({ type: "cert", title: `Added Certificate: ${certName.trim() || "Credential"}`, detail: certIssuer.trim() || "Verified" });
+      await loadAll({ force: true });
+      setCertModalOpen(false);
+      setCertName("");
+      setCertIssuer("");
+      setCertDriveUrl("");
+      setCertFile(null);
+      setNotice("Certificate added to your profile.");
+    } catch (err) {
+      setError(getApiError(err, "Unable to add certificate."));
+    } finally {
+      setCertSaving(false);
+    }
+  };
+
+  const handleSaveProfile = async (e) => {
+    e.preventDefault();
+    if (!editForm.name?.trim() || !editForm.email?.trim()) {
+      setError("Full name and email are required.");
+      return;
+    }
+    setSavingProfile(true);
+    setError("");
+    try {
+      const payload = {
+        ...editForm,
+        graduation_year: editForm.graduation_year ? Number(editForm.graduation_year) : null,
+      };
+      await updateProfile(payload);
+      try { localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(careerPrefs)); } catch {}
+      clearProfileSnapshot();
+      recordActivity({ type: "skill", title: "Updated Candidate Profile", detail: payload.name });
+      await loadAll({ force: true });
+      setEditModalOpen(false);
+      setNotice("Profile summary updated.");
+    } catch (err) {
+      setError(getApiError(err, "Unable to save profile changes."));
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const userProfile = profile?.user_profile || {};
+  const displayName = userProfile.name || authUser?.name || authUser?.email?.split("@")[0] || "Candidate";
+  const firstName = displayName.split(" ")[0];
+  const userInitial = displayName.trim().charAt(0).toUpperCase();
 
   const lcSummary = profile?.leetcode_summary || {};
   const hrSummary = profile?.hackerrank_summary || {};
   const ghSummary = profile?.github_summary || {};
+  const latestResume = resumes[0] || null;
+  const extractedSkills = profile?.unified_skills || [];
+  const projects = profile?.projects || [];
+  const experience = profile?.experience || [];
+  const educationList = profile?.education || [];
 
-  const connectedCount = useMemo(
-    () =>
-      [
-        ghSummary?.connected,
-        profile?.linkedin_summary?.connected,
-        lcSummary?.connected,
-        hrSummary?.connected,
-        profile?.resume_summary?.uploaded,
-      ].filter(Boolean).length,
-    [profile, ghSummary, lcSummary, hrSummary]
-  );
+  const certifications = useMemo(() => {
+    const fromSummary = profile?.certifications_summary?.items || [];
+    const map = new Map();
+    dbCerts.forEach((c) => {
+      const k = (c.certification_name || c.name || "").toLowerCase().trim();
+      if (k) map.set(k, c);
+    });
+    fromSummary.forEach((c) => {
+      const k = (c.certification_name || c.name || "").toLowerCase().trim();
+      if (k && !map.has(k)) map.set(k, c);
+    });
+    return Array.from(map.values());
+  }, [profile, dbCerts]);
 
-  const submit = async (e) => {
-    e.preventDefault();
-    setBusy(true);
-    setError("");
-    setSaved(false);
-    try {
-      const updated = await updateProfile(form);
-      setForm(updated);
-      setProfile((prev) => ({ ...prev, user_profile: { ...prev.user_profile, ...updated } }));
-      setSaved(true);
-      setEditing(false);
-    } catch (err) {
-      setError(getApiError(err, "Unable to save your profile."));
-    } finally {
-      setBusy(false);
-    }
-  };
+  // Unified skill list for Knowledge Graph & Technical Identity
+  const allTechnicalSkills = useMemo(() => {
+    const intelSkills = Array.isArray(skillIntel?.skills) ? skillIntel.skills : [];
+    if (intelSkills.length > 0) return intelSkills;
+    return extractedSkills.map((s) => {
+      const name = typeof s === "string" ? s : s.name || s.skill;
+      return {
+        name,
+        category: classifySkillDomain(name),
+        proficiency: null,
+        confidence: "Insufficient evidence",
+        evidence_count: 0,
+        sources: [],
+        status: "unverified",
+      };
+    });
+  }, [skillIntel, extractedSkills]);
 
-  const syncSource = async (fn, label, defaultUser = "") => {
-    const username = window.prompt(`Enter your ${label} username to connect & sync:`, defaultUser || "");
-    if (!username || !username.trim()) return;
-    setBusy(true);
-    setError("");
-    try {
-      await fn(username.trim());
-      await clearProfileSnapshot();
-      await load({ force: true });
-    } catch (err) {
-      setError(getApiError(err, `Unable to sync ${label}. Please verify your username.`));
-    } finally {
-      setBusy(false);
-    }
-  };
+  // Real Completeness Breakdown (8 sections)
+  const completenessBreakdown = useMemo(() => {
+    const items = [
+      { label: "Personal Information", done: Boolean(userProfile.name && userProfile.email && userProfile.location), action: () => setEditModalOpen(true), actionLabel: "Complete" },
+      { label: "Resume", done: resumes.length > 0, action: () => fileInputRef.current?.click(), actionLabel: "Upload" },
+      { label: "Education", done: Boolean(userProfile.degree || userProfile.college || educationList.length > 0), action: () => setEditModalOpen(true), actionLabel: "Add" },
+      { label: "Technical Skills", done: extractedSkills.length > 0 || (careerPrefs.customSkills?.length || 0) > 0, action: () => setEditModalOpen(true), actionLabel: "Add" },
+      { label: "Projects", done: projects.length > 0, action: () => setConnectModal("GitHub"), actionLabel: "Connect GitHub" },
+      { label: "Coding Profiles", done: Boolean(lcSummary.connected || hrSummary.connected), action: () => setConnectModal("LeetCode"), actionLabel: "Connect" },
+      { label: "Certificates", done: certifications.length > 0, action: () => setCertModalOpen(true), actionLabel: "Add" },
+      { label: "Career Preferences", done: Boolean(careerPrefs.preferredRoles || careerPrefs.interests || careerPrefs.careerGoals), action: () => setEditModalOpen(true), actionLabel: "Set" },
+    ];
+    const doneCount = items.filter((i) => i.done).length;
+    return { pct: Math.round((doneCount / items.length) * 100), items };
+  }, [userProfile, resumes.length, educationList.length, extractedSkills.length, careerPrefs, projects.length, lcSummary.connected, hrSummary.connected, certifications.length]);
 
-  const handleDriveImport = async (e) => {
-    e.preventDefault();
-    if (!newCertDriveUrl.trim()) return;
-    setCertActionLoading(true);
-    setCertActionMsg("");
-    try {
-      await importGoogleDriveCert(
-        newCertDriveUrl.trim(),
-        newCertName.trim() || "Certificate.pdf"
-      );
-      setCertActionMsg("Certificate successfully imported and PDF skills parsed!");
-      setNewCertDriveUrl("");
-      setNewCertName("");
-      setNewCertIssuer("");
-      recordActivity({
-        type: "cert",
-        title: "Imported Certificate from Google Drive",
-        detail: "Extracted verified credential metadata and skills from PDF",
-      });
-      await load({ force: true });
-      setTimeout(() => {
-        setShowAddCertModal(false);
-        setCertActionMsg("");
-      }, 1200);
-    } catch (err) {
-      setCertActionMsg(getApiError(err, "Could not import Google Drive certificate."));
-    } finally {
-      setCertActionLoading(false);
-    }
-  };
-
-  if (!profile) {
-    return error ? (
-      <ErrorState message={error} onRetry={load} />
-    ) : (
-      <LoadingState label="Loading your career story…" />
-    );
-  }
+  const searchResults = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return [
+      ...SIDEBAR_PRIMARY.map((i) => ({ label: i.label, sub: "Workspace", to: i.href })),
+      ...allTechnicalSkills.slice(0, 10).map((s) => ({ label: s.name, sub: s.category, onClick: () => setSelectedSkillDetail(s) })),
+    ].filter((r) => r.label.toLowerCase().includes(q)).slice(0, 6);
+  }, [searchQuery, allTechnicalSkills]);
 
   return (
-    <div>
-      {/* ─── CHAPTER INTRO ───────────────────────────────────────────────── */}
-      <header className="cv-chapter-intro">
-        <span className="cv-chapter-number">01 / 08</span>
+    <div className="cvd-shell" data-testid="profile-management-page">
+      {/* ── SECTION A: DEEP NAVY SIDEBAR ────────────────────────────────── */}
+      <aside className={`cvd-sidebar ${sidebarCollapsed ? "collapsed" : ""} ${mobileSidebarOpen ? "open" : ""}`} aria-label="Profile Sidebar">
         <div>
-          <div className="cv-chapter-kicker">01 &nbsp; / &nbsp; Your Evidence Profile</div>
-          <h1 className="cv-chapter-title">
-            Your career,<br />
-            <span className="serif">organized by evidence.</span>
-          </h1>
-          <p className="cv-chapter-deck">
-            Cleanly segmented intelligence across GitHub repositories, LeetCode algorithms, verified certifications with Drive assets, and verified skills.
-          </p>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <Link to="/dashboard" className="cvd-brand">
+              <CareerVerseLogo size={32} />
+              <span>CareerVerse AI</span>
+            </Link>
+            <button
+              type="button"
+              className="cvd-sidebar-toggle-btn"
+              data-testid="sidebar-collapse-btn"
+              onClick={() => (mobileSidebarOpen ? setMobileSidebarOpen(false) : toggleSidebarCollapsed())}
+              aria-label="Collapse sidebar"
+              title="Toggle sidebar"
+            >
+              <PanelLeft size={16} />
+            </button>
+          </div>
+
+          <nav className="cvd-nav-list">
+            {SIDEBAR_PRIMARY.map((item) => {
+              const Icon = item.icon;
+              return (
+                <NavLink key={item.label} to={item.href} className={({ isActive }) => `cvd-nav-item ${isActive ? "active" : ""}`}>
+                  <Icon size={17} />
+                  <span>{item.label}</span>
+                </NavLink>
+              );
+            })}
+          </nav>
+
+          <div className="cvd-nav-divider" />
+
+          <nav className="cvd-nav-list">
+            {SIDEBAR_SECONDARY.map((item) => {
+              const Icon = item.icon;
+              return (
+                <NavLink key={item.label} to={item.href} className={({ isActive }) => `cvd-nav-item ${isActive ? "active" : ""}`}>
+                  <Icon size={17} />
+                  <span>{item.label}</span>
+                </NavLink>
+              );
+            })}
+          </nav>
         </div>
-        <p className="cv-intro-aside">
-          Evidence completeness: <strong>{completeness?.score ?? 0}%</strong> • {connectedCount} of 5 sources active
-        </p>
-      </header>
 
-      {/* ─── SECTION NAVIGATION TAB BAR ──────────────────────────────────── */}
-      <div
-        style={{
-          display: "flex",
-          borderBottom: "1px solid var(--border, var(--cv-border))",
-          background: "var(--surface, var(--cv-surface))",
-          overflowX: "auto",
-          gap: "8px",
-          padding: "8px 0",
-          marginBottom: "2rem",
-          position: "sticky",
-          top: "60px",
-          zIndex: 10,
-        }}
-      >
-        {[
-          { id: "overview", label: "Overview & Signals" },
-          { id: "certs", label: `Certifications & Drive (${certifications.length})` },
-          { id: "dsa", label: `LeetCode & DSA (${lcSummary?.total_solved ?? 0})` },
-          { id: "github", label: `GitHub Intelligence (${projects.length})` },
-          { id: "skills", label: `Skills (${skills.length})` },
-          { id: "exp", label: "Experience & Education" },
-        ].map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setActiveTab(tab.id)}
-            style={{
-              padding: "8px 16px",
-              borderRadius: "8px",
-              border: activeTab === tab.id ? "1px solid var(--accent-border, var(--cv-accent-border))" : "1px solid transparent",
-              background: activeTab === tab.id ? "var(--accent-soft, var(--cv-accent-soft))" : "transparent",
-              color: activeTab === tab.id ? "var(--accent, var(--cv-accent))" : "var(--text-muted, var(--cv-muted))",
-              fontWeight: activeTab === tab.id ? 700 : 500,
-              fontSize: "0.85rem",
-              cursor: "pointer",
-              whiteSpace: "nowrap",
-              transition: "all 0.15s ease",
-            }}
-          >
-            {tab.label}
+        <div className="cvd-cyra-card">
+          <CyraMascot size={76} style={{ margin: "0 auto", display: "block" }} />
+          <h4>Meet Cyra</h4>
+          <p>Your AI Career Companion</p>
+          <button type="button" className="cvd-cyra-btn" onClick={() => setCyraOpen(true)}>
+            Chat with Cyra <ArrowRight size={13} />
           </button>
-        ))}
-      </div>
+        </div>
+      </aside>
 
-      {/* ─── TAB 1: OVERVIEW ─────────────────────────────────────────────── */}
-      {activeTab === "overview" && (
-        <>
-          <section className="cv-editorial-section">
-            <div className="cv-section-index">IDENTITY & STORY</div>
-            <div className="cv-section-content">
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+      {/* ── MAIN WORKSPACE ──────────────────────────────────────────────── */}
+      <div className="cvd-main">
+        {/* TOP HEADER */}
+        <header className="cvd-topbar">
+          <div className="cvd-topbar-left">
+            {sidebarCollapsed && (
+              <button
+                type="button"
+                className="cvd-topbar-toggle-btn"
+                data-testid="sidebar-expand-btn"
+                onClick={toggleSidebarCollapsed}
+                aria-label="Open sidebar"
+                title="Open sidebar"
+              >
+                <PanelLeft size={16} />
+              </button>
+            )}
+            <button type="button" className="cvd-mobile-menu-btn" onClick={() => setMobileSidebarOpen(true)} aria-label="Open Navigation">
+              <Menu size={18} />
+            </button>
+            <h1 className="cvd-page-title">Profile Management</h1>
+          </div>
+
+          <div className="cvd-search-wrap">
+            <Search size={15} color="var(--cvd-text-muted)" style={{ position: "absolute", left: 13, top: "50%", transform: "translateY(-50%)" }} />
+            <input
+              type="text"
+              className="cvd-search-input"
+              placeholder="Search anything (skills, roles, interviews...)"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+            {searchResults.length > 0 && (
+              <div className="cvd-search-dropdown">
+                {searchResults.map((res, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery("");
+                      if (res.onClick) res.onClick();
+                      else if (res.to) navigate(res.to);
+                    }}
+                    style={{ width: "100%", textAlign: "left", padding: "8px 10px", border: "none", borderRadius: "8px", background: "transparent", color: "var(--cvd-text)", cursor: "pointer", display: "flex", justifyContent: "space-between", fontSize: "0.82rem" }}
+                  >
+                    <strong>{res.label}</strong>
+                    <span style={{ color: "var(--cvd-text-muted)", fontSize: "0.74rem" }}>{res.sub}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="cvd-topbar-actions">
+            <button type="button" data-testid="global-theme-toggle" onClick={toggleTheme} className="cvd-icon-btn" aria-label="Toggle Light/Dark Mode">
+              {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
+            <button type="button" onClick={() => setNotifOpen(!notifOpen)} className="cvd-icon-btn" aria-label="Notifications">
+              <Bell size={16} />
+            </button>
+            {notifOpen && (
+              <div style={{ position: "absolute", top: 44, right: 44, width: 260, background: "var(--cvd-surface)", border: "1px solid var(--cvd-border-strong)", borderRadius: "12px", padding: "12px", boxShadow: "var(--cvd-shadow-md)", zIndex: 50, fontSize: "0.8rem" }}>
+                <strong>Profile Status</strong>
+                <div style={{ color: "var(--cvd-text-secondary)", marginTop: 4 }}>Profile completeness: {completenessBreakdown.pct}%</div>
+              </div>
+            )}
+            <div className="cvd-avatar-btn" title={displayName}>{userInitial}</div>
+          </div>
+        </header>
+
+        <main className="cvd-content">
+          {error && (
+            <div style={{ padding: "12px 16px", borderRadius: "10px", background: "rgba(239, 68, 68, 0.12)", border: "1px solid rgba(239, 68, 68, 0.3)", color: "#ef4444", fontSize: "0.85rem", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span>{error}</span>
+              <button type="button" onClick={() => setError("")} style={{ background: "none", border: "none", color: "inherit", cursor: "pointer" }}><X size={15} /></button>
+            </div>
+          )}
+          {notice && (
+            <div style={{ padding: "12px 16px", borderRadius: "10px", background: "rgba(16, 185, 129, 0.12)", border: "1px solid rgba(16, 185, 129, 0.3)", color: "#10b981", fontSize: "0.85rem", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span>{notice}</span>
+              <button type="button" onClick={() => setNotice("")} style={{ background: "none", border: "none", color: "inherit", cursor: "pointer" }}><X size={15} /></button>
+            </div>
+          )}
+
+          {/* ── SECTION 2: RESUME MANAGEMENT HERO CARD ──────────────────── */}
+          <section
+            className="cvd-welcome"
+            style={{ padding: "24px 28px" }}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (e.dataTransfer.files?.[0]) handleResumeUpload(e.dataTransfer.files[0]);
+            }}
+            data-testid="resume-hero-card"
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".pdf,.doc,.docx"
+              style={{ display: "none" }}
+              onChange={(e) => e.target.files?.[0] && handleResumeUpload(e.target.files[0])}
+            />
+
+            <div style={{ display: "flex", alignItems: "center", gap: "24px", flexWrap: "wrap", flex: 1 }}>
+              {/* Resume Illustration */}
+              <svg width="96" height="106" viewBox="0 0 96 106" fill="none" aria-hidden="true" style={{ flexShrink: 0 }}>
+                <rect x="10" y="6" width="76" height="94" rx="12" fill="var(--cvd-surface)" stroke="var(--cvd-blue)" strokeWidth="2" />
+                <circle cx="32" cy="30" r="10" fill="rgba(99,102,241,0.18)" />
+                <circle cx="32" cy="28" r="4" fill="#4f46e5" />
+                <rect x="48" y="24" width="26" height="5" rx="2.5" fill="#6366f1" />
+                <rect x="48" y="33" width="20" height="4" rx="2" fill="#cbd5e1" />
+                <rect x="22" y="52" width="52" height="5" rx="2.5" fill="#cbd5e1" />
+                <rect x="22" y="63" width="44" height="5" rx="2.5" fill="#cbd5e1" />
+                <rect x="22" y="74" width="48" height="5" rx="2.5" fill="#cbd5e1" />
+              </svg>
+
+              <div style={{ flex: 1, minWidth: 260 }}>
+                <h2 style={{ margin: "0 0 6px", fontSize: "1.45rem", fontWeight: 800 }}>Build Your Career Profile</h2>
+                <p style={{ margin: "0 0 14px", fontSize: "0.9rem", color: "var(--cvd-text-secondary)", maxWidth: 620 }}>
+                  Upload your resume, connect your accounts, and keep your profile updated to receive personalized career insights.
+                </p>
+
+                <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={uploadingResume}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "8px",
+                      padding: "10px 20px",
+                      borderRadius: "10px",
+                      border: "none",
+                      background: "linear-gradient(90deg, #4f46e5, #7c3aed)",
+                      color: "#ffffff",
+                      fontWeight: 700,
+                      fontSize: "0.88rem",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <UploadCloud size={17} />
+                    {uploadingResume ? "Uploading…" : latestResume ? "Replace Resume" : "Upload Resume"}
+                  </button>
+                  <span style={{ fontSize: "0.78rem", color: "var(--cvd-text-muted)" }}>
+                    Drag &amp; drop or browse • PDF supported (backend limit: PDF)
+                  </span>
+                </div>
+
+                {uploadingResume && (
+                  <div style={{ marginTop: "10px", maxWidth: 360 }}>
+                    <div style={{ fontSize: "0.75rem", color: "var(--cvd-blue)", marginBottom: 4 }}>{parsingStatus}</div>
+                    <div style={{ height: 6, borderRadius: 999, background: "var(--cvd-border-strong)", overflow: "hidden" }}>
+                      <div style={{ width: `${uploadProgress}%`, height: "100%", background: "linear-gradient(90deg, #2563eb, #7c3aed)" }} />
+                    </div>
+                  </div>
+                )}
+
+                {latestResume && (
+                  <div style={{ marginTop: "14px", padding: "12px 14px", borderRadius: "10px", background: "var(--cvd-surface)", border: "1px solid var(--cvd-border)", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
+                    <div style={{ fontSize: "0.82rem" }}>
+                      <strong style={{ color: "var(--cvd-text)" }}>{latestResume.file_name || latestResume.filename || "Uploaded Resume.pdf"}</strong>
+                      <div style={{ fontSize: "0.74rem", color: "var(--cvd-text-muted)" }}>
+                        Skills: {extractedSkills.length} • Experience: {experience.length} • Education: {educationList.length} • Projects: {projects.length} • Status: {profile?.resume_summary?.parsed ? "Analyzed" : "Uploaded"}
+                      </div>
+                    </div>
+                    {confirmDeleteResumeId === latestResume.id ? (
+                      <div style={{ display: "flex", gap: "6px" }}>
+                        <button type="button" onClick={() => handleDeleteResume(latestResume.id)} style={{ padding: "5px 10px", borderRadius: "6px", border: "none", background: "#ef4444", color: "#fff", fontSize: "0.75rem", fontWeight: 700, cursor: "pointer" }}>
+                          Confirm Remove
+                        </button>
+                        <button type="button" onClick={() => setConfirmDeleteResumeId(null)} style={{ padding: "5px 10px", borderRadius: "6px", border: "1px solid var(--cvd-border)", background: "transparent", color: "var(--cvd-text)", fontSize: "0.75rem", cursor: "pointer" }}>
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button type="button" onClick={() => setConfirmDeleteResumeId(latestResume.id)} style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "5px 10px", borderRadius: "7px", border: "1px solid var(--cvd-border-strong)", background: "transparent", color: "#ef4444", fontSize: "0.75rem", fontWeight: 600, cursor: "pointer" }}>
+                        <Trash2 size={13} /> Remove Resume
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+
+          {/* ── SECTION 3: CONNECTED CODING PROFILES & CERTIFICATES (3 CARDS) ─ */}
+          <section className="cvd-perf-grid" data-testid="coding-certs-cards">
+            {/* Card 1: LeetCode */}
+            <div className="cvd-card" style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", gap: "12px" }}>
+              <div>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "8px" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                    <span style={{ width: 34, height: 34, borderRadius: "9px", background: "rgba(245, 158, 11, 0.14)", color: "#d97706", display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                      <Code2 size={18} />
+                    </span>
+                    <strong style={{ fontSize: "1rem" }}>LeetCode</strong>
+                  </div>
+                  {lcSummary.connected && (
+                    <span style={{ fontSize: "0.72rem", fontWeight: 700, color: "#10b981" }}>@{lcSummary.username}</span>
+                  )}
+                </div>
+                {lcSummary.connected ? (
+                  <div style={{ fontSize: "0.82rem", color: "var(--cvd-text-secondary)", display: "flex", flexDirection: "column", gap: "4px" }}>
+                    <div><strong>{lcSummary.total_solved ?? 0}</strong> problems solved (E: {lcSummary.easy_solved ?? 0} / M: {lcSummary.medium_solved ?? 0} / H: {lcSummary.hard_solved ?? 0})</div>
+                    <div>Streak: {lcSummary.streak ?? 0}d • Last synced: {lastSyncedAt || "Recently"}</div>
+                  </div>
+                ) : (
+                  <p style={{ margin: 0, fontSize: "0.82rem", color: "var(--cvd-text-muted)" }}>
+                    Connect to sync your coding activity, problem stats and streak.
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => { setConnectUsername(lcSummary.username || ""); setConnectModal("LeetCode"); }}
+                style={{ width: "100%", padding: "8px 12px", borderRadius: "999px", border: "1px solid var(--cvd-border-strong)", background: "var(--cvd-surface-subtle)", color: "var(--cvd-text)", fontSize: "0.82rem", fontWeight: 700, cursor: "pointer" }}
+              >
+                {lcSummary.connected ? "Sync LeetCode" : "Connect"}
+              </button>
+            </div>
+
+            {/* Card 2: HackerRank */}
+            <div className="cvd-card" style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", gap: "12px" }}>
+              <div>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "8px" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                    <span style={{ width: 34, height: 34, borderRadius: "9px", background: "rgba(16, 185, 129, 0.14)", color: "#10b981", display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                      <Layers size={18} />
+                    </span>
+                    <strong style={{ fontSize: "1rem" }}>HackerRank</strong>
+                  </div>
+                  {hrSummary.connected && (
+                    <span style={{ fontSize: "0.72rem", fontWeight: 700, color: "#10b981" }}>@{hrSummary.username}</span>
+                  )}
+                </div>
+                {hrSummary.connected ? (
+                  <div style={{ fontSize: "0.82rem", color: "var(--cvd-text-secondary)", display: "flex", flexDirection: "column", gap: "4px" }}>
+                    <div><strong>{hrSummary.total_solved ?? 0}</strong> solved • Badges: {hrSummary.badges?.length ?? 0}</div>
+                    <div>Last synced: {lastSyncedAt || "Recently"}</div>
+                  </div>
+                ) : (
+                  <p style={{ margin: 0, fontSize: "0.82rem", color: "var(--cvd-text-muted)" }}>
+                    Sync your coding profile, badges and contest performance.
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => { setConnectUsername(hrSummary.username || ""); setConnectModal("HackerRank"); }}
+                style={{ width: "100%", padding: "8px 12px", borderRadius: "999px", border: "1px solid var(--cvd-border-strong)", background: "var(--cvd-surface-subtle)", color: "var(--cvd-text)", fontSize: "0.82rem", fontWeight: 700, cursor: "pointer" }}
+              >
+                {hrSummary.connected ? "Sync HackerRank" : "Connect"}
+              </button>
+            </div>
+
+            {/* Card 3: Certificates */}
+            <div className="cvd-card" style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", gap: "12px" }}>
+              <div>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "8px" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                    <span style={{ width: 34, height: 34, borderRadius: "9px", background: "var(--cvd-accent-soft)", color: "var(--cvd-violet)", display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                      <Award size={18} />
+                    </span>
+                    <strong style={{ fontSize: "1rem" }}>Certificates</strong>
+                  </div>
+                  <span style={{ fontSize: "0.74rem", fontWeight: 700, color: "var(--cvd-text-muted)" }}>{certifications.length} added</span>
+                </div>
+                {certifications.length > 0 ? (
+                  <div style={{ fontSize: "0.8rem", color: "var(--cvd-text-secondary)" }}>
+                    Latest: <strong>{certifications[0].certification_name || certifications[0].name}</strong>
+                    {certifications[0].issuing_organization ? ` (${certifications[0].issuing_organization})` : ""}
+                  </div>
+                ) : (
+                  <p style={{ margin: 0, fontSize: "0.82rem", color: "var(--cvd-text-muted)" }}>
+                    Add your certifications to enhance your profile and recommendations.
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setCertModalOpen(true)}
+                style={{ width: "100%", padding: "8px 12px", borderRadius: "999px", border: "1px solid var(--cvd-border-strong)", background: "var(--cvd-surface-subtle)", color: "var(--cvd-text)", fontSize: "0.82rem", fontWeight: 700, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6 }}
+              >
+                <Plus size={14} /> Add Certificates
+              </button>
+            </div>
+          </section>
+
+          {/* ── SECTION 4: AUTOMATIC SYNC CARD ──────────────────────────── */}
+          <section className="cvd-card" data-testid="automatic-sync-card">
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "14px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+                <span style={{ width: 38, height: 38, borderRadius: "10px", background: "var(--cvd-accent-soft)", color: "var(--cvd-blue)", display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                  <RefreshCw size={18} className={syncingAll ? "animate-spin" : ""} />
+                </span>
                 <div>
-                  <h2 style={{ margin: "0 0 6px 0" }}>{display(user?.name, "Your Profile")}</h2>
-                  <p style={{ margin: 0, color: "#64748b" }}>
-                    {display(user?.college)} • {display(user?.degree)} ({display(user?.graduation_year, "—")})
+                  <h3 style={{ margin: 0, fontSize: "0.98rem", fontWeight: 800 }}>Automatic Sync</h3>
+                  <p style={{ margin: 0, fontSize: "0.8rem", color: "var(--cvd-text-muted)" }}>
+                    Keep your profile, skills and knowledge graph up to date{lastSyncedAt ? ` • Last synced at ${lastSyncedAt}` : ""}.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  className="cv-text-button"
-                  onClick={() => setEditing(true)}
-                  style={{ border: "1px solid #cbd5e1", padding: "6px 14px", display: "inline-flex", alignItems: "center", gap: "6px" }}
-                >
-                  <Pencil size={13} /> Edit identity
-                </button>
               </div>
 
-              <div className="cv-evidence-lines" style={{ marginTop: "1.5rem" }}>
-                <div className="cv-evidence-line">
-                  <strong>Profile Readiness Score</strong>
-                  <span style={{ fontWeight: 800, color: "#16a34a" }}>{completeness?.score ?? 0}%</span>
-                </div>
-                <div className="cv-evidence-line">
-                  <strong>Email & Contact</strong>
-                  <span>{display(user?.email)} • {display(user?.phone)}</span>
-                </div>
-                <div className="cv-evidence-line">
-                  <strong>Location</strong>
-                  <span>{display(user?.location)}</span>
-                </div>
-                <div className="cv-evidence-line">
-                  <strong>Resume Asset</strong>
-                  <span>{profile?.resume_summary?.uploaded ? "Uploaded and parsed" : "Not yet uploaded"}</span>
-                </div>
+              <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  onClick={handleSyncAll}
+                  disabled={syncingAll}
+                  style={{ padding: "7px 14px", borderRadius: "8px", border: "1px solid var(--cvd-border-strong)", background: "var(--cvd-surface-subtle)", color: "var(--cvd-text)", fontSize: "0.78rem", fontWeight: 700, cursor: "pointer" }}
+                >
+                  {syncingAll ? "Syncing…" : "Sync Now"}
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={autoSyncEnabled}
+                  onClick={handleToggleAutoSync}
+                  style={{ display: "inline-flex", alignItems: "center", gap: "8px", background: "transparent", border: "none", cursor: "pointer", color: "var(--cvd-text)", fontSize: "0.82rem", fontWeight: 700 }}
+                >
+                  <span style={{ width: 42, height: 22, borderRadius: 999, background: autoSyncEnabled ? "#4f46e5" : "var(--cvd-border-strong)", position: "relative", transition: "background 0.2s" }}>
+                    <span style={{ position: "absolute", top: 3, left: autoSyncEnabled ? 22 : 3, width: 16, height: 16, borderRadius: "50%", background: "#ffffff", transition: "left 0.2s" }} />
+                  </span>
+                  <span>{autoSyncEnabled ? "Auto Sync Enabled" : "Auto Sync Off"}</span>
+                </button>
               </div>
+            </div>
+
+            <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", marginTop: "12px", paddingTop: "12px", borderTop: "1px solid var(--cvd-border)", fontSize: "0.75rem" }}>
+              {[
+                { name: "Resume", ok: resumes.length > 0 },
+                { name: "GitHub", ok: ghSummary.connected },
+                { name: "LeetCode", ok: lcSummary.connected },
+                { name: "HackerRank", ok: hrSummary.connected },
+                { name: "Certificates", ok: certifications.length > 0 },
+              ].map((src) => {
+                const st = sourceSyncState[src.name];
+                return (
+                  <span key={src.name} style={{ padding: "4px 10px", borderRadius: "999px", background: "var(--cvd-surface-subtle)", border: "1px solid var(--cvd-border)", color: st === "syncing" ? "var(--cvd-blue)" : src.ok ? "#10b981" : "var(--cvd-text-muted)", fontWeight: 600 }}>
+                    {src.name}: {st === "syncing" ? "Syncing…" : src.ok ? "Connected" : "Not connected"}
+                  </span>
+                );
+              })}
             </div>
           </section>
 
-          {/* Connected Sources Strip */}
-          <section className="cv-editorial-section">
-            <div className="cv-section-index">SOURCE INTEGRATIONS</div>
-            <div className="cv-section-content">
-              <h2>Connected Evidence Feeds.</h2>
-              <div className="cv-evidence-lines">
-                <div className="cv-evidence-line">
-                  <strong>GitHub</strong>
-                  <span>
-                    {ghSummary?.connected ? (
-                      <span style={{ color: "#16a34a", display: "inline-flex", alignItems: "center", gap: "4px" }}>
-                        <Check size={13} /> Connected ({ghSummary.username})
-                      </span>
-                    ) : (
-                      <button className="cv-text-button" onClick={() => syncSource(syncGithub, "GitHub")}>
-                        <RefreshCw size={12} /> Connect GitHub
-                      </button>
-                    )}
-                  </span>
-                </div>
-                <div className="cv-evidence-line">
-                  <strong>LeetCode</strong>
-                  <span>
-                    {lcSummary?.connected ? (
-                      <span style={{ color: "#16a34a", display: "inline-flex", alignItems: "center", gap: "4px" }}>
-                        <Check size={13} /> Connected ({lcSummary.username} • {lcSummary.total_solved} solved)
-                      </span>
-                    ) : (
-                      <button className="cv-text-button" onClick={() => syncSource(syncLeetCode, "LeetCode")}>
-                        <RefreshCw size={12} /> Connect LeetCode
-                      </button>
-                    )}
-                  </span>
-                </div>
-                <div className="cv-evidence-line">
-                  <strong>HackerRank</strong>
-                  <span>
-                    {hrSummary?.connected ? (
-                      <span style={{ color: "#16a34a", display: "inline-flex", alignItems: "center", gap: "4px" }}>
-                        <Check size={13} /> Connected ({hrSummary.username})
-                      </span>
-                    ) : (
-                      <button className="cv-text-button" onClick={() => syncSource(syncHackerRank, "HackerRank")}>
-                        <RefreshCw size={12} /> Connect HackerRank
-                      </button>
-                    )}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </section>
-        </>
-      )}
+          {/* ── SECTION 5: FULL-WIDTH KNOWLEDGE GRAPH ──────────────────────── */}
+          <div id="profile-knowledge-graph-anchor">
+            <ProfileKnowledgeGraph
+              candidateName={displayName}
+              graphData={knowledgeGraph}
+              skills={allTechnicalSkills}
+              selectedSkillName={selectedGraphSkillName}
+              onSelectSkillName={setSelectedGraphSkillName}
+              onRefreshGraph={() => loadAll({ force: true })}
+              refreshing={loading}
+            />
+          </div>
 
-      {/* ─── TAB 2: CERTIFICATIONS & DRIVE ASSETS ─────────────────────────── */}
-      {activeTab === "certs" && (
-        <section className="cv-editorial-section">
-          <div className="cv-section-index">CREDENTIALS & DRIVE</div>
-          <div className="cv-section-content">
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1rem" }}>
-              <div>
-                <h2 style={{ margin: "0 0 4px 0" }}>Verified Credentials & Drive Files</h2>
-                <p style={{ margin: 0, color: "#64748b", fontSize: "0.9rem" }}>
-                  Certificates attached through Google Drive links or parsed from PDF files.
-                </p>
-              </div>
-              <button
-                type="button"
-                className="cv-opening-cta"
-                onClick={() => setShowAddCertModal(true)}
-                style={{ padding: "8px 16px", fontSize: "0.85rem" }}
-              >
-                <Plus size={14} /> Attach Drive Certificate
-              </button>
-            </div>
-
-            {certifications.length === 0 ? (
-              <div style={{ background: "var(--surface-2, var(--cv-bg-subtle))", padding: "2.5rem", borderRadius: "12px", textAlign: "center", border: "1px dashed var(--border, var(--cv-border))" }}>
-                <Award size={36} color="var(--accent, var(--cv-accent))" style={{ marginBottom: "10px" }} />
-                <h3 style={{ margin: "0 0 6px 0", color: "var(--text, var(--cv-text))" }}>No certifications attached yet</h3>
-                <p style={{ margin: "0 0 16px 0", color: "var(--text-muted, var(--cv-muted))", fontSize: "0.88rem" }}>
-                  Attach a Google Drive share link or upload a PDF to extract certificate skills and credentials.
-                </p>
-                <button
-                  type="button"
-                  className="cv-opening-cta"
-                  onClick={() => setShowAddCertModal(true)}
+          {/* ── SECTION 6: PROFILE SUMMARY (CANDIDATE DOSSIER) ───────────── */}
+          <section
+            className="cvd-card"
+            data-testid="profile-summary-card"
+            style={{
+              position: "relative",
+              overflow: "hidden",
+              background:
+                theme === "dark"
+                  ? "linear-gradient(135deg, rgba(30, 27, 75, 0.45) 0%, var(--cvd-surface, #0f172a) 52%, rgba(15, 23, 42, 0.95) 100%)"
+                  : "linear-gradient(135deg, rgba(99, 102, 241, 0.06) 0%, var(--cvd-surface, #ffffff) 52%, #f8fafc 100%)",
+              border:
+                theme === "dark"
+                  ? "1px solid rgba(99, 102, 241, 0.28)"
+                  : "1px solid rgba(99, 102, 241, 0.22)",
+            }}
+          >
+            {/* Top Identity Banner */}
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "16px",
+                paddingBottom: "18px",
+                borderBottom: "1px solid var(--cvd-border)",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: "16px", minWidth: 0 }}>
+                <div
+                  style={{
+                    width: 60,
+                    height: 60,
+                    borderRadius: "18px",
+                    background: "linear-gradient(135deg, #6366f1 0%, #8b5cf6 55%, #06b6d4 100%)",
+                    padding: 2,
+                    boxShadow:
+                      theme === "dark"
+                        ? "0 10px 24px -8px rgba(99, 102, 241, 0.65)"
+                        : "0 10px 20px -8px rgba(99, 102, 241, 0.35)",
+                    flexShrink: 0,
+                  }}
                 >
-                  <Plus size={14} /> Attach Drive Link or PDF
-                </button>
-              </div>
-            ) : (
-              <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: "1.25rem" }}>
-                {certifications.map((c, i) => {
-                  const certTitle = c.certification_name || c.name || "Professional Certification";
-                  const issuer = c.issuing_organization || c.issuer || c.provider || "Recognized Issuer";
-                  const fileUrl = c.certificate_file_url || c.credential_url;
-                  const skillsList = c.extracted_skills || [];
-                  const isVerified = c.verification_status === "VERIFIED";
-
-                  return (
-                    <div
-                      key={c.id || i}
-                      style={{
-                        background: "var(--surface, var(--cv-surface))",
-                        border: "1px solid var(--border, var(--cv-border))",
-                        borderRadius: "14px",
-                        padding: "1.5rem",
-                        boxShadow: "0 2px 5px rgba(0,0,0,0.03)",
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: "1rem",
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", flexWrap: "wrap", gap: "10px" }}>
-                        <div style={{ display: "flex", gap: "14px" }}>
-                          <div
-                            style={{
-                              width: 44,
-                              height: 44,
-                              borderRadius: "10px",
-                              background: "var(--accent-soft, var(--cv-accent-soft))",
-                              color: "var(--accent, var(--cv-accent))",
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              flexShrink: 0,
-                            }}
-                          >
-                            <Award size={24} />
-                          </div>
-                          <div>
-                            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                              <h3 style={{ margin: 0, fontSize: "1.1rem", color: "var(--text, var(--cv-text))", fontWeight: 700 }}>
-                                {certTitle}
-                              </h3>
-                              <span
-                                style={{
-                                  fontSize: "0.72rem",
-                                  padding: "2px 8px",
-                                  borderRadius: "12px",
-                                  background: isVerified ? "var(--success-soft, rgba(22, 163, 74, 0.12))" : "var(--accent-soft, var(--cv-accent-soft))",
-                                  color: isVerified ? "var(--success, var(--cv-success))" : "var(--accent, var(--cv-accent))",
-                                  fontWeight: 700,
-                                }}
-                              >
-                                {isVerified ? "✓ Verified Credential" : "Verification Pending"}
-                              </span>
-                            </div>
-                            <div style={{ fontSize: "0.85rem", color: "var(--text-muted, var(--cv-muted))", marginTop: "3px" }}>
-                              <strong>{issuer}</strong> {c.issue_date && <> • Issued {c.issue_date}</>}
-                              {c.credential_id && <> • ID: <code>{c.credential_id}</code></>}
-                            </div>
-                          </div>
-                        </div>
-
-                        {fileUrl && (
-                          <a
-                            href={fileUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            style={{
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: "6px",
-                              padding: "7px 14px",
-                              borderRadius: "8px",
-                              background: "var(--accent-soft, var(--cv-accent-soft))",
-                              color: "var(--accent, var(--cv-accent))",
-                              border: "1px solid var(--accent-border, var(--cv-accent-border))",
-                              fontSize: "0.82rem",
-                              fontWeight: 600,
-                              textDecoration: "none",
-                              boxShadow: "0 1px 3px rgba(0,0,0,0.05)",
-                            }}
-                          >
-                            <ExternalLink size={13} />
-                            Open in Google Drive / PDF
-                          </a>
-                        )}
-                      </div>
-
-                      {/* PDF Extracted Skills */}
-                      {skillsList.length > 0 && (
-                        <div style={{ background: "var(--surface-2, var(--cv-bg-subtle))", padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border, var(--cv-border))" }}>
-                          <div style={{ fontSize: "0.75rem", fontWeight: 700, color: "var(--text-muted, var(--cv-muted))", textTransform: "uppercase", marginBottom: "6px", display: "flex", alignItems: "center", gap: "5px" }}>
-                            <Sparkles size={12} color="var(--accent, var(--cv-accent))" /> Extracted Skills from PDF Content:
-                          </div>
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                            {skillsList.map((sk, ski) => (
-                              <span
-                                key={ski}
-                                style={{
-                                  fontSize: "0.78rem",
-                                  padding: "3px 10px",
-                                  borderRadius: "6px",
-                                  border: "1px solid var(--border, var(--cv-border))",
-                                  background: "var(--surface, var(--cv-surface))",
-                                  color: "var(--text, var(--cv-text))",
-                                  fontWeight: 600,
-                                }}
-                              >
-                                {sk}
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </section>
-      )}
-
-      {/* ─── TAB 3: LEETCODE & HACKERRANK DSA ─────────────────────────────── */}
-      {activeTab === "dsa" && (
-        <section className="cv-editorial-section">
-          <div className="cv-section-index">ALGORITHMIC MASTERY</div>
-          <div className="cv-section-content">
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1.25rem" }}>
-              <div>
-                <h2 style={{ margin: "0 0 4px 0" }}>LeetCode & HackerRank Problem Solving</h2>
-                <p style={{ margin: 0, color: "#64748b", fontSize: "0.9rem" }}>
-                  Connected stats generate personalized similar-style practice problems and adaptive DSA roadmaps.
-                </p>
-              </div>
-              <Link
-                to="/dsa-practice"
-                className="cv-opening-cta"
-                style={{ padding: "8px 16px", fontSize: "0.85rem", textDecoration: "none" }}
-              >
-                <Code2 size={14} /> Open DSA Practice & Roadmap
-              </Link>
-            </div>
-
-            {/* Solved Stats Grid */}
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "1rem", marginBottom: "1.5rem" }}>
-              <div style={{ background: "var(--surface, var(--cv-surface))", border: "1px solid var(--border, var(--cv-border))", borderRadius: "12px", padding: "1.25rem", textAlign: "center" }}>
-                <div style={{ fontSize: "0.8rem", color: "var(--cv-text-muted)", fontWeight: 700 }}>TOTAL SOLVED</div>
-                <div style={{ fontSize: "2rem", fontWeight: 800, color: "var(--cv-text)" }}>{lcSummary?.total_solved || 0}</div>
-                <div style={{ fontSize: "0.78rem", color: "var(--cv-text-muted)" }}>LeetCode verified</div>
-              </div>
-              <div style={{ background: "var(--cv-surface)", border: "1px solid var(--cv-border)", borderRadius: "12px", padding: "1.25rem", textAlign: "center" }}>
-                <div style={{ fontSize: "0.8rem", color: "var(--cv-success)", fontWeight: 700 }}>EASY</div>
-                <div style={{ fontSize: "2rem", fontWeight: 800, color: "var(--cv-success)" }}>{lcSummary?.easy_solved || 0}</div>
-                <div style={{ fontSize: "0.78rem", color: "var(--cv-text-muted)" }}>Foundational</div>
-              </div>
-              <div style={{ background: "var(--cv-surface)", border: "1px solid var(--cv-border)", borderRadius: "12px", padding: "1.25rem", textAlign: "center" }}>
-                <div style={{ fontSize: "0.8rem", color: "var(--cv-warning)", fontWeight: 700 }}>MEDIUM</div>
-                <div style={{ fontSize: "2rem", fontWeight: 800, color: "var(--cv-warning)" }}>{lcSummary?.medium_solved || 0}</div>
-                <div style={{ fontSize: "0.78rem", color: "var(--cv-text-muted)" }}>Core interview standard</div>
-              </div>
-              <div style={{ background: "var(--cv-surface)", border: "1px solid var(--cv-border)", borderRadius: "12px", padding: "1.25rem", textAlign: "center" }}>
-                <div style={{ fontSize: "0.8rem", color: "var(--cv-danger)", fontWeight: 700 }}>HARD</div>
-                <div style={{ fontSize: "2rem", fontWeight: 800, color: "var(--cv-danger)" }}>{lcSummary?.hard_solved || 0}</div>
-                <div style={{ fontSize: "0.78rem", color: "var(--cv-text-muted)" }}>Advanced subproblems</div>
-              </div>
-            </div>
-
-            <div style={{ background: "var(--cv-bg-subtle)", padding: "1.5rem", borderRadius: "12px", border: "1px solid var(--cv-border)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <div>
-                <h4 style={{ margin: "0 0 4px 0", color: "var(--cv-text)" }}>Adaptive DSA Problem Generator Ready</h4>
-                <p style={{ margin: 0, fontSize: "0.88rem", color: "var(--cv-text-muted)" }}>
-                  The agent creates questions identical in flavor to your weak topics (DP, Graphs, Binary Search) with step-by-step hints and roadmap progression.
-                </p>
-              </div>
-              <Link
-                to="/dsa-practice"
-                className="cv-opening-cta"
-                style={{ textDecoration: "none" }}
-              >
-                Open DSA Studio &rarr;
-              </Link>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* ─── TAB 4: GITHUB INTELLIGENCE ─────────────────────────────────── */}
-      {activeTab === "github" && (
-        <section className="cv-editorial-section">
-          <div className="cv-section-index">CODE & REPOSITORIES</div>
-          <div className="cv-section-content">
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1rem" }}>
-              <div>
-                <h2 style={{ margin: "0 0 4px 0" }}>GitHub Engineering Portfolio</h2>
-                <p style={{ margin: 0, color: "var(--text-muted, var(--cv-muted))", fontSize: "0.9rem" }}>
-                  Synced repositories, commit evidence, and primary technologies.
-                </p>
-              </div>
-              <button
-                type="button"
-                className="cv-text-button"
-                onClick={() => syncSource(syncGithub, "GitHub", ghSummary?.username)}
-                style={{ border: "1px solid var(--border, var(--cv-border))", padding: "6px 14px" }}
-              >
-                <RefreshCw size={13} /> Re-sync GitHub
-              </button>
-            </div>
-
-            {projects.length === 0 ? (
-              <p>No repositories analyzed yet. Sync your GitHub username to populate project evidence.</p>
-            ) : (
-              <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: "10px" }}>
-                {projects.map((p, i) => (
                   <div
-                    key={i}
                     style={{
-                      background: "var(--surface, var(--cv-surface))",
-                      border: "1px solid var(--border, var(--cv-border))",
-                      borderRadius: "10px",
-                      padding: "1rem 1.25rem",
+                      width: "100%",
+                      height: "100%",
+                      borderRadius: "16px",
+                      background: theme === "dark" ? "#0b1120" : "#ffffff",
                       display: "flex",
                       alignItems: "center",
-                      justifyContent: "space-between",
+                      justifyContent: "center",
+                      fontSize: "1.15rem",
+                      fontWeight: 900,
+                      color: theme === "dark" ? "#e0e7ff" : "#4338ca",
+                      letterSpacing: "0.04em",
                     }}
                   >
-                    <div>
-                      <strong style={{ fontSize: "0.95rem", color: "var(--text, var(--cv-text))" }}>
-                        {p.title || p.name || p.repo_name}
-                      </strong>
-                      <div style={{ fontSize: "0.82rem", color: "var(--text-muted, var(--cv-muted))", marginTop: "2px" }}>
-                        {p.language || p.primary_language || "Code repository"}
-                        {p.stars !== undefined && ` • ⭐ ${p.stars} stars`}
-                      </div>
+                    {(userProfile.name || "DK")
+                      .split(/\s+/)
+                      .filter(Boolean)
+                      .slice(0, 2)
+                      .map((w) => w[0]?.toUpperCase())
+                      .join("") || "U"}
+                  </div>
+                </div>
+
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                    <h3 style={{ margin: 0, fontSize: "1.18rem", fontWeight: 800, color: "var(--cvd-text)" }}>
+                      {userProfile.name || "Candidate Profile"}
+                    </h3>
+                    <span
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 5,
+                        padding: "3px 10px",
+                        borderRadius: 999,
+                        background: theme === "dark" ? "rgba(16, 185, 129, 0.14)" : "rgba(16, 185, 129, 0.1)",
+                        border: "1px solid rgba(16, 185, 129, 0.35)",
+                        color: theme === "dark" ? "#34d399" : "#047857",
+                        fontSize: "0.72rem",
+                        fontWeight: 700,
+                      }}
+                    >
+                      <ShieldCheck size={12} />
+                      {[resumes.length > 0, ghSummary.connected, lcSummary.connected, hrSummary.connected, certifications.length > 0].filter(Boolean).length}/5 Sources Active
+                    </span>
+                  </div>
+
+                  <div style={{ marginTop: 4, fontSize: "0.86rem", fontWeight: 600, color: theme === "dark" ? "#a5b4fc" : "#4f46e5" }}>
+                    {careerPrefs.careerGoals || userProfile.bio || "Aspiring Software & AI Engineer"}
+                  </div>
+
+                  <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "12px", marginTop: 8, fontSize: "0.77rem", color: "var(--cvd-text-muted)" }}>
+                    {(userProfile.email || authUser?.email) && (
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                        <Mail size={13} color={theme === "dark" ? "#818cf8" : "#4f46e5"} />
+                        {userProfile.email || authUser?.email}
+                      </span>
+                    )}
+                    {userProfile.phone && (
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                        <Phone size={13} color={theme === "dark" ? "#38bdf8" : "#0284c7"} />
+                        {userProfile.phone}
+                      </span>
+                    )}
+                    {userProfile.location && (
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                        <MapPin size={13} color={theme === "dark" ? "#34d399" : "#059669"} />
+                        {userProfile.location}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                data-testid="edit-profile-btn"
+                onClick={() => setEditModalOpen(true)}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  padding: "8px 14px",
+                  borderRadius: "10px",
+                  border: theme === "dark" ? "1px solid rgba(129, 140, 248, 0.45)" : "1px solid rgba(79, 70, 229, 0.3)",
+                  background: theme === "dark" ? "rgba(99, 102, 241, 0.16)" : "rgba(79, 70, 229, 0.08)",
+                  color: theme === "dark" ? "#e0e7ff" : "#4338ca",
+                  fontSize: "0.8rem",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                <Pencil size={13} /> Edit Profile
+              </button>
+            </div>
+
+            {/* Bento Detail Grid: Academic + Career Focus + Platform Footprint */}
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))",
+                gap: "12px",
+                marginTop: "16px",
+              }}
+            >
+              {/* Academic Anchor */}
+              <div
+                style={{
+                  padding: "13px 14px",
+                  borderRadius: "12px",
+                  border: "1px solid var(--cvd-border)",
+                  background: theme === "dark" ? "rgba(15, 23, 42, 0.55)" : "var(--cvd-surface-subtle, #f8fafc)",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: "0.72rem", fontWeight: 700, color: theme === "dark" ? "#38bdf8" : "#0284c7", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                  <GraduationCap size={14} /> Education
+                </div>
+                <div style={{ marginTop: 6, fontSize: "0.86rem", fontWeight: 700, color: "var(--cvd-text)", lineHeight: 1.4 }}>
+                  {userProfile.degree || userProfile.college
+                    ? `${userProfile.degree || ""}${userProfile.college ? ` • ${userProfile.college}` : ""}${userProfile.graduation_year ? ` (${userProfile.graduation_year})` : ""}`.trim()
+                    : "Add your degree & institution"}
+                </div>
+              </div>
+
+              {/* Target Roles & Interests */}
+              <div
+                style={{
+                  padding: "13px 14px",
+                  borderRadius: "12px",
+                  border: "1px solid var(--cvd-border)",
+                  background: theme === "dark" ? "rgba(15, 23, 42, 0.55)" : "var(--cvd-surface-subtle, #f8fafc)",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: "0.72rem", fontWeight: 700, color: theme === "dark" ? "#c084fc" : "#7e22ce", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                  <Target size={14} /> Target Roles & Interests
+                </div>
+                <div style={{ marginTop: 8, display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {careerPrefs.preferredRoles || careerPrefs.interests ? (
+                    `${careerPrefs.preferredRoles || ""}${careerPrefs.preferredRoles && careerPrefs.interests ? ", " : ""}${careerPrefs.interests || ""}`
+                      .split(",")
+                      .map((s) => s.trim())
+                      .filter(Boolean)
+                      .slice(0, 5)
+                      .map((tag) => (
+                        <span
+                          key={tag}
+                          style={{
+                            padding: "3px 9px",
+                            borderRadius: 999,
+                            background: theme === "dark" ? "rgba(168, 85, 247, 0.14)" : "rgba(147, 51, 234, 0.08)",
+                            border: "1px solid rgba(168, 85, 247, 0.3)",
+                            color: theme === "dark" ? "#e9d5ff" : "#6b21a8",
+                            fontSize: "0.74rem",
+                            fontWeight: 600,
+                          }}
+                        >
+                          {tag}
+                        </span>
+                      ))
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setEditModalOpen(true)}
+                      style={{
+                        padding: "4px 10px",
+                        borderRadius: 999,
+                        border: "1px dashed rgba(168, 85, 247, 0.45)",
+                        background: "transparent",
+                        color: theme === "dark" ? "#c084fc" : "#7e22ce",
+                        fontSize: "0.75rem",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      + Set target roles & interests
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Live Platform Footprint */}
+              <div
+                style={{
+                  padding: "13px 14px",
+                  borderRadius: "12px",
+                  border: "1px solid var(--cvd-border)",
+                  background: theme === "dark" ? "rgba(15, 23, 42, 0.55)" : "var(--cvd-surface-subtle, #f8fafc)",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: "0.72rem", fontWeight: 700, color: theme === "dark" ? "#34d399" : "#047857", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                  <Sparkles size={14} /> Verified Footprint
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6, marginTop: 8, textAlign: "center" }}>
+                  {[
+                    { label: "Skills", val: allTechnicalSkills.length },
+                    { label: "Projects", val: projects.length },
+                    { label: "DSA", val: (lcSummary.total_solved ?? 0) + (hrSummary.total_solved ?? 0) },
+                    { label: "Certs", val: certifications.length },
+                  ].map((m) => (
+                    <div
+                      key={m.label}
+                      style={{
+                        padding: "5px 4px",
+                        borderRadius: 8,
+                        background: theme === "dark" ? "rgba(30, 41, 59, 0.6)" : "#ffffff",
+                        border: "1px solid var(--cvd-border)",
+                      }}
+                    >
+                      <div style={{ fontSize: "0.95rem", fontWeight: 800, color: "var(--cvd-text)" }}>{m.val}</div>
+                      <div style={{ fontSize: "0.66rem", color: "var(--cvd-text-muted)", fontWeight: 600 }}>{m.label}</div>
                     </div>
-                    {p.repo_url && (
-                      <a
-                        href={p.repo_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        style={{ color: "var(--accent, var(--cv-accent))", fontSize: "0.82rem", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px" }}
-                      >
-                        View code <ExternalLink size={12} />
-                      </a>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Core Evidenced Skills Strip */}
+            <div style={{ marginTop: "14px", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "10px" }}>
+              <span style={{ fontSize: "0.75rem", fontWeight: 700, color: "var(--cvd-text-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                Top Core Skills
+              </span>
+              <div style={{ display: "flex", gap: "7px", flexWrap: "wrap", justifyContent: "flex-end" }}>
+                {(() => {
+                  const cleanSkills = [...allTechnicalSkills]
+                    .filter((sk) => {
+                      const n = String(sk?.name || "").toLowerCase();
+                      return n && !n.startsWith("dsa ") && !n.startsWith("skill ") && !/^project\s+\d+/.test(n) && n !== "comprehensive";
+                    })
+                    .sort((a, b) => (b.evidence_count || b.sources?.length || 0) - (a.evidence_count || a.sources?.length || 0));
+                  const shown = cleanSkills.slice(0, 8);
+                  if (shown.length === 0) {
+                    return <span style={{ color: "var(--cvd-text-muted)", fontSize: "0.8rem" }}>None recorded</span>;
+                  }
+                  return (
+                    <>
+                      {shown.map((sk) => (
+                        <button
+                          key={sk.name}
+                          type="button"
+                          onClick={() => {
+                            setSelectedGraphSkillName(sk.name);
+                            const el = document.getElementById("profile-knowledge-graph-anchor");
+                            if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+                          }}
+                          style={{
+                            padding: "4px 10px",
+                            borderRadius: 999,
+                            background: theme === "dark" ? "rgba(56, 189, 248, 0.1)" : "rgba(2, 132, 199, 0.08)",
+                            border: theme === "dark" ? "1px solid rgba(56, 189, 248, 0.28)" : "1px solid rgba(2, 132, 199, 0.25)",
+                            color: theme === "dark" ? "#e0f2fe" : "#0369a1",
+                            fontSize: "0.75rem",
+                            fontWeight: 600,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {sk.name}
+                        </button>
+                      ))}
+                      {allTechnicalSkills.length > shown.length && (
+                        <span style={{ padding: "4px 9px", borderRadius: 999, background: "var(--cvd-accent-soft)", color: "var(--cvd-blue)", fontSize: "0.75rem", fontWeight: 700 }}>
+                          +{allTechnicalSkills.length - shown.length} more
+                        </span>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+            </div>
+          </section>
+
+          {/* ── SECTION 7: YOUR TECHNICAL IDENTITY (10-DOMAIN SKILL DASHBOARD) ─ */}
+          <TechnicalIdentitySection
+            graphData={knowledgeGraph}
+            skills={allTechnicalSkills}
+            connectedSourcesCount={
+              [
+                resumes.length > 0,
+                ghSummary.connected,
+                lcSummary.connected,
+                hrSummary.connected,
+                certifications.length > 0,
+              ].filter(Boolean).length
+            }
+            selectedSkillName={selectedGraphSkillName}
+            onSelectSkill={(skillName) => {
+              setSelectedGraphSkillName(skillName);
+              const el = document.getElementById("profile-knowledge-graph-anchor");
+              if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+            }}
+          />
+
+          {/* ── SECTION 8 & 9: COMPLETENESS INDICATOR + RECENT ACTIVITY ──── */}
+          <section className="cvd-bottom-grid">
+            {/* Completeness Breakdown */}
+            <div className="cvd-card" data-testid="profile-completeness-card">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: "0.98rem", fontWeight: 800 }}>Career Profile Completeness</h3>
+                  <p style={{ margin: "2px 0 0", fontSize: "0.78rem", color: "var(--cvd-text-muted)" }}>
+                    Calculated from verified profile fields and connected sources.
+                  </p>
+                </div>
+                <strong style={{ fontSize: "1.25rem", color: "var(--cvd-violet)" }}>{completenessBreakdown.pct}%</strong>
+              </div>
+              <div style={{ height: 8, borderRadius: 999, background: "var(--cvd-border-strong)", overflow: "hidden", marginBottom: "14px" }}>
+                <div style={{ width: `${completenessBreakdown.pct}%`, height: "100%", background: "linear-gradient(90deg, #2563eb, #7c3aed)" }} />
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: "8px" }}>
+                {completenessBreakdown.items.map((item) => (
+                  <div key={item.label} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 10px", borderRadius: "8px", background: "var(--cvd-surface-subtle)", border: "1px solid var(--cvd-border)", fontSize: "0.78rem" }}>
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontWeight: 600 }}>
+                      {item.done ? <CheckCircle2 size={14} color="#10b981" /> : <AlertCircle size={14} color="#f59e0b" />}
+                      {item.label}
+                    </span>
+                    {!item.done && (
+                      <button type="button" onClick={item.action} style={{ background: "none", border: "none", color: "var(--cvd-blue)", fontWeight: 700, fontSize: "0.74rem", cursor: "pointer" }}>
+                        {item.actionLabel} →
+                      </button>
                     )}
                   </div>
                 ))}
               </div>
-            )}
-          </div>
-        </section>
-      )}
-
-      {/* ─── TAB 5: SKILLS ─────────────────────────────────────────────── */}
-      {activeTab === "skills" && (
-        <section className="cv-editorial-section">
-          <div className="cv-section-index">SKILLS INDEX</div>
-          <div className="cv-section-content">
-            <h2 style={{ margin: "0 0 4px 0" }}>Verified Skills & Interview Cheat Sheets</h2>
-            <p style={{ margin: "0 0 1.5rem 0", color: "var(--text-muted, var(--cv-muted))", fontSize: "0.9rem" }}>
-              Click any skill badge to inspect its <strong>Top 5 Interview Questions</strong>, model answers, and practical challenge.
-            </p>
-
-            {groupedSkills.length > 0 ? (
-              groupedSkills.map((group) => (
-                <div key={group.category} style={{ marginBottom: "1.5rem" }}>
-                  <div style={{ fontSize: "0.78rem", fontWeight: 700, letterSpacing: "0.08em", color: "var(--text-muted, var(--cv-muted))", textTransform: "uppercase", marginBottom: "0.5rem" }}>
-                    {group.category}
-                  </div>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
-                    {list(group.skills).map((s) => (
-                      <span
-                        key={s.name}
-                        style={{
-                          border: "1px solid var(--border, var(--cv-border))",
-                          padding: "6px 12px",
-                          fontSize: "0.85rem",
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "6px",
-                          background: "var(--surface, var(--cv-surface))",
-                          borderRadius: "6px",
-                          fontWeight: 600,
-                          color: "var(--text, var(--cv-text))",
-                        }}
-                      >
-                        <CheckCircle2 size={13} color="var(--success, var(--cv-success))" />
-                        {s.name}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              ))
-            ) : (
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
-                {skills.map((s) => (
-                  <span
-                    key={s.name}
-                    style={{
-                      border: "1px solid var(--border, var(--cv-border))",
-                      padding: "6px 12px",
-                      borderRadius: "6px",
-                      background: "var(--surface, var(--cv-surface))",
-                      fontSize: "0.84rem",
-                      fontWeight: 600,
-                      color: "var(--text, var(--cv-text))",
-                    }}
-                  >
-                    {s.name}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
-      )}
-
-      {/* ─── TAB 6: EXPERIENCE & EDUCATION ───────────────────────────────── */}
-      {activeTab === "exp" && (
-        <>
-          {experience.length > 0 && (
-            <section className="cv-editorial-section">
-              <div className="cv-section-index">EXPERIENCE</div>
-              <div className="cv-section-content">
-                <h2>Professional Trajectory</h2>
-                <div className="cv-evidence-lines">
-                  {experience.map((exp, i) => (
-                    <div className="cv-evidence-line" key={i}>
-                      <strong>
-                        {exp.title || exp.role} {exp.company ? `— ${exp.company}` : ""}
-                      </strong>
-                      <span>{exp.start_date || exp.duration || ""}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </section>
-          )}
-
-          {education.length > 0 && (
-            <section className="cv-editorial-section">
-              <div className="cv-section-index">EDUCATION</div>
-              <div className="cv-section-content">
-                <h2>Academic Foundation</h2>
-                <div className="cv-evidence-lines">
-                  {education.map((e, i) => (
-                    <div className="cv-evidence-line" key={i}>
-                      <strong>{e.degree || e.qualification || "Degree"}</strong>
-                      <span>{e.institution || e.college || e.graduation_year || ""}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </section>
-          )}
-        </>
-      )}
-
-      {/* ─── MODAL: ATTACH GOOGLE DRIVE CERTIFICATE ──────────────────────── */}
-      {showAddCertModal && (
-        <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 9999,
-            background: "rgba(15, 23, 42, 0.75)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "1.5rem",
-          }}
-          onClick={() => setShowAddCertModal(false)}
-        >
-          <div
-            style={{
-              background: "var(--surface, var(--cv-surface))",
-              border: "1px solid var(--border, var(--cv-border))",
-              width: "100%",
-              maxWidth: "540px",
-              borderRadius: "14px",
-              padding: "2rem",
-              boxShadow: "0 20px 40px rgba(0,0,0,0.3)",
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1.25rem" }}>
-              <h3 style={{ margin: 0, fontSize: "1.2rem", color: "var(--text, var(--cv-text))" }}>Attach Google Drive Certificate</h3>
-              <button
-                type="button"
-                onClick={() => setShowAddCertModal(false)}
-                style={{ border: "none", background: "none", cursor: "pointer", color: "var(--text-muted, var(--cv-muted))" }}
-              >
-                <X size={18} />
-              </button>
             </div>
 
-            <form onSubmit={handleDriveImport} style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-              <div>
-                <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 700, color: "var(--text-muted, var(--cv-muted))", marginBottom: "4px" }}>
-                  Google Drive Shareable Link (or public URL)
-                </label>
-                <input
-                  type="url"
-                  required
-                  placeholder="https://drive.google.com/file/d/.../view"
-                  value={newCertDriveUrl}
-                  onChange={(e) => setNewCertDriveUrl(e.target.value)}
-                  style={{ width: "100%", padding: "10px 12px", border: "1px solid var(--border, var(--cv-border))", background: "var(--surface-2, var(--cv-bg-subtle))", color: "var(--text, var(--cv-text))", borderRadius: "6px", outline: "none" }}
-                />
+            {/* Recent Profile Activity */}
+            <div className="cvd-card" data-testid="profile-recent-activity">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
+                <h3 style={{ margin: 0, fontSize: "0.98rem", fontWeight: 800 }}>Recent Profile Activity</h3>
+                <Link to="/question-bank" style={{ fontSize: "0.78rem", fontWeight: 700, color: "var(--cvd-blue)", textDecoration: "none" }}>
+                  View All Activity →
+                </Link>
               </div>
-
-              <div>
-                <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 700, color: "var(--text-muted, var(--cv-muted))", marginBottom: "4px" }}>
-                  Certificate / Course Title
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. Meta Front-End Developer Certificate"
-                  value={newCertName}
-                  onChange={(e) => setNewCertName(e.target.value)}
-                  style={{ width: "100%", padding: "10px 12px", border: "1px solid var(--border, var(--cv-border))", background: "var(--surface-2, var(--cv-bg-subtle))", color: "var(--text, var(--cv-text))", borderRadius: "6px", outline: "none" }}
-                />
-              </div>
-
-              {certActionMsg && (
-                <div style={{ fontSize: "0.85rem", color: certActionMsg.includes("success") ? "var(--success, var(--cv-success))" : "var(--danger, var(--cv-danger))" }}>
-                  {certActionMsg}
+              {(activityMetrics.recentActivities || []).length === 0 ? (
+                <div style={{ fontSize: "0.82rem", color: "var(--cvd-text-muted)", padding: "12px 0" }}>
+                  No recorded profile activity yet. Upload a resume, connect a coding account, or update your profile.
+                </div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                  {activityMetrics.recentActivities.slice(0, 5).map((act, idx) => (
+                    <div key={act.id || idx} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "9px 11px", borderRadius: "8px", background: "var(--cvd-surface-subtle)", border: "1px solid var(--cvd-border)", fontSize: "0.8rem" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <Clock size={14} color="var(--cvd-violet)" />
+                        <div>
+                          <div style={{ fontWeight: 700 }}>{act.title}</div>
+                          {act.detail && <div style={{ fontSize: "0.72rem", color: "var(--cvd-text-muted)" }}>{act.detail}</div>}
+                        </div>
+                      </div>
+                      <span style={{ fontSize: "0.72rem", color: "var(--cvd-text-muted)" }}>{act.date}</span>
+                    </div>
+                  ))}
                 </div>
               )}
+            </div>
+          </section>
+        </main>
+      </div>
 
-              <div style={{ display: "flex", gap: "10px", marginTop: "8px" }}>
-                <button
-                  type="submit"
-                  className="cv-opening-cta"
-                  disabled={certActionLoading || !newCertDriveUrl}
-                >
-                  {certActionLoading ? "Importing & Parsing PDF..." : "Import & Parse Skills"}
-                </button>
-                <button
-                  type="button"
-                  className="cv-text-button"
-                  onClick={() => setShowAddCertModal(false)}
-                >
-                  Cancel
-                </button>
+      {/* ── MODAL: CONNECT CODING ACCOUNT (LeetCode / HackerRank / GitHub) ─ */}
+      {connectModal && (
+        <div className="cvd-drawer-backdrop" style={{ alignItems: "center", justifyContent: "center" }} onClick={() => setConnectModal(null)}>
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleConnectSubmit}
+            style={{ width: "min(420px, 92vw)", background: "var(--cvd-surface)", border: "1px solid var(--cvd-border-strong)", borderRadius: "14px", padding: "22px", display: "flex", flexDirection: "column", gap: "14px" }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <h3 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 800 }}>Connect {connectModal}</h3>
+              <button type="button" onClick={() => setConnectModal(null)} style={{ background: "none", border: "none", color: "var(--cvd-text)", cursor: "pointer" }}><X size={18} /></button>
+            </div>
+            <label style={{ fontSize: "0.82rem", fontWeight: 600 }}>
+              {connectModal} Username
+              <input
+                type="text"
+                required
+                value={connectUsername}
+                onChange={(e) => setConnectUsername(e.target.value)}
+                placeholder={`Enter your ${connectModal} username`}
+                style={{ width: "100%", marginTop: 6, height: 38, padding: "0 12px", boxSizing: "border-box", borderRadius: "8px", border: "1px solid var(--cvd-border-strong)", background: "var(--cvd-surface-subtle)", color: "var(--cvd-text)" }}
+              />
+            </label>
+            <button type="submit" disabled={connecting} style={{ padding: "10px 16px", borderRadius: "8px", border: "none", background: "linear-gradient(90deg, #2563eb, #7c3aed)", color: "#fff", fontWeight: 700, cursor: "pointer" }}>
+              {connecting ? "Synchronizing…" : `Connect & Sync ${connectModal}`}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* ── MODAL: ADD CERTIFICATE ──────────────────────────────────────── */}
+      {certModalOpen && (
+        <div className="cvd-drawer-backdrop" style={{ alignItems: "center", justifyContent: "center" }} onClick={() => setCertModalOpen(false)}>
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSaveCertificate}
+            style={{ width: "min(460px, 92vw)", background: "var(--cvd-surface)", border: "1px solid var(--cvd-border-strong)", borderRadius: "14px", padding: "22px", display: "flex", flexDirection: "column", gap: "12px" }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <h3 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 800 }}>Add Certificate</h3>
+              <button type="button" onClick={() => setCertModalOpen(false)} style={{ background: "none", border: "none", color: "var(--cvd-text)", cursor: "pointer" }}><X size={18} /></button>
+            </div>
+            <input type="text" placeholder="Certificate Name" value={certName} onChange={(e) => setCertName(e.target.value)} style={{ height: 38, padding: "0 12px", borderRadius: "8px", border: "1px solid var(--cvd-border-strong)", background: "var(--cvd-surface-subtle)", color: "var(--cvd-text)" }} />
+            <input type="text" placeholder="Issuing Organization" value={certIssuer} onChange={(e) => setCertIssuer(e.target.value)} style={{ height: 38, padding: "0 12px", borderRadius: "8px", border: "1px solid var(--cvd-border-strong)", background: "var(--cvd-surface-subtle)", color: "var(--cvd-text)" }} />
+            <input type="url" placeholder="Credential / Google Drive URL" value={certDriveUrl} onChange={(e) => setCertDriveUrl(e.target.value)} style={{ height: 38, padding: "0 12px", borderRadius: "8px", border: "1px solid var(--cvd-border-strong)", background: "var(--cvd-surface-subtle)", color: "var(--cvd-text)" }} />
+            <label style={{ fontSize: "0.78rem", color: "var(--cvd-text-muted)" }}>
+              Or upload certificate file (PDF/Image):
+              <input type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={(e) => setCertFile(e.target.files?.[0] || null)} style={{ display: "block", marginTop: 6 }} />
+            </label>
+            <button type="submit" disabled={certSaving} style={{ padding: "10px 16px", borderRadius: "8px", border: "none", background: "linear-gradient(90deg, #2563eb, #7c3aed)", color: "#fff", fontWeight: 700, cursor: "pointer" }}>
+              {certSaving ? "Saving…" : "Save Certificate"}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* ── MODAL: EDIT PROFILE ─────────────────────────────────────────── */}
+      {editModalOpen && (
+        <div className="cvd-drawer-backdrop" style={{ alignItems: "center", justifyContent: "center" }} onClick={() => setEditModalOpen(false)}>
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSaveProfile}
+            style={{ width: "min(560px, 94vw)", maxHeight: "88vh", overflowY: "auto", background: "var(--cvd-surface)", border: "1px solid var(--cvd-border-strong)", borderRadius: "14px", padding: "22px", display: "flex", flexDirection: "column", gap: "12px" }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <h3 style={{ margin: 0, fontSize: "1.08rem", fontWeight: 800 }}>Edit Profile</h3>
+              <button type="button" onClick={() => setEditModalOpen(false)} style={{ background: "none", border: "none", color: "var(--cvd-text)", cursor: "pointer" }}><X size={18} /></button>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "10px" }}>
+              {[
+                ["name", "Full Name", "text"],
+                ["email", "Email", "email"],
+                ["phone", "Phone", "tel"],
+                ["location", "Location", "text"],
+                ["college", "College / University", "text"],
+                ["degree", "Degree", "text"],
+                ["graduation_year", "Graduation Year", "number"],
+              ].map(([k, label, type]) => (
+                <label key={k} style={{ fontSize: "0.76rem", fontWeight: 600 }}>
+                  {label}
+                  <input
+                    type={type}
+                    value={editForm[k] || ""}
+                    onChange={(e) => setEditForm((p) => ({ ...p, [k]: e.target.value }))}
+                    style={{ width: "100%", marginTop: 4, height: 36, padding: "0 10px", boxSizing: "border-box", borderRadius: "8px", border: "1px solid var(--cvd-border-strong)", background: "var(--cvd-surface-subtle)", color: "var(--cvd-text)" }}
+                  />
+                </label>
+              ))}
+            </div>
+            <label style={{ fontSize: "0.76rem", fontWeight: 600 }}>
+              Interests
+              <input type="text" value={careerPrefs.interests || ""} onChange={(e) => setCareerPrefs((p) => ({ ...p, interests: e.target.value }))} placeholder="e.g. Distributed Systems, Applied AI" style={{ width: "100%", marginTop: 4, height: 36, padding: "0 10px", boxSizing: "border-box", borderRadius: "8px", border: "1px solid var(--cvd-border-strong)", background: "var(--cvd-surface-subtle)", color: "var(--cvd-text)" }} />
+            </label>
+            <label style={{ fontSize: "0.76rem", fontWeight: 600 }}>
+              Preferred Career Roles
+              <input type="text" value={careerPrefs.preferredRoles || ""} onChange={(e) => setCareerPrefs((p) => ({ ...p, preferredRoles: e.target.value }))} placeholder="e.g. Full Stack Developer, Backend Engineer" style={{ width: "100%", marginTop: 4, height: 36, padding: "0 10px", boxSizing: "border-box", borderRadius: "8px", border: "1px solid var(--cvd-border-strong)", background: "var(--cvd-surface-subtle)", color: "var(--cvd-text)" }} />
+            </label>
+            <label style={{ fontSize: "0.76rem", fontWeight: 600 }}>
+              Career Objectives / Bio
+              <textarea rows={2} value={editForm.bio || careerPrefs.careerGoals || ""} onChange={(e) => { setEditForm((p) => ({ ...p, bio: e.target.value })); setCareerPrefs((p) => ({ ...p, careerGoals: e.target.value })); }} style={{ width: "100%", marginTop: 4, padding: "8px 10px", boxSizing: "border-box", borderRadius: "8px", border: "1px solid var(--cvd-border-strong)", background: "var(--cvd-surface-subtle)", color: "var(--cvd-text)" }} />
+            </label>
+            <div style={{ display: "flex", gap: "8px", justifyContent: "flex-end", marginTop: 4 }}>
+              <button type="button" onClick={() => setEditModalOpen(false)} style={{ padding: "8px 14px", borderRadius: "8px", border: "1px solid var(--cvd-border-strong)", background: "transparent", color: "var(--cvd-text)", cursor: "pointer" }}>Cancel</button>
+              <button type="submit" disabled={savingProfile} style={{ padding: "8px 18px", borderRadius: "8px", border: "none", background: "linear-gradient(90deg, #2563eb, #7c3aed)", color: "#fff", fontWeight: 700, cursor: "pointer" }}>
+                {savingProfile ? "Saving…" : "Save Changes"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ── DRAWER: SKILL EVIDENCE DETAIL ───────────────────────────────── */}
+      {selectedSkillDetail && (
+        <div className="cvd-drawer-backdrop" onClick={() => setSelectedSkillDetail(null)}>
+          <div className="cvd-drawer" onClick={(e) => e.stopPropagation()} style={{ padding: "20px", gap: "14px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingBottom: "12px", borderBottom: "1px solid var(--cvd-border)" }}>
+              <div>
+                <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "var(--cvd-blue)", textTransform: "uppercase" }}>{selectedSkillDetail.category}</div>
+                <h3 style={{ margin: "2px 0 0", fontSize: "1.15rem", fontWeight: 800 }}>{selectedSkillDetail.name}</h3>
               </div>
-            </form>
+              <button type="button" onClick={() => setSelectedSkillDetail(null)} style={{ background: "none", border: "none", color: "var(--cvd-text)", cursor: "pointer" }}><X size={18} /></button>
+            </div>
+            <div style={{ fontSize: "0.84rem" }}>
+              <strong>Proficiency:</strong> {typeof selectedSkillDetail.proficiency === "number" ? `${selectedSkillDetail.proficiency}%` : "Not assessed"} • <strong>Confidence:</strong> {selectedSkillDetail.confidence || "Not assessed"}
+            </div>
+            {selectedSkillDetail.confidence_explanation && (
+              <p style={{ margin: 0, fontSize: "0.82rem", color: "var(--cvd-text-secondary)" }}>{selectedSkillDetail.confidence_explanation}</p>
+            )}
+            <div style={{ fontSize: "0.76rem", fontWeight: 700, color: "var(--cvd-text-muted)" }}>SUPPORTING EVIDENCE</div>
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px", overflowY: "auto" }}>
+              {(selectedSkillDetail.sources || []).map((s, idx) => (
+                <div key={idx} style={{ padding: "10px 12px", borderRadius: "8px", background: "var(--cvd-surface-subtle)", border: "1px solid var(--cvd-border)", fontSize: "0.8rem" }}>
+                  <strong>{s.source_type}: {s.title}</strong>
+                  <div style={{ color: "var(--cvd-text-secondary)", marginTop: 2 }}>{s.excerpt}</div>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       )}
 
-
-
+      <CyraAssistantDrawer isOpen={cyraOpen} onClose={() => setCyraOpen(false)} candidateName={firstName} />
     </div>
   );
 }

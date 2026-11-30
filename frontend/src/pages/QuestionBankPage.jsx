@@ -1,824 +1,1055 @@
-import React, { useState, useEffect, useMemo } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { useNavigate, useSearchParams, Link } from "react-router-dom";
+import { marked } from "marked";
 import {
-  BookOpen,
-  Search,
-  CheckCircle2,
   AlertCircle,
-  HelpCircle,
-  RotateCcw,
-  Sparkles,
-  ArrowRight,
-  ArrowLeft,
-  Clock,
-  Award,
-  Layers,
-  Code2,
   Bookmark,
-  RefreshCw,
-  ExternalLink,
+  BookOpen,
+  ChevronDown,
+  ChevronLeft,
   ChevronRight,
-  Filter,
-  Check,
-  X,
-  Target,
+  ChevronUp,
+  Code2,
+  Cpu,
+  ExternalLink,
   FileText,
   GitBranch,
+  HelpCircle,
+  History,
+  Info,
+  Layers,
+  Lightbulb,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Users,
+  X,
 } from "lucide-react";
 import {
-  getInterviewQuestionHistory,
+  getQuestionBank,
+  toggleQuestionBookmark,
   getInterviewSessionsList,
 } from "../services/careerService";
-import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
 import "./QuestionBankPage.css";
 
-export default function QuestionBankPage() {
-  const { user } = useAuth();
-  const { theme } = useTheme();
-  const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
+const LONG_QUESTION_LIMIT = 240;
 
-  // State
+function renderMd(text) {
+  if (!text) return "";
+  try {
+    return marked.parse(String(text), { gfm: true, breaks: true });
+  } catch {
+    return String(text);
+  }
+}
+
+function CategoryIcon({ category }) {
+  const c = (category || "").toLowerCase();
+  if (c.includes("dsa") || c.includes("coding")) return <Code2 size={12} />;
+  if (c.includes("system")) return <Cpu size={12} />;
+  if (c.includes("hr") || c.includes("behavior")) return <Users size={12} />;
+  if (c.includes("resume")) return <FileText size={12} />;
+  if (c.includes("github")) return <GitBranch size={12} />;
+  if (c.includes("project")) return <Layers size={12} />;
+  return <Code2 size={12} />;
+}
+
+function difficultyClass(diff) {
+  const d = (diff || "medium").toLowerCase();
+  if (d === "easy") return "easy";
+  if (d === "hard") return "hard";
+  return "medium";
+}
+
+function provenanceClass(classification) {
+  const c = (classification || "").toUpperCase();
+  if (c.includes("VERIFIED")) return "verified";
+  if (c.includes("REPORTED")) return "reported";
+  if (c.includes("AI-GENERATED")) return "generated";
+  return "common";
+}
+
+function provenanceShortLabel(classification) {
+  const c = (classification || "").toUpperCase();
+  if (c.includes("VERIFIED")) return "Verified Past Interview";
+  if (c.includes("REPORTED")) return "Reported Interview";
+  if (c.includes("AI-GENERATED")) return "AI-Generated Practice";
+  return "Common Interview Question";
+}
+
+export default function QuestionBankPage() {
+  const navigate = useNavigate();
+  const { theme } = useTheme();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialView = searchParams.get("view") === "sessions" ? "sessions" : "book";
+
+  const [viewMode, setViewMode] = useState(initialView); // "book" | "sessions"
   const [questions, setQuestions] = useState([]);
   const [sessions, setSessions] = useState([]);
+  const [availableFilters, setAvailableFilters] = useState({
+    categories: [
+      "Technical",
+      "DSA",
+      "HR / Behavioral",
+      "System Design",
+      "Resume Based",
+      "GitHub Based",
+      "Project Based",
+    ],
+    difficulties: ["Easy", "Medium", "Hard"],
+    technologies: [],
+    source_classifications: [
+      "VERIFIED PAST INTERVIEW",
+      "REPORTED INTERVIEW QUESTION",
+      "COMMON INTERVIEW QUESTION",
+      "AI-GENERATED PRACTICE QUESTION",
+    ],
+    companies: [],
+  });
+  const [bookmarkedIds, setBookmarkedIds] = useState(new Set());
+  const [openSections, setOpenSections] = useState({}); // { [qid]: { hints: bool, hintCount: number, answer: bool, explanation: bool } }
+  const [expandedQuestionIds, setExpandedQuestionIds] = useState(new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  // Active Tab & Filters
-  const [activeTab, setActiveTab] = useState(() => searchParams.get("tab") || "all");
+  // Filters
   const [searchQuery, setSearchQuery] = useState(() => searchParams.get("q") || "");
+  const [classificationFilter, setClassificationFilter] = useState("all");
+  const [categoryFilter, setCategoryFilter] = useState("all");
   const [difficultyFilter, setDifficultyFilter] = useState("all");
-  const [roleFilter, setRoleFilter] = useState("all");
-  const [topicFilter, setTopicFilter] = useState("all");
-  const [selectedQuestionIdx, setSelectedQuestionIdx] = useState(0);
+  const [companyFilter, setCompanyFilter] = useState("all");
+  const [technologyFilter, setTechnologyFilter] = useState("all");
+  const [scopeFilter, setScopeFilter] = useState("all"); // "all" | "personalized" | "general" | "bookmarked"
 
-  // Fetch persisted question history & sessions
-  const loadData = async () => {
+  // Book pagination & animation state
+  const [isMobile, setIsMobile] = useState(() => (typeof window !== "undefined" ? window.innerWidth <= 820 : false));
+  const [currentSpread, setCurrentSpread] = useState(0);
+  const [turnDirection, setTurnDirection] = useState(null); // "next" | "prev" | null
+  const touchStartXRef = useRef(null);
+
+  useEffect(() => {
+    const handleResize = () => setIsMobile(window.innerWidth <= 820);
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
+
+  useEffect(() => {
+    setViewMode(searchParams.get("view") === "sessions" ? "sessions" : "book");
+  }, [searchParams]);
+
+  const loadQuestionBank = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [histData, sessData] = await Promise.all([
-        getInterviewQuestionHistory(),
+      const [qbData, sessData] = await Promise.all([
+        getQuestionBank({}),
         getInterviewSessionsList().catch(() => []),
       ]);
-      const hist = Array.isArray(histData) ? histData : [];
-      const sess = Array.isArray(sessData) ? sessData : [];
-      setQuestions(hist);
-      setSessions(sess);
+      setQuestions(Array.isArray(qbData?.questions) ? qbData.questions : []);
+      setBookmarkedIds(new Set(qbData?.bookmarked_ids || []));
+      if (qbData?.available_filters) {
+        setAvailableFilters((prev) => ({
+          ...prev,
+          ...qbData.available_filters,
+        }));
+      }
+      setSessions(Array.isArray(sessData) ? sessData : []);
     } catch (err) {
-      console.error("Failed to load question bank data:", err);
-      setError("Unable to load question bank data. Please check connection and try again.");
+      console.error("Failed to load Question Bank:", err);
+      setError("Unable to load Question Bank right now. Please check your connection and retry.");
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    loadData();
   }, []);
 
-  // Update URL search query params
   useEffect(() => {
-    const params = new URLSearchParams();
-    if (activeTab !== "all") params.set("tab", activeTab);
-    if (searchQuery.trim()) params.set("q", searchQuery.trim());
-    setSearchParams(params, { replace: true });
-  }, [activeTab, searchQuery, setSearchParams]);
+    loadQuestionBank();
+  }, [loadQuestionBank]);
 
-  // Metric collections
-  const masteredItems = useMemo(
-    () => questions.filter((q) => q.mastery_status === "mastered" || (q.score || 0) >= 8),
-    [questions]
-  );
-  const revisionItems = useMemo(
-    () =>
-      questions.filter(
-        (q) =>
-          q.mastery_status === "needs_revision" ||
-          q.ready_for_retest ||
-          ((q.score || 0) > 0 && (q.score || 0) < 7)
-      ),
-    [questions]
-  );
-  const easyItems = useMemo(
-    () => questions.filter((q) => (q.difficulty || "").toLowerCase() === "easy"),
-    [questions]
-  );
-  const mediumItems = useMemo(
-    () => questions.filter((q) => (q.difficulty || "medium").toLowerCase() === "medium"),
-    [questions]
-  );
-  const hardItems = useMemo(
-    () => questions.filter((q) => (q.difficulty || "").toLowerCase() === "hard"),
-    [questions]
-  );
-
-  const progressPct =
-    questions.length > 0
-      ? Math.round((masteredItems.length / Math.max(questions.length, 1)) * 100)
-      : 0;
-
-  // Filtered Questions
   const filteredQuestions = useMemo(() => {
+    const qLower = searchQuery.trim().toLowerCase();
     return questions.filter((item) => {
-      // Tab filter
-      if (activeTab === "revision" && !revisionItems.includes(item)) return false;
-      if (activeTab === "mastered" && !masteredItems.includes(item)) return false;
+      if (scopeFilter === "personalized" && !item.is_personalized) return false;
+      if (scopeFilter === "general" && item.is_personalized) return false;
+      if (scopeFilter === "bookmarked" && !bookmarkedIds.has(item.question_id)) return false;
 
-      // Search Query
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const questionText = (item.question || "").toLowerCase();
-        const topic = (item.topic || "").toLowerCase();
-        const role = (item.target_role || "").toLowerCase();
-        const ans = (item.candidate_answer || item.answer_snippet || "").toLowerCase();
-        if (!questionText.includes(q) && !topic.includes(q) && !role.includes(q) && !ans.includes(q)) {
-          return false;
-        }
+      if (
+        classificationFilter !== "all" &&
+        (item.source_classification || "").toUpperCase() !== classificationFilter.toUpperCase()
+      ) {
+        return false;
       }
-
-      // Difficulty Filter
-      if (difficultyFilter !== "all") {
-        if ((item.difficulty || "medium").toLowerCase() !== difficultyFilter.toLowerCase()) {
-          return false;
-        }
+      if (categoryFilter !== "all" && (item.category || "").toLowerCase() !== categoryFilter.toLowerCase()) {
+        return false;
       }
-
-      // Role Filter
-      if (roleFilter !== "all") {
-        if (!(item.target_role || "").toLowerCase().includes(roleFilter.toLowerCase())) {
-          return false;
-        }
+      if (difficultyFilter !== "all" && (item.difficulty || "").toLowerCase() !== difficultyFilter.toLowerCase()) {
+        return false;
       }
-
-      // Topic Filter
-      if (topicFilter !== "all") {
-        if ((item.topic || "").toLowerCase() !== topicFilter.toLowerCase()) {
-          return false;
-        }
+      if (companyFilter !== "all" && (item.company || "").toLowerCase() !== companyFilter.toLowerCase()) {
+        return false;
       }
-
+      if (technologyFilter !== "all" && (item.technology_role || "").toLowerCase() !== technologyFilter.toLowerCase()) {
+        return false;
+      }
+      if (qLower) {
+        const hay = [
+          item.question,
+          item.expected_answer,
+          item.detailed_explanation,
+          item.title,
+          item.category,
+          item.technology_role,
+          item.source_classification,
+          item.source_title,
+          item.company,
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(qLower)) return false;
+      }
       return true;
     });
   }, [
     questions,
-    activeTab,
-    revisionItems,
-    masteredItems,
     searchQuery,
+    classificationFilter,
+    categoryFilter,
     difficultyFilter,
-    roleFilter,
-    topicFilter,
+    companyFilter,
+    technologyFilter,
+    scopeFilter,
+    bookmarkedIds,
   ]);
 
-  // Currently active selected question for detail view
-  const activeQuestion = filteredQuestions[selectedQuestionIdx] || filteredQuestions[0] || null;
+  useEffect(() => {
+    setCurrentSpread(0);
+  }, [searchQuery, classificationFilter, categoryFilter, difficultyFilter, companyFilter, technologyFilter, scopeFilter, isMobile]);
 
-  // Unique topics for topic dropdown
-  const uniqueTopics = useMemo(() => {
-    const s = new Set();
-    questions.forEach((q) => {
-      if (q.topic) s.add(q.topic);
+  const itemsPerSpread = isMobile ? 4 : 8;
+  const totalSpreads = Math.max(1, Math.ceil(filteredQuestions.length / itemsPerSpread));
+  const safeSpread = Math.min(currentSpread, totalSpreads - 1);
+
+  const spreadStartIdx = safeSpread * itemsPerSpread;
+  const leftPageQuestions = filteredQuestions.slice(spreadStartIdx, spreadStartIdx + 4);
+  const rightPageQuestions = isMobile ? [] : filteredQuestions.slice(spreadStartIdx + 4, spreadStartIdx + 8);
+
+  const leftPageNumber = isMobile ? safeSpread + 1 : safeSpread * 2 + 1;
+  const rightPageNumber = safeSpread * 2 + 2;
+  const totalBookPages = isMobile ? totalSpreads : Math.max(1, Math.ceil(filteredQuestions.length / 4));
+
+  const triggerTurn = useCallback(
+    (dir) => {
+      if (dir === "next" && safeSpread < totalSpreads - 1) {
+        setTurnDirection("next");
+        setTimeout(() => {
+          setCurrentSpread((p) => Math.min(totalSpreads - 1, p + 1));
+          setTurnDirection(null);
+        }, 250);
+      } else if (dir === "prev" && safeSpread > 0) {
+        setTurnDirection("prev");
+        setTimeout(() => {
+          setCurrentSpread((p) => Math.max(0, p - 1));
+          setTurnDirection(null);
+        }, 250);
+      }
+    },
+    [safeSpread, totalSpreads]
+  );
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (viewMode !== "book") return;
+      const tag = document.activeElement?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select") return;
+      if (e.key === "ArrowRight") triggerTurn("next");
+      if (e.key === "ArrowLeft") triggerTurn("prev");
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [triggerTurn, viewMode]);
+
+  const handleTouchStart = (e) => {
+    touchStartXRef.current = e.touches?.[0]?.clientX ?? null;
+  };
+
+  const handleTouchEnd = (e) => {
+    if (touchStartXRef.current === null) return;
+    const endX = e.changedTouches?.[0]?.clientX ?? touchStartXRef.current;
+    const delta = endX - touchStartXRef.current;
+    touchStartXRef.current = null;
+    if (Math.abs(delta) > 48) {
+      if (delta < 0) triggerTurn("next");
+      else triggerTurn("prev");
+    }
+  };
+
+  const hasActiveFilters =
+    searchQuery.trim() !== "" ||
+    classificationFilter !== "all" ||
+    categoryFilter !== "all" ||
+    difficultyFilter !== "all" ||
+    companyFilter !== "all" ||
+    technologyFilter !== "all" ||
+    scopeFilter !== "all";
+
+  const clearAllFilters = () => {
+    setSearchQuery("");
+    setClassificationFilter("all");
+    setCategoryFilter("all");
+    setDifficultyFilter("all");
+    setCompanyFilter("all");
+    setTechnologyFilter("all");
+    setScopeFilter("all");
+  };
+
+  const toggleSection = (qid, key) => {
+    setOpenSections((prev) => {
+      const cur = prev[qid] || { hints: false, hintCount: 1, answer: false, explanation: false };
+      return {
+        ...prev,
+        [qid]: {
+          ...cur,
+          [key]: !cur[key],
+          hintCount: cur.hintCount || 1,
+        },
+      };
     });
-    return Array.from(s);
-  }, [questions]);
+  };
 
-  return (
-    <div className="qb-page" data-theme={theme}>
-      <div className="qb-container">
-        {/* Header & Breadcrumb */}
-        <div className="qb-header">
-          <div className="qb-breadcrumb">
-            <Link to="/dashboard">Dashboard</Link>
-            <ChevronRight size={14} />
-            <Link to="/ai/interview">Interview</Link>
-            <ChevronRight size={14} />
-            <span>Question Bank</span>
+  const revealNextHint = (qid, maxHints) => {
+    setOpenSections((prev) => {
+      const cur = prev[qid] || { hints: true, hintCount: 1, answer: false, explanation: false };
+      return {
+        ...prev,
+        [qid]: {
+          ...cur,
+          hints: true,
+          hintCount: Math.min(maxHints, (cur.hintCount || 1) + 1),
+        },
+      };
+    });
+  };
+
+  const toggleFullQuestion = (qid) => {
+    setExpandedQuestionIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(qid)) next.delete(qid);
+      else next.add(qid);
+      return next;
+    });
+  };
+
+  const handleBookmark = async (item) => {
+    const qid = item.question_id;
+    setBookmarkedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(qid)) next.delete(qid);
+      else next.add(qid);
+      return next;
+    });
+    try {
+      const res = await toggleQuestionBookmark({
+        question_id: qid,
+        question: item.question,
+        title: item.title || null,
+        category: item.category,
+        interview_type: item.interview_type,
+        difficulty: item.difficulty,
+        technology_role: item.technology_role,
+      });
+      if (Array.isArray(res?.bookmarked_ids)) {
+        setBookmarkedIds(new Set(res.bookmarked_ids));
+      }
+    } catch (err) {
+      console.error("Bookmark toggle failed:", err);
+      loadQuestionBank();
+    }
+  };
+
+  const handlePractise = (item) => {
+    navigate("/ai/interview", {
+      state: {
+        practiceQuestion: {
+          question_id: item.question_id,
+          title: item.title,
+          question: item.question,
+          category: item.category,
+          difficulty: item.difficulty,
+          technology_role: item.technology_role,
+          requires_code: Boolean(item.requires_code),
+          problem_id: item.problem_id || null,
+          problem_slug: item.problem_slug || null,
+          personalization_source: item.personalization_source || null,
+          evidence_label: item.evidence_label || null,
+        },
+      },
+    });
+  };
+
+  const activeChapterTitle = categoryFilter === "all" ? "All Topics" : categoryFilter;
+  const readingProgressPct = Math.round(((safeSpread + 1) / totalSpreads) * 100);
+
+  const visibleDots = useMemo(() => {
+    if (totalSpreads <= 7) return Array.from({ length: totalSpreads }, (_, i) => i);
+    const start = Math.max(0, Math.min(totalSpreads - 7, safeSpread - 3));
+    return Array.from({ length: 7 }, (_, i) => start + i);
+  }, [totalSpreads, safeSpread]);
+
+  const renderBookQuestion = (item, globalNumber) => {
+    const isSaved = bookmarkedIds.has(item.question_id);
+    const secState = openSections[item.question_id] || {
+      hints: false,
+      hintCount: 1,
+      answer: false,
+      explanation: false,
+    };
+    const hintsList = Array.isArray(item.hints) ? item.hints : [];
+    const expectedAnswer = item.expected_answer || item.answer || "";
+    const detailedExplanation = item.detailed_explanation || "";
+
+    const fullQ = String(item.question || "");
+    const isLongQ = fullQ.length > LONG_QUESTION_LIMIT;
+    const isQExpanded = expandedQuestionIds.has(item.question_id);
+    const displayQ = isLongQ && !isQExpanded ? `${fullQ.slice(0, LONG_QUESTION_LIMIT).trim()}…` : fullQ;
+    const provCls = provenanceClass(item.source_classification);
+
+    return (
+      <article
+        key={item.question_id}
+        className={`qb-book-entry ${isSaved ? "bookmarked" : ""}`}
+        data-testid={`qb-card-${item.question_id}`}
+      >
+        <div className="qb-entry-top">
+          <div className="qb-entry-meta">
+            <span className="qb-q-num">Q{String(globalNumber).padStart(2, "0")}</span>
+            <span className="qb-cat-pill">
+              <CategoryIcon category={item.category} />
+              <span>{item.category}</span>
+            </span>
+            <span className={`qb-diff-pill ${difficultyClass(item.difficulty)}`}>
+              {item.difficulty || "Medium"}
+            </span>
+            <span
+              className={`qb-prov-badge ${provCls}`}
+              data-testid={`qb-prov-${item.question_id}`}
+              title={`Verification: ${item.verification_status || "unverified"}`}
+            >
+              {provCls === "verified" && <ShieldCheck size={10} />}
+              {provCls === "generated" && <Sparkles size={10} />}
+              <span>{provenanceShortLabel(item.source_classification)}</span>
+            </span>
           </div>
 
-          <div className="qb-title-row">
-            <div>
-              <h1 className="qb-title">Question Bank &amp; Revision Studio</h1>
-              <p className="qb-subtitle">
-                Explore real scenario-based questions from your technical interview sessions.
-                Review exact submitted answers, multi-dimensional rubric feedback, and spaced
-                repetition cooldowns.
-              </p>
-            </div>
-
-            <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
-              <button
-                type="button"
-                onClick={loadData}
-                className="qb-cta-btn"
-                style={{ background: "rgba(255, 255, 255, 0.08)", color: "#f8fafc" }}
-                title="Refresh Question Bank"
-              >
-                <RefreshCw size={15} className={loading ? "spin" : ""} />
-                <span>Refresh</span>
-              </button>
-              <Link to="/ai/interview" className="qb-cta-btn">
-                <Target size={16} />
-                <span>Practice Live Interview</span>
-              </Link>
-            </div>
+          <div className="qb-entry-actions">
+            <button
+              type="button"
+              className={`qb-bookmark-icon-btn ${isSaved ? "saved" : ""}`}
+              onClick={() => handleBookmark(item)}
+              aria-label={isSaved ? "Remove bookmark" : "Bookmark question"}
+              title={isSaved ? "Saved to Bookmarks" : "Save question"}
+            >
+              <Bookmark size={14} fill={isSaved ? "currentColor" : "none"} />
+            </button>
+            <button
+              type="button"
+              className="qb-practise-cta"
+              onClick={() => handlePractise(item)}
+            >
+              <Play size={11} fill="currentColor" />
+              <span>Practise</span>
+            </button>
           </div>
         </div>
 
-        {/* 4 Stat Cards */}
-        <div className="qb-stats-grid">
-          <div className="qb-stat-card">
-            <div className="qb-stat-header">
-              <span className="qb-stat-label">Total Mastery Progress</span>
-              <Award size={18} color="#818cf8" />
-            </div>
-            <div className="qb-stat-value">
-              {progressPct}% <span className="qb-stat-total">({masteredItems.length}/{Math.max(questions.length, 1)})</span>
-            </div>
-            <div className="qb-progress-track">
-              <div
-                className="qb-progress-bar"
-                style={{ width: `${progressPct}%`, background: "#6366f1" }}
-              />
-            </div>
-          </div>
-
-          <div className="qb-stat-card">
-            <div className="qb-stat-header">
-              <span className="qb-stat-label">Easy Problems</span>
-              <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#22c55e" }} />
-            </div>
-            <div className="qb-stat-value">
-              {easyItems.length} <span className="qb-stat-total">questions</span>
-            </div>
-            <div className="qb-progress-track">
-              <div
-                className="qb-progress-bar"
-                style={{
-                  width: `${questions.length ? (easyItems.length / questions.length) * 100 : 0}%`,
-                  background: "#22c55e",
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="qb-stat-card">
-            <div className="qb-stat-header">
-              <span className="qb-stat-label">Medium Problems</span>
-              <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#f59e0b" }} />
-            </div>
-            <div className="qb-stat-value">
-              {mediumItems.length} <span className="qb-stat-total">questions</span>
-            </div>
-            <div className="qb-progress-track">
-              <div
-                className="qb-progress-bar"
-                style={{
-                  width: `${questions.length ? (mediumItems.length / questions.length) * 100 : 0}%`,
-                  background: "#f59e0b",
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="qb-stat-card">
-            <div className="qb-stat-header">
-              <span className="qb-stat-label">Hard Problems</span>
-              <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#ef4444" }} />
-            </div>
-            <div className="qb-stat-value">
-              {hardItems.length} <span className="qb-stat-total">questions</span>
-            </div>
-            <div className="qb-progress-track">
-              <div
-                className="qb-progress-bar"
-                style={{
-                  width: `${questions.length ? (hardItems.length / questions.length) * 100 : 0}%`,
-                  background: "#ef4444",
-                }}
-              />
-            </div>
-          </div>
+        {/* Source, Company, Role & Verification Metadata */}
+        <div className="qb-source-meta-row">
+          {item.company && <span>Company: <strong>{item.company}</strong></span>}
+          {item.interview_role && <span>Role/Topic: <strong>{item.interview_role}</strong></span>}
+          {item.interview_date && <span>Date: {item.interview_date}</span>}
+          {item.source_url ? (
+            <a
+              href={item.source_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="qb-source-link"
+              data-testid={`qb-source-link-${item.question_id}`}
+            >
+              <span>{item.source_title || item.source_platform || "View Source"}</span>
+              <ExternalLink size={10} />
+            </a>
+          ) : (
+            <span>
+              {item.source_title || "CareerVerse Bank"}
+              {item.verification_status === "unverified" ? " (Company source unverified)" : ""}
+            </span>
+          )}
         </div>
 
-        {/* Filter & Search Bar */}
-        <div className="qb-controls-section">
-          <div className="qb-tabs-row">
-            {[
-              { id: "all", label: `All Questions (${questions.length})` },
-              { id: "sessions", label: `Past Sessions (${sessions.length})` },
-              { id: "revision", label: `Revision Needed (${revisionItems.length})` },
-              { id: "mastered", label: `Mastered (${masteredItems.length})` },
-            ].map((tab) => (
+        <p className="qb-entry-question">{displayQ}</p>
+        {isLongQ && (
+          <button
+            type="button"
+            className="qb-read-more-link"
+            onClick={() => toggleFullQuestion(item.question_id)}
+          >
+            {isQExpanded ? "Show less" : "Read full question"}
+          </button>
+        )}
+
+        {/* Independent Expandable Sections: Hints | Expected Answer | Detailed Explanation */}
+        <div className="qb-sections-stack">
+          <div className="qb-section-tabs-row">
+            {hintsList.length > 0 && (
               <button
-                key={tab.id}
                 type="button"
-                className={`qb-tab-btn ${activeTab === tab.id ? "active" : ""}`}
-                onClick={() => {
-                  setActiveTab(tab.id);
-                  setSelectedQuestionIdx(0);
-                }}
+                className={`qb-sec-btn ${secState.hints ? "open" : ""}`}
+                aria-expanded={secState.hints}
+                onClick={() => toggleSection(item.question_id, "hints")}
               >
-                {tab.label}
+                <HelpCircle size={12} />
+                <span>Hints ({hintsList.length})</span>
+                {secState.hints ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
               </button>
-            ))}
+            )}
+            {expectedAnswer && (
+              <button
+                type="button"
+                className={`qb-sec-btn ${secState.answer ? "open" : ""}`}
+                aria-expanded={secState.answer}
+                onClick={() => toggleSection(item.question_id, "answer")}
+              >
+                <Lightbulb size={12} />
+                <span>Expected Answer</span>
+                {secState.answer ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+              </button>
+            )}
+            {detailedExplanation && (
+              <button
+                type="button"
+                className={`qb-sec-btn ${secState.explanation ? "open" : ""}`}
+                aria-expanded={secState.explanation}
+                onClick={() => toggleSection(item.question_id, "explanation")}
+              >
+                <Info size={12} />
+                <span>Detailed Explanation</span>
+                {secState.explanation ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+              </button>
+            )}
           </div>
 
-          <div className="qb-filters-grid">
-            <div className="qb-search-box">
-              <Search size={16} color="#94a3b8" />
-              <input
-                type="text"
-                className="qb-search-input"
-                placeholder="Search by question title, concept, or answer..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-              />
-              {searchQuery && (
+          {secState.hints && hintsList.length > 0 && (
+            <div className="qb-sec-panel hints" data-testid={`qb-hints-${item.question_id}`}>
+              <div className="qb-sec-panel-header">
+                <span className="qb-sec-panel-title">Progressive Hints</span>
+              </div>
+              <ol style={{ margin: 0, paddingLeft: "1.15rem" }}>
+                {hintsList.slice(0, secState.hintCount || 1).map((h, i) => (
+                  <li key={i} style={{ marginBottom: "0.25rem" }}>{h}</li>
+                ))}
+              </ol>
+              {(secState.hintCount || 1) < hintsList.length && (
                 <button
                   type="button"
-                  onClick={() => setSearchQuery("")}
-                  style={{ background: "none", border: "none", color: "#94a3b8", cursor: "pointer" }}
+                  className="qb-hint-next-btn"
+                  onClick={() => revealNextHint(item.question_id, hintsList.length)}
                 >
-                  <X size={14} />
+                  Reveal Next Hint ({secState.hintCount || 1}/{hintsList.length})
                 </button>
               )}
             </div>
+          )}
 
-            <select
-              className="qb-select"
-              value={difficultyFilter}
-              onChange={(e) => setDifficultyFilter(e.target.value)}
-            >
-              <option value="all">All Difficulties</option>
-              <option value="easy">Easy</option>
-              <option value="medium">Medium</option>
-              <option value="hard">Hard</option>
-            </select>
-
-            <select
-              className="qb-select"
-              value={roleFilter}
-              onChange={(e) => setRoleFilter(e.target.value)}
-            >
-              <option value="all">All Roles</option>
-              <option value="Backend">Backend Systems</option>
-              <option value="Frontend">Frontend / React</option>
-              <option value="Full Stack">Full Stack</option>
-              <option value="Machine Learning">AI / Machine Learning</option>
-              <option value="Cloud">Cloud &amp; DevOps</option>
-            </select>
-
-            <select
-              className="qb-select"
-              value={topicFilter}
-              onChange={(e) => setTopicFilter(e.target.value)}
-            >
-              <option value="all">All Topics</option>
-              {uniqueTopics.map((topic) => (
-                <option key={topic} value={topic.toLowerCase()}>
-                  {topic}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* Content Body: Sessions Tab OR Questions Main Layout */}
-        {loading ? (
-          <div className="qb-empty-state">
-            <RefreshCw size={28} className="spin" style={{ marginBottom: "1rem" }} />
-            <div className="qb-empty-title">Loading Question Bank...</div>
-            <div className="qb-empty-desc">Fetching verified interview questions and attempt history.</div>
-          </div>
-        ) : error ? (
-          <div className="qb-empty-state" style={{ borderColor: "#ef4444" }}>
-            <AlertCircle size={32} color="#ef4444" style={{ marginBottom: "0.75rem" }} />
-            <div className="qb-empty-title" style={{ color: "#f87171" }}>
-              Unable to Load Questions
-            </div>
-            <div className="qb-empty-desc">{error}</div>
-            <button type="button" onClick={loadData} className="qb-cta-btn">
-              Try Again
-            </button>
-          </div>
-        ) : activeTab === "sessions" ? (
-          /* Past Sessions Tab */
-          <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-            {sessions.length === 0 ? (
-              <div className="qb-empty-state">
-                <div className="qb-empty-icon">🎙️</div>
-                <div className="qb-empty-title">No Past Interview Sessions Found</div>
-                <div className="qb-empty-desc">
-                  Start an interview session to generate and persist interview dossiers.
-                </div>
-                <Link to="/ai/interview" className="qb-cta-btn">
-                  Start an Interview
-                </Link>
+          {secState.answer && expectedAnswer && (
+            <div className="qb-sec-panel" data-testid={`qb-answer-${item.question_id}`}>
+              <div className="qb-sec-panel-header">
+                <span className="qb-sec-panel-title">Expected Answer</span>
               </div>
-            ) : (
-              sessions.map((sess) => {
-                const isDone = sess.status === "completed";
-                const dateStr = sess.created_at
-                  ? new Date(sess.created_at).toLocaleDateString(undefined, {
-                      month: "short",
-                      day: "numeric",
-                      year: "numeric",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })
-                  : "Recent";
-
-                return (
-                  <div
-                    key={sess.session_id}
-                    className="qb-card"
-                    style={{ cursor: "default" }}
-                  >
-                    <div className="qb-card-top">
-                      <div className="qb-badge-group">
-                        <span
-                          className="qb-badge"
-                          style={{
-                            background: isDone ? "rgba(34, 197, 94, 0.18)" : "rgba(99, 102, 241, 0.18)",
-                            color: isDone ? "#4ade80" : "#a5b4fc",
-                            border: `1px solid ${isDone ? "rgba(34, 197, 94, 0.3)" : "rgba(99, 102, 241, 0.3)"}`,
-                          }}
-                        >
-                          {isDone ? "✓ Completed" : "● In Progress"}
-                        </span>
-                        <span className="qb-badge qb-badge-role">
-                          Mode: {sess.interview_mode || "General"}
-                        </span>
-                      </div>
-                      {sess.overall_score && (
-                        <span className="qb-card-score">Score: {sess.overall_score}/10</span>
-                      )}
-                    </div>
-
-                    <h3 className="qb-card-title">{sess.target_role || "Software Engineer"}</h3>
-                    {sess.answers_summary && (
-                      <p className="qb-card-snippet">"{sess.answers_summary}"</p>
-                    )}
-
-                    <div className="qb-card-meta">
-                      <span>{dateStr}</span>
-                      <span>{sess.question_count || 1} Turn{(sess.question_count || 1) > 1 ? "s" : ""}</span>
-                      <Link
-                        to={`/ai/interview?session_id=${sess.session_id}`}
-                        style={{
-                          color: "#818cf8",
-                          fontWeight: 700,
-                          textDecoration: "none",
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "0.25rem",
-                        }}
-                      >
-                        Inspect Dossier <ArrowRight size={14} />
-                      </Link>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        ) : filteredQuestions.length === 0 ? (
-          /* Empty Questions State */
-          <div className="qb-empty-state">
-            <div className="qb-empty-icon">🎯</div>
-            <div className="qb-empty-title">No Questions Matched Your Filters</div>
-            <div className="qb-empty-desc">
-              Try adjusting your search query, difficulty, or role filters.
+              <div
+                className="qb-rich-md"
+                dangerouslySetInnerHTML={{ __html: renderMd(expectedAnswer) }}
+              />
             </div>
+          )}
+
+          {secState.explanation && detailedExplanation && (
+            <div className="qb-sec-panel explanation" data-testid={`qb-explanation-${item.question_id}`}>
+              <div className="qb-sec-panel-header">
+                <span className="qb-sec-panel-title">Detailed Explanation</span>
+              </div>
+              <div
+                className="qb-rich-md"
+                dangerouslySetInnerHTML={{ __html: renderMd(detailedExplanation) }}
+              />
+            </div>
+          )}
+        </div>
+      </article>
+    );
+  };
+
+  return (
+    <div
+      className="qb-workbook-page"
+      data-theme={theme === "light" ? "light" : "dark"}
+      data-testid="question-bank-page"
+    >
+      <div className="qb-workbook-container">
+        <header className="qb-wb-header">
+          <div className="qb-wb-title-group">
+            <div className="qb-wb-icon">
+              <BookOpen size={21} />
+            </div>
+            <div>
+              <h1 className="qb-wb-heading">
+                Question <span className="qb-wb-heading-accent">Bank</span>
+              </h1>
+              <p className="qb-wb-subtitle">
+                Interactive interview-preparation workbook with verified provenance, hints, expected answers, and live practice.
+              </p>
+            </div>
+          </div>
+
+          <div className="qb-wb-mode-switch" role="tablist" aria-label="View mode">
             <button
               type="button"
+              role="tab"
+              aria-selected={viewMode === "book"}
+              className={`qb-wb-mode-btn ${viewMode === "book" ? "active" : ""}`}
               onClick={() => {
-                setSearchQuery("");
-                setDifficultyFilter("all");
-                setRoleFilter("all");
-                setTopicFilter("all");
+                setViewMode("book");
+                setSearchParams({}, { replace: true });
               }}
-              className="qb-cta-btn"
-              style={{ background: "rgba(255, 255, 255, 0.08)" }}
             >
-              Reset Filters
+              <BookOpen size={14} />
+              <span>Question Book</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === "sessions"}
+              className={`qb-wb-mode-btn ${viewMode === "sessions" ? "active" : ""}`}
+              onClick={() => {
+                setViewMode("sessions");
+                setSearchParams({ view: "sessions" }, { replace: true });
+              }}
+            >
+              <History size={14} />
+              <span>Sessions ({sessions.length})</span>
             </button>
           </div>
-        ) : (
-          /* Main 2-Column Layout: Questions List + Detail Panel */
-          <div className="qb-main-layout">
-            {/* Left Column: Questions List */}
-            <div className="qb-list-col">
-              {filteredQuestions.map((item, idx) => {
-                const isSelected = activeQuestion === item;
-                const diff = (item.difficulty || "medium").toLowerCase();
-                const isMastered = item.mastery_status === "mastered" || (item.score || 0) >= 8;
-                const isRevision = item.mastery_status === "needs_revision" || item.ready_for_retest;
+        </header>
 
-                return (
-                  <div
-                    key={idx}
-                    className={`qb-card ${isSelected ? "selected" : ""}`}
-                    onClick={() => setSelectedQuestionIdx(idx)}
-                  >
-                    <div className="qb-card-top">
-                      <div className="qb-badge-group">
-                        <span
-                          className={`qb-badge ${
-                            diff === "easy"
-                              ? "qb-badge-easy"
-                              : diff === "hard"
-                              ? "qb-badge-hard"
-                              : "qb-badge-medium"
-                          }`}
-                        >
-                          {diff.charAt(0).toUpperCase() + diff.slice(1)}
-                        </span>
-                        <span className="qb-badge qb-badge-role">
-                          {item.topic || "Technical Assessment"}
-                        </span>
-                        {isMastered && (
-                          <span className="qb-badge qb-badge-mastered">
-                            <CheckCircle2 size={12} /> Mastered
-                          </span>
-                        )}
-                        {isRevision && (
-                          <span className="qb-badge qb-badge-revision">
-                            <Bookmark size={12} /> Needs Revision
-                          </span>
-                        )}
-                      </div>
-
-                      {item.score !== undefined && item.score !== null && (
-                        <span className="qb-card-score">{item.score}/10</span>
-                      )}
-                    </div>
-
-                    <h3 className="qb-card-title">
-                      {item.question ? item.question.split(/[\n.?]/)[0] : "Scenario Assessment"}
-                    </h3>
-
-                    <p className="qb-card-snippet">{item.question}</p>
-
-                    <div className="qb-card-meta">
-                      <span>Role: {item.target_role || "Engineering"}</span>
-                      <span>
-                        {item.ready_for_retest
-                          ? "🎯 Ready for re-test"
-                          : `⏳ ${item.days_until_retest || 30}d cooldown`}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Right Column: 8-Section Structured Question Detail View */}
-            {activeQuestion && (
-              <div className="qb-detail-panel">
-                <div className="qb-detail-header">
-                  <div className="qb-badge-group">
-                    <span
-                      className={`qb-badge ${
-                        (activeQuestion.difficulty || "medium").toLowerCase() === "easy"
-                          ? "qb-badge-easy"
-                          : (activeQuestion.difficulty || "medium").toLowerCase() === "hard"
-                          ? "qb-badge-hard"
-                          : "qb-badge-medium"
-                      }`}
-                    >
-                      {(activeQuestion.difficulty || "medium").toUpperCase()}
-                    </span>
-                    <span className="qb-badge qb-badge-role">
-                      {activeQuestion.target_role || "General"}
-                    </span>
-                    <span className="qb-badge qb-badge-role">
-                      Topic: {activeQuestion.topic || "Architecture"}
-                    </span>
-                  </div>
-
-                  <h2 className="qb-detail-title">
-                    {activeQuestion.question.split(/[\n.?]/)[0] || "Question Breakdown"}
-                  </h2>
-                </div>
-
-                {/* 1. Original Question */}
-                <div className="qb-section">
-                  <div className="qb-section-header">
-                    <BookOpen size={16} />
-                    <span>1. Original Question</span>
-                  </div>
-                  <div className="qb-section-content">
-                    <p style={{ margin: "0 0 0.5rem" }}>{activeQuestion.question}</p>
-                    {activeQuestion.constraints && activeQuestion.constraints.length > 0 && (
-                      <div style={{ marginTop: "0.5rem", fontSize: "0.82rem", color: "#94a3b8" }}>
-                        <strong style={{ color: "#e2e8f0" }}>Constraints:</strong>
-                        <ul style={{ margin: "0.25rem 0 0", paddingLeft: "1.2rem" }}>
-                          {activeQuestion.constraints.map((c, i) => (
-                            <li key={i}>{c}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    {activeQuestion.repository_citations &&
-                      activeQuestion.repository_citations.length > 0 && (
-                        <div style={{ marginTop: "0.5rem", fontSize: "0.82rem", color: "#818cf8" }}>
-                          <strong>Verified Citations:</strong>{" "}
-                          {activeQuestion.repository_citations.join(", ")}
-                        </div>
-                      )}
-                  </div>
-                </div>
-
-                {/* 2. Candidate Answer */}
-                <div className="qb-section">
-                  <div className="qb-section-header">
-                    <FileText size={16} />
-                    <span>2. Candidate's Exact Submitted Answer</span>
-                  </div>
-                  <div className="qb-section-content">
-                    {activeQuestion.candidate_answer || activeQuestion.answer_snippet ? (
-                      <blockquote
-                        style={{
-                          margin: 0,
-                          padding: "0.75rem 1rem",
-                          borderLeft: "3px solid #6366f1",
-                          background: "rgba(15, 23, 42, 0.6)",
-                          borderRadius: "0 8px 8px 0",
-                          fontStyle: "italic",
-                        }}
-                      >
-                        "{activeQuestion.candidate_answer || activeQuestion.answer_snippet}"
-                      </blockquote>
-                    ) : (
-                      <span style={{ color: "#64748b" }}>No candidate answer recorded for this turn.</span>
-                    )}
-                  </div>
-                </div>
-
-                {/* 3. AI Evaluation & Rubric Scores */}
-                <div className="qb-section">
-                  <div className="qb-section-header">
-                    <Award size={16} />
-                    <span>3. AI Evaluation &amp; Calibrated Rubric</span>
-                  </div>
-                  <div className="qb-section-content">
-                    <p style={{ margin: "0 0 0.5rem" }}>
-                      {activeQuestion.evaluation_summary ||
-                        "Candidate's response was evaluated against the active technical constraints."}
-                    </p>
-
-                    {activeQuestion.rubric_scores &&
-                      typeof activeQuestion.rubric_scores === "object" && (
-                        <div className="qb-rubric-grid">
-                          {Object.entries(activeQuestion.rubric_scores).map(([dim, score]) => (
-                            <div key={dim} className="qb-rubric-box">
-                              <div className="qb-rubric-label">{dim.replace(/_/g, " ")}</div>
-                              <div className="qb-rubric-score">{score}/10</div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                  </div>
-                </div>
-
-                {/* 4. What Was Correct (Strengths) */}
-                <div className="qb-section">
-                  <div className="qb-section-header" style={{ color: "#4ade80" }}>
-                    <CheckCircle2 size={16} />
-                    <span>4. What Was Correct (Strengths)</span>
-                  </div>
-                  <div className="qb-section-content">
-                    {activeQuestion.strengths && activeQuestion.strengths.length > 0 ? (
-                      <ul className="qb-item-list">
-                        {activeQuestion.strengths.map((str, i) => (
-                          <li key={i}>{str}</li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <span style={{ color: "#64748b" }}>Demonstrated initial context.</span>
-                    )}
-                  </div>
-                </div>
-
-                {/* 5. What Was Missing or Incorrect */}
-                <div className="qb-section">
-                  <div className="qb-section-header" style={{ color: "#f87171" }}>
-                    <AlertCircle size={16} />
-                    <span>5. Missing Elements &amp; Growth Areas</span>
-                  </div>
-                  <div className="qb-section-content">
-                    {activeQuestion.missing_elements && activeQuestion.missing_elements.length > 0 ? (
-                      <ul className="qb-item-list">
-                        {activeQuestion.missing_elements.map((m, i) => (
-                          <li key={i} style={{ color: "#fca5a5" }}>
-                            {m}
-                          </li>
-                        ))}
-                      </ul>
-                    ) : activeQuestion.improvements && activeQuestion.improvements.length > 0 ? (
-                      <ul className="qb-item-list">
-                        {activeQuestion.improvements.map((imp, i) => (
-                          <li key={i}>{imp}</li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <span style={{ color: "#64748b" }}>No critical technical omissions noted.</span>
-                    )}
-                  </div>
-                </div>
-
-                {/* 6. Suggested Improved Answer */}
-                <div className="qb-section">
-                  <div className="qb-section-header" style={{ color: "#fbbf24" }}>
-                    <Sparkles size={16} />
-                    <span>6. Suggested Model Pitch / Architecture Script</span>
-                  </div>
-                  <div className="qb-section-content">
-                    {activeQuestion.ideal_pitch_script ? (
-                      <div
-                        style={{
-                          background: "rgba(15, 23, 42, 0.7)",
-                          padding: "0.85rem 1.1rem",
-                          borderRadius: "8px",
-                          border: "1px solid rgba(251, 191, 36, 0.2)",
-                          color: "#fef3c7",
-                          lineHeight: 1.6,
-                        }}
-                      >
-                        {activeQuestion.ideal_pitch_script}
-                      </div>
-                    ) : activeQuestion.how_to_explain ? (
-                      <div style={{ color: "#cbd5e1" }}>{activeQuestion.how_to_explain}</div>
-                    ) : (
-                      <span style={{ color: "#64748b" }}>
-                        Structure your response by defining constraints first, proposing your core
-                        architecture, and stating computational trade-offs.
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {/* 7. Follow-Up Discussion */}
-                <div className="qb-section">
-                  <div className="qb-section-header">
-                    <Layers size={16} />
-                    <span>7. Follow-Up Probing &amp; Discussion</span>
-                  </div>
-                  <div className="qb-section-content">
-                    {activeQuestion.follow_ups && activeQuestion.follow_ups.length > 0 ? (
-                      <ul className="qb-item-list">
-                        {activeQuestion.follow_ups.map((fu, i) => (
-                          <li key={i}>
-                            <strong>Follow-up {i + 1}:</strong> {typeof fu === "string" ? fu : fu.question}
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <span style={{ color: "#64748b" }}>
-                        Probe deeper into distributed scalability, failure modes, and edge cases.
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {/* 8. Previous Attempts & Revision Actions */}
-                <div className="qb-section" style={{ border: "1px solid rgba(99, 102, 241, 0.3)" }}>
-                  <div className="qb-section-header">
-                    <RotateCcw size={16} />
-                    <span>8. Attempt History &amp; Revision Actions</span>
-                  </div>
-                  <div className="qb-section-content">
-                    <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "0.75rem", alignItems: "center" }}>
-                      <div>
-                        <div style={{ fontSize: "0.85rem", color: "#f8fafc", fontWeight: 700 }}>
-                          {activeQuestion.ready_for_retest
-                            ? "✅ 30-Day Cooldown Elapsed: Ready for Retest"
-                            : `⏳ 30-Day Anti-Repetition Active (${activeQuestion.days_until_retest || 30} days left)`}
-                        </div>
-                        <div style={{ fontSize: "0.76rem", color: "#94a3b8", marginTop: "0.2rem" }}>
-                          Last attempted: {activeQuestion.days_ago || 0} day(s) ago
-                        </div>
-                      </div>
-
-                      <Link
-                        to={`/ai/interview?mode=targeted_revision&topic=${encodeURIComponent(
-                          activeQuestion.topic || ""
-                        )}`}
-                        className="qb-cta-btn"
-                        style={{ padding: "0.55rem 1rem", fontSize: "0.82rem" }}
-                      >
-                        <Target size={14} />
-                        <span>Practice This Question</span>
-                      </Link>
-                    </div>
-                  </div>
-                </div>
+        {viewMode === "sessions" ? (
+          <div
+            style={{
+              background: "var(--qb-surface)",
+              border: "1px solid var(--qb-card-border)",
+              borderRadius: "14px",
+              overflowX: "auto",
+            }}
+          >
+            {sessions.length === 0 ? (
+              <div style={{ padding: "48px 24px", textAlign: "center", color: "var(--qb-text-muted)" }}>
+                No completed or active interview sessions found yet.
               </div>
+            ) : (
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.86rem" }}>
+                <thead>
+                  <tr style={{ borderBottom: "1px solid var(--qb-card-border)", textAlign: "left", color: "var(--qb-text-muted)" }}>
+                    <th style={{ padding: "14px 16px" }}>Role &amp; Category</th>
+                    <th style={{ padding: "14px 16px" }}>Date</th>
+                    <th style={{ padding: "14px 16px" }}>Status</th>
+                    <th style={{ padding: "14px 16px" }}>Score</th>
+                    <th style={{ padding: "14px 16px", textAlign: "right" }}>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sessions.map((s) => (
+                    <tr key={s.session_id} style={{ borderBottom: "1px solid var(--qb-card-border)" }}>
+                      <td style={{ padding: "14px 16px", fontWeight: 600 }}>
+                        {s.target_role || "Software Engineer"} • {s.interview_mode}
+                      </td>
+                      <td style={{ padding: "14px 16px", color: "var(--qb-text-muted)" }}>
+                        {s.created_at ? new Date(s.created_at).toLocaleDateString() : "—"}
+                      </td>
+                      <td style={{ padding: "14px 16px" }}>{s.status}</td>
+                      <td style={{ padding: "14px 16px" }}>
+                        {s.overall_score != null ? `${s.overall_score}/10` : "—"}
+                      </td>
+                      <td style={{ padding: "14px 16px", textAlign: "right" }}>
+                        <Link
+                          to={`/ai/interview?session_id=${s.session_id}${s.status === "completed" ? "&view_report=true" : ""}`}
+                          className="qb-practise-cta"
+                          style={{ textDecoration: "none", display: "inline-flex" }}
+                        >
+                          {s.status === "completed" ? "View Report" : "Resume"}
+                        </Link>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             )}
           </div>
+        ) : (
+          <>
+            {/* Search & Provenance/Technical Filters */}
+            <div className="qb-wb-filters">
+              <div className="qb-wb-search-wrap">
+                <Search size={15} color="#64748b" />
+                <input
+                  type="text"
+                  className="qb-wb-search-input"
+                  aria-label="Search questions"
+                  placeholder="Search questions, answers, topics…"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    style={{ background: "none", border: "none", color: "#94a3b8", cursor: "pointer", padding: 0 }}
+                    aria-label="Clear search"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+
+              <div className={`qb-wb-select-box ${classificationFilter !== "all" ? "active" : ""}`}>
+                <span className="qb-wb-select-label">Source Classification</span>
+                <select
+                  aria-label="Source Classification filter"
+                  className="qb-wb-select"
+                  value={classificationFilter}
+                  onChange={(e) => setClassificationFilter(e.target.value)}
+                >
+                  <option value="all">All Classifications</option>
+                  {(availableFilters.source_classifications || []).map((sc) => (
+                    <option key={sc} value={sc}>
+                      {provenanceShortLabel(sc)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className={`qb-wb-select-box ${categoryFilter !== "all" ? "active" : ""}`}>
+                <span className="qb-wb-select-label">Category</span>
+                <select
+                  aria-label="Category filter"
+                  className="qb-wb-select"
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value)}
+                >
+                  <option value="all">All Categories</option>
+                  {availableFilters.categories.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className={`qb-wb-select-box ${difficultyFilter !== "all" ? "active" : ""}`}>
+                <span className="qb-wb-select-label">Difficulty</span>
+                <select
+                  aria-label="Difficulty filter"
+                  className="qb-wb-select"
+                  value={difficultyFilter}
+                  onChange={(e) => setDifficultyFilter(e.target.value)}
+                >
+                  <option value="all">All Levels</option>
+                  <option value="Easy">Easy</option>
+                  <option value="Medium">Medium</option>
+                  <option value="Hard">Hard</option>
+                </select>
+              </div>
+
+              <div className={`qb-wb-select-box ${companyFilter !== "all" ? "active" : ""}`}>
+                <span className="qb-wb-select-label">Company</span>
+                <select
+                  aria-label="Company filter"
+                  className="qb-wb-select"
+                  value={companyFilter}
+                  onChange={(e) => setCompanyFilter(e.target.value)}
+                >
+                  <option value="all">
+                    {availableFilters.companies?.length ? "All Companies" : "All (0 Verified)"}
+                  </option>
+                  {(availableFilters.companies || []).map((co) => (
+                    <option key={co} value={co}>
+                      {co}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className={`qb-wb-select-box ${technologyFilter !== "all" ? "active" : ""}`}>
+                <span className="qb-wb-select-label">Role / Topic</span>
+                <select
+                  aria-label="Technology or Role filter"
+                  className="qb-wb-select"
+                  value={technologyFilter}
+                  onChange={(e) => setTechnologyFilter(e.target.value)}
+                >
+                  <option value="all">All Roles / Topics</option>
+                  {availableFilters.technologies.map((tech) => (
+                    <option key={tech} value={tech}>
+                      {tech}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Meta Count & Scope Chips */}
+            <div className="qb-wb-meta-row">
+              <div className="qb-wb-count" data-testid="qb-total-count">
+                <strong>{filteredQuestions.length}</strong> questions found
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={clearAllFilters}
+                    style={{
+                      marginLeft: "0.75rem",
+                      background: "none",
+                      border: "none",
+                      color: "#8b5cf6",
+                      fontSize: "0.8rem",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <RotateCcw size={11} style={{ marginRight: 3, verticalAlign: "-1px" }} />
+                    Reset
+                  </button>
+                )}
+              </div>
+
+              <div className="qb-wb-chips">
+                <button
+                  type="button"
+                  className={`qb-wb-chip ${scopeFilter === "all" ? "active" : ""}`}
+                  onClick={() => setScopeFilter("all")}
+                >
+                  All Questions
+                </button>
+                <button
+                  type="button"
+                  className={`qb-wb-chip ${scopeFilter === "personalized" ? "active" : ""}`}
+                  onClick={() => setScopeFilter("personalized")}
+                >
+                  <Sparkles size={11} />
+                  <span>Personalized</span>
+                </button>
+                <button
+                  type="button"
+                  className={`qb-wb-chip ${scopeFilter === "general" ? "active" : ""}`}
+                  onClick={() => setScopeFilter("general")}
+                >
+                  General
+                </button>
+                <button
+                  type="button"
+                  className={`qb-wb-chip ${scopeFilter === "bookmarked" ? "active" : ""}`}
+                  onClick={() => setScopeFilter("bookmarked")}
+                >
+                  <Bookmark size={11} fill={scopeFilter === "bookmarked" ? "currentColor" : "none"} />
+                  <span>Bookmarked ({bookmarkedIds.size})</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Open-Book Main Interface */}
+            {loading ? (
+              <div className="qb-book-shell" style={{ display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <div style={{ textAlign: "center", padding: "3rem", color: "var(--qb-text-muted)" }}>
+                  <RefreshCw size={28} className="spin" color="#8b5cf6" style={{ marginBottom: "0.75rem" }} />
+                  <div style={{ fontWeight: 700, color: "var(--qb-text)" }}>Opening your Question Bank…</div>
+                </div>
+              </div>
+            ) : error ? (
+              <div className="qb-book-shell" style={{ display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <div style={{ textAlign: "center", padding: "3rem" }}>
+                  <AlertCircle size={28} color="#ef4444" style={{ marginBottom: "0.75rem" }} />
+                  <div style={{ fontWeight: 700, marginBottom: "0.5rem" }}>Unable to Load Question Bank</div>
+                  <div style={{ color: "var(--qb-text-muted)", marginBottom: "1rem", fontSize: "0.9rem" }}>{error}</div>
+                  <button type="button" className="qb-nav-btn qb-nav-next" onClick={loadQuestionBank}>
+                    Retry
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div
+                  className="qb-book-stage"
+                  onTouchStart={handleTouchStart}
+                  onTouchEnd={handleTouchEnd}
+                >
+                  <div className="qb-book-shell" data-testid="qb-open-book">
+                    <button
+                      type="button"
+                      className="qb-ribbon-bookmark"
+                      title={scopeFilter === "bookmarked" ? "Show all questions" : "Filter to bookmarked questions"}
+                      aria-label="Toggle bookmarked questions"
+                      onClick={() => setScopeFilter((s) => (s === "bookmarked" ? "all" : "bookmarked"))}
+                    />
+
+                    <div className="qb-book-spine" aria-hidden="true" />
+
+                    {turnDirection && <div className={`qb-turning-leaf ${turnDirection}`} aria-hidden="true" />}
+
+                    <section className="qb-page-leaf qb-page-left" aria-label="Left book page">
+                      <div className="qb-page-header">
+                        <div className="qb-page-chapter">
+                          <span className="qb-chapter-badge">
+                            <CategoryIcon category={activeChapterTitle} />
+                          </span>
+                          <span className="qb-chapter-title">
+                            {activeChapterTitle} <span className="qb-chapter-sub">· Chapter</span>
+                          </span>
+                        </div>
+                        <span className="qb-page-folio">Page {String(leftPageNumber).padStart(2, "0")}</span>
+                      </div>
+
+                      <div className="qb-page-questions">
+                        {leftPageQuestions.length === 0 ? (
+                          <div style={{ padding: "3rem 1.25rem", textAlign: "center", color: "var(--qb-text-muted)" }}>
+                            <BookOpen size={28} style={{ marginBottom: "0.6rem", opacity: 0.6 }} />
+                            <div style={{ fontWeight: 700, color: "var(--qb-text)" }}>
+                              {scopeFilter === "bookmarked"
+                                ? "No bookmarked questions yet"
+                                : "No matching questions on this page"}
+                            </div>
+                            <div style={{ fontSize: "0.84rem", marginTop: "0.35rem" }}>
+                              {scopeFilter === "bookmarked"
+                                ? "Tap the bookmark icon on any question to save it here."
+                                : "Try adjusting your search or classification filters."}
+                            </div>
+                            {hasActiveFilters && (
+                              <button
+                                type="button"
+                                className="qb-practise-cta"
+                                style={{ marginTop: "1rem" }}
+                                onClick={clearAllFilters}
+                              >
+                                Clear filters
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          leftPageQuestions.map((item, idx) =>
+                            renderBookQuestion(item, spreadStartIdx + idx + 1)
+                          )
+                        )}
+                      </div>
+                    </section>
+
+                    {!isMobile && (
+                      <section className="qb-page-leaf qb-page-right" aria-label="Right book page">
+                        <div className="qb-page-header">
+                          <div className="qb-page-chapter">
+                            <span className="qb-chapter-badge">
+                              <CategoryIcon category={activeChapterTitle} />
+                            </span>
+                            <span className="qb-chapter-title">
+                              {activeChapterTitle} <span className="qb-chapter-sub">· Workbook</span>
+                            </span>
+                          </div>
+                          <span className="qb-page-folio">Page {String(rightPageNumber).padStart(2, "0")}</span>
+                        </div>
+
+                        <div className="qb-page-questions">
+                          {rightPageQuestions.length === 0 ? (
+                            <div
+                              style={{
+                                flex: 1,
+                                display: "flex",
+                                flexDirection: "column",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                color: "var(--qb-text-subtle)",
+                                fontSize: "0.85rem",
+                              }}
+                            >
+                              {leftPageQuestions.length > 0 ? "End of current chapter." : "No additional questions."}
+                            </div>
+                          ) : (
+                            rightPageQuestions.map((item, idx) =>
+                              renderBookQuestion(item, spreadStartIdx + 4 + idx + 1)
+                            )
+                          )}
+                        </div>
+
+                        {safeSpread < totalSpreads - 1 && (
+                          <button
+                            type="button"
+                            className="qb-page-curl"
+                            aria-label="Turn to next page"
+                            title="Next page"
+                            onClick={() => triggerTurn("next")}
+                          />
+                        )}
+                      </section>
+                    )}
+                  </div>
+                </div>
+
+                <footer className="qb-book-footer">
+                  <div className="qb-progress-track" aria-label="Reading progress">
+                    <div className="qb-progress-fill" style={{ width: `${readingProgressPct}%` }} />
+                  </div>
+
+                  <nav className="qb-book-nav-row" aria-label="Book page navigation">
+                    <button
+                      type="button"
+                      className="qb-nav-btn qb-nav-prev"
+                      disabled={safeSpread <= 0 || Boolean(turnDirection)}
+                      onClick={() => triggerTurn("prev")}
+                    >
+                      <ChevronLeft size={16} />
+                      <span>Previous</span>
+                    </button>
+
+                    <div className="qb-nav-center">
+                      <div className="qb-dots">
+                        {visibleDots.map((dotIdx) => (
+                          <button
+                            key={dotIdx}
+                            type="button"
+                            className={`qb-dot ${dotIdx === safeSpread ? "active" : ""}`}
+                            aria-label={`Go to spread ${dotIdx + 1}`}
+                            onClick={() => setCurrentSpread(dotIdx)}
+                          />
+                        ))}
+                      </div>
+                      <div className="qb-folio-counter" data-testid="qb-page-counter">
+                        {isMobile
+                          ? `Page ${String(leftPageNumber).padStart(2, "0")} of ${String(totalBookPages).padStart(2, "0")}`
+                          : `Pages ${String(leftPageNumber).padStart(2, "0")}–${String(Math.min(rightPageNumber, totalBookPages)).padStart(2, "0")} of ${String(totalBookPages).padStart(2, "0")} · ${readingProgressPct}%`}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="qb-nav-btn qb-nav-next"
+                      disabled={safeSpread >= totalSpreads - 1 || Boolean(turnDirection)}
+                      onClick={() => triggerTurn("next")}
+                    >
+                      <span>Next page</span>
+                      <ChevronRight size={16} />
+                    </button>
+                  </nav>
+                </footer>
+              </>
+            )}
+          </>
         )}
       </div>
     </div>

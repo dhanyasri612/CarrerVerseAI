@@ -9,12 +9,16 @@ let profileSnapshotPromise = null;
 let profileSnapshot = null;
 let resumeMetadataPromise = null;
 let resumeMetadata = null;
+let knowledgeGraphPromise = null;
+let knowledgeGraphCache = null;
 
 export const clearProfileSnapshot = () => {
   profileSnapshot = null;
   profileSnapshotPromise = null;
   resumeMetadata = null;
   resumeMetadataPromise = null;
+  knowledgeGraphCache = null;
+  knowledgeGraphPromise = null;
 };
 
 export const getProfileSnapshot = async ({ force = false } = {}) => {
@@ -34,6 +38,25 @@ export const getProfileSnapshot = async ({ force = false } = {}) => {
 };
 
 export const getProfile = async () => (await api.get("/profile")).data;
+export const getCandidateKnowledgeGraph = async ({ force = false } = {}) => {
+  if (force) {
+    knowledgeGraphCache = null;
+    knowledgeGraphPromise = null;
+  }
+  if (knowledgeGraphCache) return knowledgeGraphCache;
+  if (!knowledgeGraphPromise) {
+    knowledgeGraphPromise = api
+      .get("/candidate-intelligence/knowledge-graph")
+      .then((res) => {
+        knowledgeGraphCache = res.data;
+        return knowledgeGraphCache;
+      })
+      .finally(() => {
+        knowledgeGraphPromise = null;
+      });
+  }
+  return knowledgeGraphPromise;
+};
 export const updateProfile = async (payload) => {
   const result = (await api.put("/profile", payload)).data;
   clearProfileSnapshot();
@@ -110,22 +133,28 @@ export const getDsaCodeHint = async (payload) =>
   (await api.post("/leetcode/dsa-hint", payload)).data;
 export const evaluateDsaCode = async (payload) =>
   (await api.post("/leetcode/dsa-evaluate", payload)).data;
+export const runCodingAssessment = async (sessionId, payload) =>
+  (await api.post(`/ai/career/interview/session/${sessionId}/code/run`, payload)).data;
+export const submitCodingAssessment = async (sessionId, payload) =>
+  (await api.post(`/ai/career/interview/session/${sessionId}/code/submit`, payload)).data;
+export const getCodingProblems = async () =>
+  (await api.get("/ai/career/interview/coding/problems")).data;
+export const getCodingProblem = async (problemId) =>
+  (await api.get(`/ai/career/interview/coding/problems/${problemId}`)).data;
 export const generateRagDsaProblem = async (payload) =>
   (await api.post("/leetcode/dsa/generate-rag", payload)).data;
 export const chatWithCyra = async (payload) =>
   (await api.post("/ai/career/interview/cyra-chat", payload)).data;
+
+import { getSkillIntelligence } from "./skillIntelligenceService";
 
 // Compatibility adapters for the editorial chapter pages. The pages can
 // consume the current AI contracts without duplicating profile/role lookup.
 export const discoverCareers = async () =>
   aiRecommend("Which career directions fit my current evidence?");
 
-export const getSkillGapAnalysis = async (targetRole = null) => {
-  let role = targetRole;
-  if (!role && typeof window !== "undefined") {
-    role = sessionStorage.getItem("careerverse_target_role");
-  }
-  return aiSkillGap(role || "Software Developer");
+export const getSkillGapAnalysis = async (targetRole = null, options = {}) => {
+  return getSkillIntelligence(targetRole, options);
 };
 
 export const getLearningRoadmap = async (targetRole = null) => {
@@ -318,6 +347,9 @@ export const createInterviewSession = async (
   if (sessMode) {
     payload.session_mode = sessMode;
   }
+  if (typeof targetRole === "object" && targetRole !== null && targetRole.seed_question) {
+    payload.seed_question = targetRole.seed_question;
+  }
   return (
     await api.post("/ai/career/interview/session", payload, aiRequestConfig)
   ).data;
@@ -384,6 +416,25 @@ export const updateInterviewSessionLanguage = async (sessionId, language) => {
 
 export const getInterviewQuestionHistory = async () => {
   return (await api.get("/ai/career/interview/questions/history", aiRequestConfig)).data;
+};
+
+export const getQuestionBank = async (params = {}) => {
+  const qs = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== "" && v !== "all" && v !== false) {
+      qs.set(k, String(v));
+    }
+  });
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return (await api.get(`/ai/career/question-bank${suffix}`, aiRequestConfig)).data;
+};
+
+export const toggleQuestionBookmark = async (payload) => {
+  return (await api.post("/ai/career/question-bank/bookmark", payload, aiRequestConfig)).data;
+};
+
+export const getBookmarkedQuestions = async () => {
+  return (await api.get("/ai/career/question-bank/bookmarks", aiRequestConfig)).data;
 };
 
 export const getInterviewResourcesAndModes = async () => {
@@ -519,6 +570,108 @@ export const getFileExplanation = async (payload) => {
   return (await api.post("/ai/career/teaching/file-explanation", payload, aiRequestConfig)).data;
 };
 
+/** GitHub Teaching Engine (Learn / Architecture / Concepts / Practice / Progress) */
+export const getGitHubTeachingProgress = async (repositoryId) => {
+  return (await api.get(`/ai/teaching/github-classroom/progress?repository_id=${repositoryId}`)).data;
+};
+
+export const generateGitHubFileLesson = async (payload) => {
+  return (await api.post("/ai/teaching/github-classroom/lesson", payload, aiRequestConfig)).data;
+};
+
+export const evaluateGitHubLessonCheck = async (payload) => {
+  return (await api.post("/ai/teaching/github-classroom/lesson/check", payload, aiRequestConfig)).data;
+};
+
+export const getGitHubArchitecture = async (repositoryId, selectedFileId = null) => {
+  const qs = selectedFileId ? `&selected_file_id=${selectedFileId}` : "";
+  return (await api.get(`/ai/teaching/github-classroom/architecture?repository_id=${repositoryId}${qs}`)).data;
+};
+
+export const explainGitHubArchitectureFlow = async (payload) => {
+  return (await api.post("/ai/teaching/github-classroom/architecture/explain", payload, aiRequestConfig)).data;
+};
+
+export const getGitHubConceptsDeep = async (repositoryId) => {
+  return (await api.get(`/ai/teaching/github-classroom/concepts?repository_id=${repositoryId}`)).data;
+};
+
+export const evaluateGitHubConceptCheck = async (payload) => {
+  return (await api.post("/ai/teaching/github-classroom/concepts/check", payload, aiRequestConfig)).data;
+};
+
+export const getGitHubPracticeExercises = async (repositoryId, fileId = null) => {
+  const qs = fileId ? `&file_id=${fileId}` : "";
+  return (await api.get(`/ai/teaching/github-classroom/practice?repository_id=${repositoryId}${qs}`)).data;
+};
+
+export const submitGitHubPracticeAnswer = async (payload) => {
+  return (await api.post("/ai/teaching/github-classroom/practice/submit", payload, aiRequestConfig)).data;
+};
+
+/** DSA Teaching Workspace */
+export const getDsaTeachingWorkspace = async () => {
+  return (await api.get("/ai/teaching/dsa/workspace")).data;
+};
+
+export const saveDsaTopicNotes = async (payload) => {
+  return (await api.post("/ai/teaching/dsa/notes", payload)).data;
+};
+
+export const updateDsaTopicProgress = async (payload) => {
+  return (await api.post("/ai/teaching/dsa/progress", payload)).data;
+};
+
+export const runDsaSandboxCode = async (payload) => {
+  return (await api.post("/ai/teaching/dsa/run", payload, aiRequestConfig)).data;
+};
+
+export const askDsaCyraTutor = async (payload) => {
+  return (await api.post("/ai/teaching/dsa/tutor", payload, aiRequestConfig)).data;
+};
+
+/** DSA Learning Studio (LeetCode + HackerRank + Sandbox + Revision) */
+export const getDsaStudioDashboard = async () => {
+  return (await api.get("/ai/teaching/dsa-studio/dashboard")).data;
+};
+
+export const getDsaStudioProblems = async (params = {}) => {
+  const qs = new URLSearchParams(params).toString();
+  return (await api.get(`/ai/teaching/dsa-studio/problems?${qs}`)).data;
+};
+
+export const getDsaStudioProblemDetail = async (problemId) => {
+  return (await api.get(`/ai/teaching/dsa-studio/problem/${problemId}`)).data;
+};
+
+export const syncDsaStudioPlatforms = async () => {
+  return (await api.post("/ai/teaching/dsa-studio/sync")).data;
+};
+
+export const previewDsaStudioImport = async (payload) => {
+  return (await api.post("/ai/teaching/dsa-studio/import-preview", payload)).data;
+};
+
+export const importDsaStudioSolved = async (payload) => {
+  return (await api.post("/ai/teaching/dsa-studio/import-solved", payload)).data;
+};
+
+export const saveDsaStudioRevision = async (payload) => {
+  return (await api.post("/ai/teaching/dsa-studio/revision", payload)).data;
+};
+
+export const runDsaStudioCode = async (payload) => {
+  return (await api.post("/ai/teaching/dsa-studio/run", payload, aiRequestConfig)).data;
+};
+
+export const submitDsaStudioCode = async (payload) => {
+  return (await api.post("/ai/teaching/dsa-studio/submit", payload, aiRequestConfig)).data;
+};
+
+export const askDsaStudioCyra = async (payload) => {
+  return (await api.post("/ai/teaching/dsa-studio/tutor", payload, aiRequestConfig)).data;
+};
+
 /** POST /course-documents/upload (PDF, MD, TXT - max 15MB) */
 export const uploadCourseDocument = async (file, onUploadProgress) => {
   const formData = new FormData();
@@ -604,6 +757,107 @@ export const toggleMilestoneProgress = async (milestoneId) => {
     {},
     aiRequestConfig
   );
+  return res.data;
+};
+
+export const getSkillRoadmapCatalog = async () =>
+  (await api.get("/ai/skill-roadmap/catalog")).data;
+
+export const getSkillRoadmapWorkspace = async ({ category, skill, targetRole }) =>
+  (
+    await api.get("/ai/skill-roadmap", {
+      params: { category, skill, target_role: targetRole || undefined },
+    })
+  ).data;
+
+export const toggleSkillRoadmapChecklist = async (payload) =>
+  (await api.post("/ai/skill-roadmap/checklist", payload)).data;
+
+export const completeSkillRoadmapStep = async (payload) =>
+  (await api.post("/ai/skill-roadmap/complete-step", payload)).data;
+
+export const getResumeTeachingWorkspace = async () =>
+  (await api.get("/ai/teaching/resume-workspace")).data;
+
+export const getResumeTeachingModule = async (skill) =>
+  (await api.get("/ai/teaching/resume-module", { params: { skill } })).data;
+
+export const saveResumeTeachingProgress = async (payload) =>
+  (await api.post("/ai/teaching/resume-progress", payload)).data;
+
+export const getGitHubClassroomWorkspace = async (repositoryId) =>
+  (await api.get("/ai/teaching/github-classroom", { params: { repository_id: repositoryId } })).data;
+
+export const saveGitHubClassroomProgress = async (payload) =>
+  (await api.post("/ai/teaching/github-classroom/progress", payload)).data;
+
+/** POST /ai/career/interview/tts — returns audio/mpeg Blob */
+export const synthesizeInterviewSpeech = async ({ text, language = "en", rate = 1.0 }) => {
+  const res = await api.post(
+    "/ai/career/interview/tts",
+    { text, language, rate },
+    { responseType: "blob", timeout: 15000 }
+  );
+  return res.data;
+};
+
+/** GET /ai/career/interview/sandbox/health */
+export const checkSandboxHealth = async () => {
+  const res = await api.get("/ai/career/interview/sandbox/health", { timeout: 5000 });
+  return res.data;
+};
+
+/** POST /ai/career/interview/session/:id/coaching */
+export const getInterviewAnswerCoaching = async (sessionId, { language = "en", includeCodeSolution = false } = {}) => {
+  const res = await api.post(
+    `/ai/career/interview/session/${sessionId}/coaching`,
+    { language, include_code_solution: includeCodeSolution },
+    aiRequestConfig
+  );
+  return res.data;
+};
+
+// ── Adaptive DSA Practice Room ───────────────────────────────────────────────
+
+/** GET /ai/dsa-practice/overview */
+export const getAdaptiveDsaOverview = async () => {
+  const res = await api.get("/ai/dsa-practice/overview");
+  return res.data;
+};
+
+/** POST /ai/dsa-practice/generate */
+export const generateAdaptiveDsaProblem = async (payload) => {
+  const res = await api.post("/ai/dsa-practice/generate", payload, aiRequestConfig);
+  return res.data;
+};
+
+/** GET /ai/dsa-practice/problems/:id */
+export const getAdaptiveDsaProblem = async (problemId) => {
+  const res = await api.get(`/ai/dsa-practice/problems/${problemId}`);
+  return res.data;
+};
+
+/** PUT /ai/dsa-practice/problems/:id/draft */
+export const saveAdaptiveDraft = async (problemId, payload) => {
+  const res = await api.put(`/ai/dsa-practice/problems/${problemId}/draft`, payload);
+  return res.data;
+};
+
+/** POST /ai/dsa-practice/problems/:id/run */
+export const runAdaptiveCode = async (problemId, payload) => {
+  const res = await api.post(`/ai/dsa-practice/problems/${problemId}/run`, payload, aiRequestConfig);
+  return res.data;
+};
+
+/** POST /ai/dsa-practice/problems/:id/submit */
+export const submitAdaptiveCode = async (problemId, payload) => {
+  const res = await api.post(`/ai/dsa-practice/problems/${problemId}/submit`, payload, aiRequestConfig);
+  return res.data;
+};
+
+/** POST /ai/dsa-practice/problems/:id/tutor */
+export const askAdaptiveTutor = async (problemId, payload) => {
+  const res = await api.post(`/ai/dsa-practice/problems/${problemId}/tutor`, payload, aiRequestConfig);
   return res.data;
 };
 

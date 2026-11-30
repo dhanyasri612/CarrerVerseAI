@@ -56,6 +56,22 @@ def ensure_proctoring_table() -> None:
         ProctoringEvent.__table__.create(bind=engine, checkfirst=True)
 
 
+def ensure_submission_lock_table() -> None:
+    """Ensure the session_submission_locks table exists for atomic distributed locking and fencing."""
+    from app.models.session_submission_lock import SessionSubmissionLock
+    inspector = inspect(engine)
+    if "session_submission_locks" not in inspector.get_table_names():
+        SessionSubmissionLock.__table__.create(bind=engine, checkfirst=True)
+    else:
+        existing_cols = {c["name"] for c in inspector.get_columns("session_submission_locks")}
+        if "generation" not in existing_cols:
+            with engine.begin() as conn:
+                try:
+                    conn.execute(text("ALTER TABLE session_submission_locks ADD COLUMN generation INTEGER DEFAULT 1 NOT NULL"))
+                except Exception:
+                    pass
+
+
 def ensure_interview_session_columns() -> None:
     """Ensure the adaptive_state column exists on interview_sessions table."""
     inspector = inspect(engine)

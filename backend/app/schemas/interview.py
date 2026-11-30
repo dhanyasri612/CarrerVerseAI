@@ -103,6 +103,7 @@ class CyraChatRequest(BaseModel):
     candidate_code: Optional[str] = Field(default="", description="Candidate's current code snippet")
     action_type: Optional[str] = Field(default="chat", description="chat, hint, constraints, or approach")
     language: Optional[str] = Field(default="en", description="Conversation language (en, ta, hi)")
+    session_id: Optional[str] = Field(default=None, description="Optional active interview session ID")
 
 
 class CyraChatResponse(BaseModel):

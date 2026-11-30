@@ -13,6 +13,7 @@ from app.database.database import (
     ensure_resume_cache_columns,
     ensure_course_document_table,
     ensure_proctoring_table,
+    ensure_submission_lock_table,
     ensure_roadmap_tables,
     ensure_interview_session_columns,
 )
@@ -36,6 +37,7 @@ from app.models.teaching_progress import TeachingProgress
 from app.models.profile_quiz_session import ProfileQuizSession
 from app.models.course_document import CourseDocument
 from app.models.proctoring_event import ProctoringEvent
+from app.models.skill_intelligence_cache import SkillIntelligenceCache
 
 from app.routers import (
     auth,
@@ -62,6 +64,7 @@ Base.metadata.create_all(bind=engine)
 ensure_resume_cache_columns()
 ensure_course_document_table()
 ensure_proctoring_table()
+ensure_submission_lock_table()
 ensure_roadmap_tables()
 ensure_interview_session_columns()
 app = FastAPI()

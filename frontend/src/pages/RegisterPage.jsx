@@ -1,24 +1,31 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
-  Orbit, User, Mail, Phone, Lock, Eye, EyeOff,
-  ArrowRight, ShieldCheck, Sparkles, AlertCircle, CheckCircle2
+  AlertCircle,
+  ArrowRight,
+  Check,
+  Eye,
+  EyeOff,
+  Lock,
+  Mail,
+  User,
 } from "lucide-react";
 import { registerUser } from "../services/authService";
 import { getApiError } from "../services/api";
-import { useTheme } from "../context/ThemeContext";
+import { AuthRobotScene, CareerVerseLogoMark } from "../components/auth/AuthRobotScene";
+import "./AuthPages.css";
 
 export default function RegisterPage() {
   const navigate = useNavigate();
-  const { theme, setTheme, themes = [] } = useTheme?.() || { theme: "paper-iris", setTheme: () => {}, themes: [] };
 
   const [form, setForm] = useState({
     name: "",
     email: "",
-    phone: "",
     password: "",
+    confirmPassword: "",
   });
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -27,40 +34,49 @@ export default function RegisterPage() {
     setForm((current) => ({ ...current, [name]: value }));
   };
 
-  const getPasswordStrength = () => {
-    const p = form.password;
-    if (!p) return 0;
-    let score = 0;
-    if (p.length >= 6) score++;
-    if (p.length >= 10 || (/[A-Z]/.test(p) && /[0-9]/.test(p))) score++;
-    if (/[^A-Za-z0-9]/.test(p) && p.length >= 8) score++;
-    return Math.min(score, 3);
-  };
+  const passwordChecks = useMemo(() => {
+    const p = form.password || "";
+    return [
+      { id: "len", label: "At least 8 characters", met: p.length >= 8 },
+      { id: "upper", label: "One uppercase letter (A–Z)", met: /[A-Z]/.test(p) },
+      { id: "lower", label: "One lowercase letter (a–z)", met: /[a-z]/.test(p) },
+      { id: "num", label: "One number (0–9)", met: /[0-9]/.test(p) },
+      { id: "special", label: "One special character (!@#$%^&*)", met: /[^A-Za-z0-9]/.test(p) },
+    ];
+  }, [form.password]);
 
-  const strength = getPasswordStrength();
+  const allReqsMet = passwordChecks.every((c) => c.met);
 
   const handleSubmit = async (event) => {
     event.preventDefault();
+    if (loading) return;
     setError("");
 
     if (!form.name.trim()) {
       setError("Please enter your full name.");
       return;
     }
-    if (!form.email.trim()) {
+    if (!form.email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
       setError("Please provide a valid email address.");
       return;
     }
-    if (!form.password || form.password.length < 6) {
-      setError("Password must be at least 6 characters.");
+    if (!allReqsMet) {
+      setError("Please ensure your password meets all requirements below.");
+      return;
+    }
+    if (form.password !== form.confirmPassword) {
+      setError("Passwords do not match. Please re-enter your password.");
       return;
     }
 
     setLoading(true);
-
     try {
-      await registerUser(form);
-      navigate("/login", { state: { registeredEmail: form.email } });
+      await registerUser({
+        name: form.name.trim(),
+        email: form.email.trim(),
+        password: form.password,
+      });
+      navigate("/login", { state: { registeredEmail: form.email.trim() } });
     } catch (err) {
       setError(getApiError(err, "Registration could not be completed."));
     } finally {
@@ -69,134 +85,52 @@ export default function RegisterPage() {
   };
 
   return (
-    <div className="cv-auth-shell">
-      {/* Editorial Left Brand Sidebar */}
-      <aside className="cv-auth-sidebar">
-        <div className="cv-auth-brand-row">
-          <Link to="/" className="cv-auth-brand-logo">
-            <div className="cv-auth-brand-icon">
-              <Orbit size={20} />
-            </div>
-            <div>
-              <div className="cv-auth-brand-title">CareerVerse AI</div>
-              <div className="cv-auth-brand-tag">Intelligence Dossier</div>
-            </div>
-          </Link>
+    <div className="cv-auth2-root" data-testid="register-page">
+      <svg className="cv-auth2-wave-bl" viewBox="0 0 420 150" fill="none" aria-hidden="true">
+        <path
+          d="M0 150 L0 85 Q110 35 220 92 T420 68 L420 150 Z"
+          fill="rgba(167, 139, 250, 0.25)"
+        />
+      </svg>
 
-          <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
-            {(themes.length > 0 ? themes : [
-              { id: "paper-iris", name: "Paper / Iris", preview: { bg: "#F9F8F5" } },
-              { id: "midnight-nebula", name: "Midnight / Nebula", preview: { bg: "#0B0E14" } },
-              { id: "clay-sunrise", name: "Clay / Sunrise", preview: { bg: "#FAF6F0" } },
-              { id: "moss-graphite", name: "Moss / Graphite", preview: { bg: "#181B1A" } },
-              { id: "ocean-mist", name: "Ocean / Mist", preview: { bg: "#F2F7FA" } },
-              { id: "cinema-night", name: "Cinema / Night", preview: { bg: "#1C1B18" } },
-            ]).map((t) => {
-              const isSelected = theme === t.id ||
-                (t.id === "paper-iris" && (theme === "paper" || theme === "paper-iris")) ||
-                (t.id === "midnight-nebula" && (theme === "black" || theme === "midnight-nebula")) ||
-                (t.id === "moss-graphite" && (theme === "botanical" || theme === "moss-graphite"));
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setTheme && setTheme(t.id)}
-                  title={`Theme: ${t.name}`}
-                  style={{
-                    width: "18px",
-                    height: "18px",
-                    borderRadius: "50%",
-                    border: isSelected ? "2px solid var(--cv-accent)" : "1px solid var(--cv-rule)",
-                    background: t.preview?.bg,
-                    boxShadow: isSelected ? "0 0 0 2px var(--cv-paper), 0 0 8px var(--cv-glow)" : "none",
-                    cursor: "pointer",
-                    padding: 0,
-                    transition: "transform 0.15s ease, box-shadow 0.15s ease",
-                  }}
-                />
-              );
-            })}
-          </div>
-        </div>
+      <div className="cv-auth2-stage">
+        {/* Floating Glassmorphism Registration Card */}
+        <div className="cv-auth2-card-wrap">
+          <main className="cv-auth2-card">
+            <Link to="/" className="cv-auth2-brand">
+              <CareerVerseLogoMark size={30} />
+              <span className="cv-auth2-brand-name">CareerVerse AI</span>
+            </Link>
 
-        <div className="cv-auth-sidebar-body">
-          <div className="cv-auth-kicker">
-            <Sparkles size={14} /> Chapter 00 · Candidate Ingestion
-          </div>
-          <h1 className="cv-auth-headline">
-            Your career is not a template. <span className="serif">It is an evolving dossier.</span>
-          </h1>
-
-          <div className="cv-auth-feature-list">
-            <div className="cv-auth-feature-item">
-              <span className="cv-auth-feature-num">01</span>
-              <div className="cv-auth-feature-text">
-                <h4>Multi-Agent Synthesis</h4>
-                <p>8 specialized AI agents analyze your real profile, code, and trajectory without hallucination.</p>
-              </div>
-            </div>
-
-            <div className="cv-auth-feature-item">
-              <span className="cv-auth-feature-num">02</span>
-              <div className="cv-auth-feature-text">
-                <h4>Verified Evidence Grounding</h4>
-                <p>Direct sync with GitHub, LeetCode, and HackerRank to substantiate every claimed skill.</p>
-              </div>
-            </div>
-
-            <div className="cv-auth-feature-item">
-              <span className="cv-auth-feature-num">03</span>
-              <div className="cv-auth-feature-text">
-                <h4>Alex — Realistic Mock Practice</h4>
-                <p>Targeted interview simulations with live evaluation and question-by-question coaching.</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="cv-auth-sidebar-footer">
-          <span>Grounded Intelligence Framework</span>
-          <span>Volume I · Edition 2026</span>
-        </div>
-      </aside>
-
-      {/* Form Content Right Pane */}
-      <main className="cv-auth-content-pane">
-        <div className="cv-auth-form-wrapper">
-          <div className="cv-auth-card">
-            <div className="cv-auth-card-header">
-              <span className="cv-auth-card-kicker">01 / Create Dossier</span>
-              <h2 className="cv-auth-card-title">Begin your journey.</h2>
-              <p className="cv-auth-card-subtitle">
-                Create your CareerVerse account to map your verified skills, gaps, and career trajectories.
-              </p>
-            </div>
+            <h1 className="cv-auth2-title">Create Your Account</h1>
+            <p className="cv-auth2-subtitle">
+              Start your AI-powered career journey today.
+            </p>
 
             {error && (
-              <div className="cv-auth-error-banner" role="alert" style={{ marginBottom: "18px" }}>
-                <AlertCircle size={18} style={{ flexShrink: 0, marginTop: "2px" }} />
-                <div>{error}</div>
+              <div className="cv-auth2-alert cv-auth2-alert-error" role="alert" data-testid="register-error">
+                <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+                <span>{error}</span>
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="cv-auth-form">
-              <div className="cv-auth-field">
-                <label className="cv-auth-label" htmlFor="reg-name">
+            <form onSubmit={handleSubmit} className="cv-auth2-form" noValidate>
+              <div className="cv-auth2-field">
+                <label className="cv-auth2-label" htmlFor="reg-name">
                   Full Name
                 </label>
-                <div className="cv-auth-input-wrap">
-                  <span className="cv-auth-input-icon">
+                <div className="cv-auth2-input-wrap">
+                  <span className="cv-auth2-input-icon">
                     <User size={16} />
                   </span>
                   <input
                     id="reg-name"
                     name="name"
                     type="text"
-                    className="cv-auth-input"
-                    style={{ paddingLeft: "44px" }}
+                    className="cv-auth2-input"
                     value={form.name}
                     onChange={handleChange}
-                    placeholder="e.g. Jane Doe"
+                    placeholder="Enter your full name"
                     autoComplete="name"
                     required
                     disabled={loading}
@@ -204,23 +138,22 @@ export default function RegisterPage() {
                 </div>
               </div>
 
-              <div className="cv-auth-field">
-                <label className="cv-auth-label" htmlFor="reg-email">
+              <div className="cv-auth2-field">
+                <label className="cv-auth2-label" htmlFor="reg-email">
                   Email Address
                 </label>
-                <div className="cv-auth-input-wrap">
-                  <span className="cv-auth-input-icon">
+                <div className="cv-auth2-input-wrap">
+                  <span className="cv-auth2-input-icon">
                     <Mail size={16} />
                   </span>
                   <input
                     id="reg-email"
                     name="email"
                     type="email"
-                    className="cv-auth-input"
-                    style={{ paddingLeft: "44px" }}
+                    className="cv-auth2-input"
                     value={form.email}
                     onChange={handleChange}
-                    placeholder="you@example.com"
+                    placeholder="Enter your email address"
                     autoComplete="email"
                     required
                     disabled={loading}
@@ -228,97 +161,113 @@ export default function RegisterPage() {
                 </div>
               </div>
 
-              <div className="cv-auth-field">
-                <label className="cv-auth-label" htmlFor="reg-phone">
-                  Phone Number
-                  <span className="cv-auth-label-opt">(optional)</span>
-                </label>
-                <div className="cv-auth-input-wrap">
-                  <span className="cv-auth-input-icon">
-                    <Phone size={16} />
-                  </span>
-                  <input
-                    id="reg-phone"
-                    name="phone"
-                    type="tel"
-                    className="cv-auth-input"
-                    style={{ paddingLeft: "44px" }}
-                    value={form.phone}
-                    onChange={handleChange}
-                    placeholder="(555) 000-0000"
-                    autoComplete="tel"
-                    disabled={loading}
-                  />
-                </div>
-              </div>
-
-              <div className="cv-auth-field">
-                <label className="cv-auth-label" htmlFor="reg-password">
+              <div className="cv-auth2-field">
+                <label className="cv-auth2-label" htmlFor="reg-password">
                   Password
                 </label>
-                <div className="cv-auth-input-wrap">
-                  <span className="cv-auth-input-icon">
+                <div className="cv-auth2-input-wrap">
+                  <span className="cv-auth2-input-icon">
                     <Lock size={16} />
                   </span>
                   <input
                     id="reg-password"
                     name="password"
                     type={showPassword ? "text" : "password"}
-                    className="cv-auth-input"
-                    style={{ paddingLeft: "44px", paddingRight: "42px" }}
+                    className="cv-auth2-input"
                     value={form.password}
                     onChange={handleChange}
-                    placeholder="At least 6 characters"
+                    placeholder="Create a password"
                     autoComplete="new-password"
                     required
                     disabled={loading}
                   />
                   <button
                     type="button"
-                    className="cv-auth-input-toggle"
+                    className="cv-auth2-eye-btn"
                     onClick={() => setShowPassword((v) => !v)}
                     aria-label={showPassword ? "Hide password" : "Show password"}
+                    data-testid="toggle-reg-password"
                   >
                     {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
                 </div>
+              </div>
 
-                {form.password && (
-                  <div className="cv-auth-strength-meter" title={`Strength: ${strength}/3`}>
-                    <div className={`cv-auth-strength-seg ${strength >= 1 ? (strength === 1 ? "active-weak" : strength === 2 ? "active-medium" : "active-strong") : ""}`} />
-                    <div className={`cv-auth-strength-seg ${strength >= 2 ? (strength === 2 ? "active-medium" : "active-strong") : ""}`} />
-                    <div className={`cv-auth-strength-seg ${strength >= 3 ? "active-strong" : ""}`} />
+              <div className="cv-auth2-field">
+                <label className="cv-auth2-label" htmlFor="reg-confirm-password">
+                  Confirm Password
+                </label>
+                <div className="cv-auth2-input-wrap">
+                  <span className="cv-auth2-input-icon">
+                    <Lock size={16} />
+                  </span>
+                  <input
+                    id="reg-confirm-password"
+                    name="confirmPassword"
+                    type={showConfirmPassword ? "text" : "password"}
+                    className="cv-auth2-input"
+                    value={form.confirmPassword}
+                    onChange={handleChange}
+                    placeholder="Re-enter your password"
+                    autoComplete="new-password"
+                    required
+                    disabled={loading}
+                  />
+                  <button
+                    type="button"
+                    className="cv-auth2-eye-btn"
+                    onClick={() => setShowConfirmPassword((v) => !v)}
+                    aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
+                    data-testid="toggle-reg-confirm-password"
+                  >
+                    {showConfirmPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="cv-auth2-reqs" data-testid="password-requirements">
+                <div className="cv-auth2-reqs-title">Password must contain:</div>
+                {passwordChecks.map((req) => (
+                  <div
+                    key={req.id}
+                    className={`cv-auth2-req-item ${req.met ? "met" : ""}`}
+                    data-met={req.met ? "true" : "false"}
+                  >
+                    <Check size={14} strokeWidth={req.met ? 3 : 2} />
+                    <span>{req.label}</span>
                   </div>
-                )}
+                ))}
               </div>
 
               <button
                 type="submit"
-                className="cv-auth-btn"
+                className="cv-auth2-submit"
                 disabled={loading}
+                data-testid="register-submit-btn"
               >
                 {loading ? (
-                  <>Creating Dossier...</>
+                  <span>Creating Account…</span>
                 ) : (
                   <>
-                    Create My Account <ArrowRight size={16} />
+                    <span>Create Account</span>
+                    <ArrowRight size={17} />
                   </>
                 )}
               </button>
             </form>
 
-            <p className="cv-auth-switch">
+            <p className="cv-auth2-footer-link">
               Already have an account?
-              <Link to="/login">Sign In</Link>
+              <Link to="/login" data-testid="goto-login-link">
+                Sign In
+              </Link>
             </p>
-          </div>
-
-          <div className="cv-auth-trust-note">
-            <ShieldCheck size={16} />
-            <span>Encrypted credentials · Grounded without speculative hallucinations</span>
-          </div>
+          </main>
         </div>
-      </main>
+
+        {/* 3D Cyra Robot holding the card */}
+        <AuthRobotScene />
+      </div>
     </div>
   );
 }

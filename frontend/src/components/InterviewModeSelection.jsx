@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { Link } from "react-router-dom";
+import ThemeSelector from "./ThemeSelector";
 import {
   Sparkles,
   Layers,
@@ -14,19 +15,40 @@ import {
   FileText,
   ArrowLeft,
   MessageSquare,
-  Award,
+  Clock,
+  Globe,
+  SlidersHorizontal,
+  Play,
+  ShieldCheck,
 } from "lucide-react";
 import "../pages/InterviewPage.css";
 
 const SUPPORTED_LANGUAGES = [
   { code: "en", label: "English" },
-  { code: "ta", label: "Tamil (தமிழ் / Tanglish)" },
-  { code: "hi", label: "Hindi (हिन्दी / Hinglish)" },
-  { code: "te", label: "Telugu (తెలుగు)" },
-  { code: "kn", label: "Kannada (ಕನ್ನಡ)" },
-  { code: "es", label: "Spanish (Español)" },
-  { code: "fr", label: "French (Français)" },
-  { code: "de", label: "German (Deutsch)" },
+  { code: "ta", label: "Tamil (தமிழ்)" },
+  { code: "tanglish", label: "Tanglish (Conversational Tamil)" },
+  { code: "hi", label: "Hindi (हिन्दी)" },
+  { code: "ml", label: "Malayalam (മലയാളം)" },
+];
+
+const DIFFICULTY_OPTIONS = [
+  { id: "adaptive", label: "Adaptive", hint: "Scales with your answers" },
+  { id: "easy", label: "Easy", hint: "Foundational concepts" },
+  { id: "medium", label: "Medium", hint: "Standard SDE bar" },
+  { id: "hard", label: "Hard", hint: "Staff / deep edge cases" },
+];
+
+const EXPERIENCE_LEVELS = [
+  { id: "junior", label: "Junior (0–2 yrs)" },
+  { id: "mid", label: "Mid-Level (2–5 yrs)" },
+  { id: "senior", label: "Senior / Staff (5+ yrs)" },
+];
+
+const DURATION_PRESETS = [
+  { mins: 15, questions: 6, label: "15 min", sub: "6 Qs • Express" },
+  { mins: 30, questions: 10, label: "30 min", sub: "10 Qs • Standard" },
+  { mins: 45, questions: 16, label: "45 min", sub: "16 Qs • Deep" },
+  { mins: 60, questions: 22, label: "60 min", sub: "22 Qs • Onsite" },
 ];
 
 export default function InterviewModeSelection({
@@ -36,16 +58,13 @@ export default function InterviewModeSelection({
   onStartInterview = () => {},
   onOpenHistory = () => {},
   renderQuestionHistoryModal = () => null,
-  availableVoices = [],
-  selectedVoiceURI = "",
-  onSelectVoice = () => {},
-  speechRate = 1.0,
-  onChangeSpeechRate = () => {},
   onTestVoice = () => {},
 }) {
   const [selectedTrackId, setSelectedTrackId] = useState("comprehensive");
   const [targetRole, setTargetRole] = useState("Software Engineer (SDE)");
   const [selectedLang, setSelectedLang] = useState("en");
+  const [difficulty, setDifficulty] = useState("adaptive");
+  const [experienceLevel, setExperienceLevel] = useState("mid");
   const [activeFilter, setActiveFilter] = useState("all");
   const [isTestingVoice, setIsTestingVoice] = useState(false);
   const [selectedRepoId, setSelectedRepoId] = useState("");
@@ -69,8 +88,8 @@ export default function InterviewModeSelection({
   // Synthesize interview tracks with dynamic profile personalization
   const availableTracks = useMemo(() => {
     const backendTracks = resourceMeta?.available_modes || resourceMeta?.categories;
-    const topRepo = ghRepos[0]?.name ? ghRepos[0] : { name: "CareerVerseAI", language: "Python/React" };
-    const topProjName = projectsList[0]?.name || projectsList[0]?.title || "Medical Image Classifier";
+    const topRepo = ghRepos[0]?.name ? ghRepos[0] : null;
+    const topProjName = projectsList[0]?.name || projectsList[0]?.title || null;
 
     if (Array.isArray(backendTracks) && backendTracks.length > 0) {
       return backendTracks.map((b) => {
@@ -90,92 +109,83 @@ export default function InterviewModeSelection({
       });
     }
 
-    // Default rich personalized tracks fallback
     return [
       {
         id: "comprehensive",
-        title: `Comprehensive Full-Stack Onsite (${topRepo.name} + SDE Bank)`,
-        badge: "⭐ Flagship Preparation Track",
+        title: topRepo
+          ? `Comprehensive Full-Stack Onsite (${topRepo.name} + SDE Bank)`
+          : "Comprehensive Full-Stack Onsite",
+        badge: "Recommended",
         is_recommended: true,
         role: "Full-Stack Engineer",
         icon: Sparkles,
-        description: `Complete 7-stage technical onsite evaluation grounded in your codebase ${topRepo.name}, verified resume projects, and algorithmic problem-solving bank.`,
-        topics: ["Resume Architecture", "Algorithmic Code", "Repository Review", "Distributed Design", "STAR Leadership"],
-        platforms: `GitHub: ${topRepo.name} • 7-Stage Full Spectrum`,
-        evidence_badges: ["7-Stage Onsite", topRepo.name, "Adaptive Difficulty", "STAR Leadership"],
+        description: topRepo
+          ? `7-stage technical onsite grounded in ${topRepo.name}, verified resume projects, and algorithmic problem solving.`
+          : "7-stage technical onsite covering technical, coding, profile, and behavioural rounds.",
+        platforms: topRepo ? `GitHub: ${topRepo.name} • Full Spectrum` : "Full Spectrum",
+        evidence_badges: ["7-Stage Onsite", ...(topRepo ? [topRepo.name] : []), "Adaptive", "STAR"],
       },
       {
         id: "dsa",
         title: "DSA & Algorithmic Problem Solving",
-        badge: lcSolved > 0 ? `LeetCode Connected (${lcSolved} Solved)` : "Algorithm Bank",
+        badge: lcSolved > 0 ? `${lcSolved} Solved` : "Algorithm Bank",
         role: "Software Engineer (SDE / Algorithms)",
         icon: Code2,
-        description: "Binary trees, dynamic programming, sliding window, and live compiler execution with Big-O complexity invariants.",
-        topics: ["Trees & Graphs", "Dynamic Programming", "Sliding Window", "Big-O Analysis"],
-        platforms: "LeetCode & HackerRank Problem Bank",
-        evidence_badges: [
-          lcSolved > 0 ? `${lcSolved} LeetCode Solved` : "Algorithm Bank",
-          "Live Execution",
-          "Big-O Invariants",
-        ],
+        description: "Trees, dynamic programming, sliding window, and live Monaco compiler execution with Big-O checks.",
+        platforms: "LeetCode & HackerRank Bank",
+        evidence_badges: [lcSolved > 0 ? `${lcSolved} LeetCode` : "Algorithm Bank", "Live Compiler", "Big-O"],
       },
       {
         id: "github",
-        title: `Codebase Review: ${topRepo.name} Architecture`,
-        badge: `Verified Repo: ${topRepo.name}`,
+        title: topRepo ? `Codebase Review: ${topRepo.name}` : "GitHub & Codebase Review",
+        badge: topRepo ? `Repo: ${topRepo.name}` : "Code Review",
         role: "Full-Stack / Systems Engineer",
         icon: GitBranch,
-        description: `Deep dive into your real codebase ${topRepo.name}. Evaluates modularity, API contracts, domain schema models, and production trade-offs.`,
-        topics: ["Repository Architecture", "API Contracts & Modularity", "Refactoring", "Production Hardening"],
-        platforms: `GitHub: ${topRepo.name}`,
-        evidence_badges: [topRepo.name, topRepo.language || "Python/React", `${ghRepos.length || 1} Repositories`],
+        description: topRepo
+          ? `Deep dive into ${topRepo.name}: modularity, API contracts, domain models, and production trade-offs.`
+          : "Walk through repository architecture, modularity, API contracts, and production trade-offs.",
+        platforms: topRepo ? `GitHub: ${topRepo.name}` : "GitHub Repository Review",
+        evidence_badges: [topRepo ? topRepo.name : "Architecture", topRepo?.language || "Codebase", `${ghRepos.length} Repos`],
       },
       {
         id: "resume",
-        title: `Resume Deep Dive: ${typeof topProjName === "string" ? topProjName.slice(0, 30) : "Project Experience"}`,
-        badge: skillsList.length > 0 ? `Verified Profile (${skillsList.length} Skills)` : "Resume Grounded",
+        title: typeof topProjName === "string" ? `Resume Deep Dive: ${topProjName.slice(0, 28)}` : "Resume Deep Dive",
+        badge: skillsList.length > 0 ? `${skillsList.length} Skills` : "Resume Grounded",
         role: "Software Engineer",
         icon: FileText,
-        description: "Questions exploring your actual resume achievements, production deployments, technical stack choices, and measurable project outcomes.",
-        topics: ["Production Incidents", "Architecture Tradeoffs", "Cross-Functional Impact", "Tech Stack Choices"],
-        platforms: "Resume Experience & Project Portfolio",
-        evidence_badges: [
-          typeof topProjName === "string" ? topProjName.slice(0, 24) : "Project Portfolio",
-          `${skillsList.length || 18} Verified Skills`,
-        ],
+        description: "Explore real resume achievements, production deployments, stack choices, and measurable outcomes.",
+        platforms: "Resume & Project Portfolio",
+        evidence_badges: [typeof topProjName === "string" ? topProjName.slice(0, 20) : "Projects", `${skillsList.length} Skills`],
       },
       {
         id: "backend",
-        title: "Backend Engineering & Distributed APIs (FastAPI, PostgreSQL)",
+        title: "Backend Engineering & Distributed APIs",
         badge: "Backend Systems",
         role: "Backend Systems Engineer",
         icon: CheckCircle2,
-        description: "Assess API contracts, async workers, connection pool sizing, cache invalidation strategies, and idempotent endpoints.",
-        topics: ["Connection Pooling", "Redis Caching Strategies", "Idempotency", "Async Concurrency"],
-        platforms: "FastAPI, PostgreSQL & Distributed Systems",
+        description: "API contracts, async workers, connection pooling, Redis cache invalidation, and idempotent endpoints.",
+        platforms: "FastAPI, PostgreSQL & Redis",
         evidence_badges: ["FastAPI", "PostgreSQL", "Redis", "Async IO"],
       },
       {
         id: "frontend",
-        title: "Frontend Engineering & UI Architecture (React 19)",
-        badge: "Frontend Architecture",
+        title: "Frontend Engineering & UI Architecture",
+        badge: "Frontend",
         role: "Frontend Engineer",
         icon: Layers,
-        description: "Deep dive into React 19, custom hooks, memory leaks, virtualization, rendering lifecycles, and Core Web Vitals performance.",
-        topics: ["React 19 & Hooks", "DOM Lifecycle & Web Vitals", "State & Memoization", "Hydration & SSR"],
+        description: "React 19, custom hooks, rendering lifecycles, virtualization, memory leaks, and Core Web Vitals.",
         platforms: "React, DOM & Web Architecture",
-        evidence_badges: ["React 19", "Web Vitals", "Custom Hooks", "Performance"],
+        evidence_badges: ["React 19", "Web Vitals", "Hooks"],
       },
       {
         id: "database",
         title: "Database Architecture, SQL & Transactions",
-        badge: hrSolved > 0 ? `HackerRank SQL (${hrSolved} Solved)` : "Database Systems",
+        badge: hrSolved > 0 ? `SQL (${hrSolved})` : "Databases",
         role: "Database & Backend Engineer",
         icon: CheckCircle2,
-        description: "Master SQL query plans, B-Tree vs Hash indexes, deadlock prevention, write amplification, and ACID isolation levels.",
-        topics: ["B-Tree Indexing", "ACID Isolation Levels", "Deadlock Prevention", "Sharding & Partitioning"],
-        platforms: "PostgreSQL, MySQL & Query Optimization",
-        evidence_badges: ["SQL Query Plans", "B-Tree Indexing", "ACID", "Transactions"],
+        description: "SQL query plans, B-Tree vs Hash indexes, deadlock prevention, and ACID isolation levels.",
+        platforms: "PostgreSQL & Query Optimization",
+        evidence_badges: ["Query Plans", "B-Tree", "ACID"],
       },
       {
         id: "system_design",
@@ -183,10 +193,9 @@ export default function InterviewModeSelection({
         badge: "Distributed Scale",
         role: "Distributed Systems Architect",
         icon: Layers,
-        description: "Design petabyte-scale distributed systems, database sharding, caching tiers (Redis), microservice resilience, and rate limiters.",
-        topics: ["Distributed Caching", "Sharding & Replication", "Rate Limiters", "CAP Theorem"],
-        platforms: "Cloud Infrastructure & Distributed Systems",
-        evidence_badges: ["Scalability", "Microservices", "Partitioning", "High Throughput"],
+        description: "Petabyte-scale distributed systems, sharding, caching tiers, rate limiters, and resilience.",
+        platforms: "Cloud & Distributed Systems",
+        evidence_badges: ["Scalability", "Microservices", "Sharding"],
       },
       {
         id: "behavioral",
@@ -194,15 +203,13 @@ export default function InterviewModeSelection({
         badge: "Leadership & STAR",
         role: "Software Engineer",
         icon: MessageSquare,
-        description: "Scenario questions using the STAR framework (Situation, Task, Action, Result) evaluating teamwork, ownership, and engineering incidents.",
-        topics: ["Ownership & Bias for Action", "Conflict Resolution", "Disagreement & Commitment", "Production Outages"],
-        platforms: "Amazon Leadership Principles & STAR",
+        description: "Scenario questions using Situation, Task, Action, Result evaluating ownership and incident handling.",
+        platforms: "STAR Framework & Leadership",
         evidence_badges: ["Situation", "Task", "Action", "Result"],
       },
     ];
   }, [resourceMeta, lcSolved, ghRepos, hrSolved, skillsList, projectsList]);
 
-  // Identify recommended spotlight track
   const recommendedTrack = useMemo(() => {
     return (
       availableTracks.find((t) => t.is_recommended) ||
@@ -211,10 +218,9 @@ export default function InterviewModeSelection({
     );
   }, [availableTracks]);
 
-  // Filter tracks by category tab
   const filteredTracks = useMemo(() => {
     if (activeFilter === "codebase") {
-      return availableTracks.filter((t) => ["github", "system_design", "backend"].includes(t.id));
+      return availableTracks.filter((t) => ["github", "system_design", "backend", "frontend"].includes(t.id));
     }
     if (activeFilter === "coding") {
       return availableTracks.filter((t) => ["dsa", "database"].includes(t.id));
@@ -225,7 +231,6 @@ export default function InterviewModeSelection({
     return availableTracks;
   }, [availableTracks, activeFilter]);
 
-  // Keep selectedTrackId valid when tracks change
   useEffect(() => {
     if (!availableTracks.some((t) => t.id === selectedTrackId) && availableTracks.length > 0) {
       setSelectedTrackId(availableTracks[0].id);
@@ -233,12 +238,11 @@ export default function InterviewModeSelection({
     }
   }, [availableTracks, selectedTrackId]);
 
-  const currentTrack =
-    availableTracks.find((t) => t.id === selectedTrackId) || availableTracks[0];
+  const currentTrack = availableTracks.find((t) => t.id === selectedTrackId) || availableTracks[0];
 
   const handleSelectTrack = (track) => {
     setSelectedTrackId(track.id);
-    setTargetRole(track.role);
+    if (track.role) setTargetRole(track.role);
   };
 
   const handleTestVoiceAudio = () => {
@@ -259,473 +263,437 @@ export default function InterviewModeSelection({
       sessionMode,
       questionCount,
       durationMinutes,
-      selectedLang
+      selectedLang,
+      { difficulty, experienceLevel }
     );
   };
 
+  const selectedLangLabel = SUPPORTED_LANGUAGES.find((l) => l.code === selectedLang)?.label || "English";
+  const selectedDiffLabel = DIFFICULTY_OPTIONS.find((d) => d.id === difficulty)?.label || "Adaptive";
+  const selectedExpLabel = EXPERIENCE_LEVELS.find((e) => e.id === experienceLevel)?.label || "Mid-Level";
+  const selectedRepoLabel =
+    ghRepos.find((r) => String(r.id || r.name) === String(selectedRepoId))?.name ||
+    (ghRepos.length > 0 ? "Auto-Detect Best Repo" : "Profile Signals");
+
   return (
     <div className="interview-page-wrapper">
-      {/* ── CLEAN TOP HEADER ───────────────────────────────────────────── */}
+      {/* ── COMPACT WORKBENCH HEADER ─────────────────────────────────────── */}
       <header className="interview-header">
         <div className="interview-header-brand">
-          <Link
-            to="/dashboard"
-            className="interview-back-btn"
-            title="Return to Dashboard"
-          >
+          <Link to="/dashboard" className="interview-back-btn" title="Return to Dashboard">
             <ArrowLeft size={15} /> Dashboard
           </Link>
 
           <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
             <span
               style={{
-                width: 32,
-                height: 32,
+                width: 30,
+                height: 30,
                 borderRadius: "8px",
-                background: "var(--accent, #4f46e5)",
-                color: "#ffffff",
+                background: "var(--cv-accent)",
+                color: "var(--cv-accent-contrast)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                boxShadow: "0 2px 8px rgba(79, 70, 229, 0.3)",
               }}
             >
-              <Bot size={18} />
+              <Bot size={16} />
             </span>
             <div>
-              <div style={{ fontWeight: 800, fontSize: "1rem", color: "var(--text, #0f172a)", lineHeight: 1.2 }}>
-                CareerVerse AI • Interview Studio
+              <div style={{ fontWeight: 700, fontSize: "0.95rem", color: "var(--cv-text)", lineHeight: 1.2 }}>
+                Interview Studio Setup
               </div>
               <div className="interview-header-status">
                 <span className="interview-pulse-dot" />
-                Cyra AI Proctor Active
+                Cyra AI Proctor Ready
               </div>
             </div>
           </div>
         </div>
 
-        {/* Right Action: Question History & Candidate Name */}
         <div className="interview-header-controls">
+          <ThemeSelector compact />
           <button
             type="button"
             data-testid="open-history-btn"
             onClick={onOpenHistory}
             className="interview-back-btn"
-            style={{ fontWeight: 700, color: "var(--text, #0f172a)" }}
           >
-            <History size={15} /> Question History (30-Day Cooldown)
+            <History size={15} /> Question History
           </button>
-
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "8px",
-              padding: "5px 12px",
-              borderRadius: "20px",
-              background: "var(--surface-2, #f1f5f9)",
-              border: "1px solid var(--border-strong, #cbd5e1)",
-              fontSize: "0.85rem",
-              fontWeight: 800,
-              color: "var(--text, #0f172a)",
-            }}
-          >
-            <span
-              style={{
-                width: 24,
-                height: 24,
-                borderRadius: "50%",
-                background: "var(--accent, #4f46e5)",
-                color: "#ffffff",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                fontSize: "0.75rem",
-                fontWeight: 800,
-              }}
-            >
-              {candidateName ? candidateName[0].toUpperCase() : "U"}
-            </span>
-            <span>{candidateName}</span>
-          </div>
         </div>
       </header>
 
-      {/* ── MAIN STREAMLINED CONTENT CONTAINER ─────────────────────────── */}
-      <main className="interview-setup-container">
-        {/* Title Header */}
-        <div className="interview-setup-hero">
-          <div className="interview-setup-eyebrow">
-            <Sparkles size={14} /> Personalized Technical &amp; Behavioral Assessment
-          </div>
-          <h1 className="interview-setup-title">
-            Select Your Interview Track
-          </h1>
-          <p className="interview-setup-subtitle">
-            Every track is synthesized from your verified candidate profile — connected GitHub repositories, LeetCode problem solving, and parsed resume achievements.
-          </p>
-        </div>
-
-        {/* ── CONNECTED PROFILE EVIDENCE GROUNDING BAR ───────────────────── */}
-        <div className="interview-grounding-bar">
-          <div className="interview-grounding-header">
-            <div className="interview-grounding-label">
-              <Zap size={16} color="var(--accent, #4f46e5)" />
-              Verified Profile Signals Powering Your Assessment:
-            </div>
-            <Link
-              to="/resume"
-              style={{
-                fontSize: "0.82rem",
-                fontWeight: 800,
-                color: "var(--accent, #4f46e5)",
-                textDecoration: "none",
-              }}
-            >
-              Manage Sources →
-            </Link>
+      {/* ── 2-COLUMN PROGRESSIVE CONFIGURATION WORKBENCH ─────────────────── */}
+      <main className="iv-setup-workbench" data-testid="interview-setup-workbench">
+        {/* LEFT COLUMN: Progressive 3-Step Configuration */}
+        <div className="iv-setup-main">
+          <div className="iv-setup-intro">
+            <h1 className="iv-setup-h1">Configure Your Interview Session</h1>
+            <p className="iv-setup-lead">
+              Choose an interview track, calibrate difficulty and duration, and launch with your verified profile context.
+            </p>
           </div>
 
-          <div className="interview-grounding-pills">
-            {/* LeetCode Badge */}
-            <div className={`interview-evidence-pill ${lcSolved > 0 ? "connected" : ""}`}>
-              <span style={{ fontSize: "1.05rem" }}>⚡</span>
+          {/* STEP 1: INTERVIEW TRACK & CATEGORY */}
+          <section className="iv-setup-section" aria-labelledby="setup-step-1">
+            <div className="iv-setup-section-head">
               <div>
-                <div style={{ fontSize: "0.72rem", color: "var(--text-muted, #475569)", fontWeight: 800 }}>LeetCode</div>
-                <div style={{ fontSize: "0.85rem", fontWeight: 800, color: "var(--text, #0f172a)" }}>
-                  {lcSolved > 0 ? `${lcSolved} Solved` : "Connected"}
-                </div>
+                <span className="iv-setup-step-tag">Step 1</span>
+                <h2 id="setup-step-1" className="iv-setup-section-title">
+                  Interview Track &amp; Category
+                </h2>
+              </div>
+
+              <div className="iv-setup-tabs" role="tablist" aria-label="Track Categories">
+                {[
+                  { id: "all", label: `All (${availableTracks.length})` },
+                  { id: "codebase", label: "Systems & Code" },
+                  { id: "coding", label: "DSA & SQL" },
+                  { id: "experience", label: "Resume & STAR" },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeFilter === tab.id}
+                    className={`iv-setup-tab ${activeFilter === tab.id ? "active" : ""}`}
+                    onClick={() => setActiveFilter(tab.id)}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
               </div>
             </div>
 
-            {/* GitHub Badge */}
-            <div className={`interview-evidence-pill ${ghRepos.length > 0 ? "connected" : ""}`}>
-              <span style={{ fontSize: "1.05rem" }}>🐙</span>
-              <div>
-                <div style={{ fontSize: "0.72rem", color: "var(--text-muted, #475569)", fontWeight: 800 }}>GitHub</div>
-                <div style={{ fontSize: "0.85rem", fontWeight: 800, color: "var(--text, #0f172a)" }}>
-                  {ghRepos.length > 0 ? `${ghRepos.length} Repositories` : "CareerVerseAI"}
+            {recommendedTrack && activeFilter === "all" && (
+              <div className="iv-setup-recommended-strip">
+                <div className="iv-setup-rec-copy">
+                  <span className="iv-setup-rec-pill">
+                    <Sparkles size={12} /> Recommended for your profile
+                  </span>
+                  <strong>{recommendedTrack.title}</strong>
                 </div>
-              </div>
-            </div>
-
-            {/* HackerRank Badge */}
-            <div className="interview-evidence-pill connected">
-              <span style={{ fontSize: "1.05rem" }}>🏆</span>
-              <div>
-                <div style={{ fontSize: "0.72rem", color: "var(--text-muted, #475569)", fontWeight: 800 }}>HackerRank</div>
-                <div style={{ fontSize: "0.85rem", fontWeight: 800, color: "var(--text, #0f172a)" }}>
-                  {hrSolved > 0 ? `${hrSolved} Solved` : "Problem Solving & SQL"}
-                </div>
-              </div>
-            </div>
-
-            {/* Resume / Skills Badge */}
-            <div className="interview-evidence-pill connected">
-              <span style={{ fontSize: "1.05rem" }}>📄</span>
-              <div>
-                <div style={{ fontSize: "0.72rem", color: "var(--text-muted, #475569)", fontWeight: 800 }}>Resume &amp; Experience</div>
-                <div style={{ fontSize: "0.85rem", fontWeight: 800, color: "var(--text, #0f172a)" }}>
-                  {skillsList.length > 0 ? `${skillsList.length} Verified Skills` : "Verified Project Profile"}
-                </div>
-              </div>
-            </div>
-
-            {/* Certifications Badge */}
-            {certsList.length > 0 && (
-              <div className="interview-evidence-pill connected">
-                <span style={{ fontSize: "1.05rem" }}>📜</span>
-                <div>
-                  <div style={{ fontSize: "0.72rem", color: "var(--text-muted, #475569)", fontWeight: 800 }}>Certifications</div>
-                  <div style={{ fontSize: "0.85rem", fontWeight: 800, color: "var(--text, #0f172a)" }}>
-                    {certsList.length} Credentials
-                  </div>
-                </div>
+                <button
+                  type="button"
+                  className="iv-setup-rec-btn"
+                  onClick={() => handleSelectTrack(recommendedTrack)}
+                >
+                  {selectedTrackId === recommendedTrack.id ? "Selected ✓" : "Select Track"}
+                </button>
               </div>
             )}
-          </div>
-        </div>
 
-        {/* ── SPOTLIGHT AI-RECOMMENDED TRACK HERO CARD ─────────────────────── */}
-        {recommendedTrack && (
-          <div
-            className={`interview-spotlight-card ${selectedTrackId === recommendedTrack.id ? "selected" : ""}`}
-            onClick={() => handleSelectTrack(recommendedTrack)}
-            tabIndex={0}
-            role="button"
-            aria-pressed={selectedTrackId === recommendedTrack.id}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                handleSelectTrack(recommendedTrack);
-              }
-            }}
-          >
-            <div className="interview-spotlight-header">
-              <span className="interview-spotlight-badge">
-                <Sparkles size={14} /> AI-Recommended For Your Profile
-              </span>
-              <span className="interview-spotlight-match">
-                98% Profile Match
-              </span>
+            <div className="iv-track-list" role="radiogroup" aria-label="Interview Tracks">
+              {filteredTracks.map((track) => {
+                const isSelected = selectedTrackId === track.id;
+                const Icon = track.icon || Layers;
+                return (
+                  <button
+                    key={track.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    onClick={() => handleSelectTrack(track)}
+                    className={`iv-track-row ${isSelected ? "selected" : ""}`}
+                  >
+                    <span className="iv-track-row-icon">
+                      <Icon size={17} />
+                    </span>
+                    <div className="iv-track-row-body">
+                      <div className="iv-track-row-top">
+                        <span className="iv-track-row-title">{track.title}</span>
+                        <span className="iv-track-row-badge">{track.badge}</span>
+                      </div>
+                      <p className="iv-track-row-desc">{track.description}</p>
+                      <div className="iv-track-row-meta">
+                        <span>{track.platforms || track.role}</span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* STEP 2: DIFFICULTY, EXPERIENCE & SESSION CALIBRATION */}
+          <section className="iv-setup-section" aria-labelledby="setup-step-2">
+            <div className="iv-setup-section-head">
+              <div>
+                <span className="iv-setup-step-tag">Step 2</span>
+                <h2 id="setup-step-2" className="iv-setup-section-title">
+                  Role, Difficulty &amp; Experience Level
+                </h2>
+              </div>
+              <SlidersHorizontal size={16} color="var(--cv-text-muted)" />
             </div>
 
-            <div className="interview-spotlight-body">
-              <div className="interview-spotlight-info">
-                <h2 className="interview-spotlight-title">{recommendedTrack.title}</h2>
-                <p className="interview-spotlight-desc">{recommendedTrack.description}</p>
-                <div className="interview-tags-cluster">
-                  {(recommendedTrack.evidence_badges || []).map((badge, bIdx) => (
-                    <span key={bIdx} className="interview-tag-pill spotlight">
-                      {badge}
-                    </span>
+            <div className="iv-setup-form-grid">
+              <div className="iv-field">
+                <label className="iv-field-label" htmlFor="iv-target-role">
+                  Target Role
+                </label>
+                <input
+                  id="iv-target-role"
+                  type="text"
+                  value={targetRole}
+                  onChange={(e) => setTargetRole(e.target.value)}
+                  placeholder="e.g. Software Engineer (SDE)"
+                  className="interview-input"
+                />
+              </div>
+
+              <div className="iv-field">
+                <label className="iv-field-label" htmlFor="iv-session-mode">
+                  Assessment Mode
+                </label>
+                <select
+                  id="iv-session-mode"
+                  value={sessionMode}
+                  onChange={(e) => setSessionMode(e.target.value)}
+                  className="interview-select"
+                >
+                  <option value="fresh">Fresh Comprehensive (Adaptive Sequence)</option>
+                  <option value="revision">Targeted Revision (Weak Areas Focus)</option>
+                  <option value="mock_exam">Mock Assessment (Strict SDE Bar)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="iv-setup-form-grid" style={{ marginTop: "14px" }}>
+              <div className="iv-field">
+                <span className="iv-field-label">Difficulty Calibration</span>
+                <div className="iv-segmented" role="group" aria-label="Difficulty">
+                  {DIFFICULTY_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={`iv-seg-btn ${difficulty === opt.id ? "active" : ""}`}
+                      onClick={() => setDifficulty(opt.id)}
+                      title={opt.hint}
+                    >
+                      {opt.label}
+                    </button>
                   ))}
                 </div>
               </div>
 
-              <button
-                type="button"
-                className="interview-spotlight-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleSelectTrack(recommendedTrack);
-                  handleLaunch();
-                }}
-              >
-                Launch Recommended Track →
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* ── TRACK CATEGORY FILTER TABS ─────────────────────────────────── */}
-        <div className="interview-filter-tabs">
-          <button
-            type="button"
-            className={`interview-filter-tab ${activeFilter === "all" ? "active" : ""}`}
-            onClick={() => setActiveFilter("all")}
-          >
-            All Tracks ({availableTracks.length})
-          </button>
-          <button
-            type="button"
-            className={`interview-filter-tab ${activeFilter === "codebase" ? "active" : ""}`}
-            onClick={() => setActiveFilter("codebase")}
-          >
-            Codebase &amp; Systems
-          </button>
-          <button
-            type="button"
-            className={`interview-filter-tab ${activeFilter === "coding" ? "active" : ""}`}
-            onClick={() => setActiveFilter("coding")}
-          >
-            Problem Solving &amp; DSA
-          </button>
-          <button
-            type="button"
-            className={`interview-filter-tab ${activeFilter === "experience" ? "active" : ""}`}
-            onClick={() => setActiveFilter("experience")}
-          >
-            Resume &amp; Leadership
-          </button>
-        </div>
-
-        {/* ── PERSONALIZED TRACK CARDS GRID ──────────────────────────────── */}
-        <div className="interview-tracks-grid">
-          {filteredTracks.map((track, tIdx) => {
-            const isSelected = selectedTrackId === track.id;
-            const Icon = track.icon || Layers;
-
-            return (
-              <div
-                key={tIdx}
-                onClick={() => handleSelectTrack(track)}
-                tabIndex={0}
-                role="button"
-                aria-pressed={isSelected}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    handleSelectTrack(track);
-                  }
-                }}
-                className={`interview-track-card ${isSelected ? "selected" : ""}`}
-              >
-                <div>
-                  <div className="interview-track-card-head">
-                    <div className="interview-track-icon">
-                      <Icon size={22} />
-                    </div>
-
-                    <span className="interview-track-badge">
-                      {track.badge}
-                    </span>
-                  </div>
-
-                  <h3 className="interview-track-title">
-                    {track.title}
-                  </h3>
-
-                  <p className="interview-track-desc">
-                    {track.description}
-                  </p>
-
-                  {/* Clean Evidence Tags (No cramped checkmark boxes) */}
-                  <div className="interview-tags-cluster">
-                    {(track.evidence_badges || []).map((badge, bIdx) => (
-                      <span key={bIdx} className="interview-tag-pill">
-                        {badge}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="interview-track-footer">
-                  <span style={{ fontWeight: 700 }}>{track.platforms || track.role}</span>
-                  <div className="interview-radio-dot">
-                    {isSelected && <div className="interview-radio-dot-inner" />}
-                  </div>
+              <div className="iv-field">
+                <span className="iv-field-label">Experience Level</span>
+                <div className="iv-segmented" role="group" aria-label="Experience Level">
+                  {EXPERIENCE_LEVELS.map((lvl) => (
+                    <button
+                      key={lvl.id}
+                      type="button"
+                      className={`iv-seg-btn ${experienceLevel === lvl.id ? "active" : ""}`}
+                      onClick={() => setExperienceLevel(lvl.id)}
+                    >
+                      {lvl.label}
+                    </button>
+                  ))}
                 </div>
               </div>
-            );
-          })}
-        </div>
-
-        {/* ── STREAMLINED INTERVIEW CONFIGURATION PANEL ───────────────── */}
-        <div className="interview-config-card">
-          <div className="interview-config-title">
-            <Target size={18} color="var(--accent, #4f46e5)" />
-            Interview Configuration &amp; Parameters
-          </div>
-
-          <div className="interview-config-grid">
-            {/* Target Role Input */}
-            <div>
-              <label className="interview-field-label">
-                Target Role
-              </label>
-              <input
-                type="text"
-                value={targetRole}
-                onChange={(e) => setTargetRole(e.target.value)}
-                placeholder="e.g. Software Engineer (SDE)"
-                className="interview-input"
-              />
             </div>
+          </section>
 
-            {/* Language Selector */}
-            <div>
-              <label className="interview-field-label">
-                Spoken Language
-              </label>
-              <select
-                value={selectedLang}
-                onChange={(e) => setSelectedLang(e.target.value)}
-                className="interview-select"
-              >
-                {SUPPORTED_LANGUAGES.map((lang) => (
-                  <option key={lang.code} value={lang.code}>
-                    {lang.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Session Mode Selector */}
-            <div>
-              <label className="interview-field-label">
-                Session Mode
-              </label>
-              <select
-                value={sessionMode}
-                onChange={(e) => setSessionMode(e.target.value)}
-                className="interview-select"
-              >
-                <option value="fresh">Fresh Comprehensive (Adaptive Sequence)</option>
-                <option value="revision">Targeted Revision (Weak Areas Focus)</option>
-                <option value="mock_exam">Mock Assessment (Strict SDE Bar)</option>
-              </select>
-            </div>
-
-            {/* Session Duration Selector */}
-            <div>
-              <label className="interview-field-label">
-                Interview Duration &amp; Target Depth
-              </label>
-              <select
-                value={durationMinutes}
-                onChange={(e) => {
-                  const mins = Number(e.target.value);
-                  setDurationMinutes(mins);
-                  if (mins === 15) setQuestionCount(6);
-                  else if (mins === 30) setQuestionCount(10);
-                  else if (mins === 45) setQuestionCount(16);
-                  else if (mins === 60) setQuestionCount(22);
-                }}
-                className="interview-select"
-              >
-                <option value={15}>15 Minutes (Express — 6 Core Questions)</option>
-                <option value={30}>30 Minutes (Standard Technical — 10 Core Questions)</option>
-                <option value={45}>45 Minutes (In-Depth Technical — 16 Core Questions)</option>
-                <option value={60}>60 Minutes (Comprehensive Onsite — 22 Core Questions)</option>
-              </select>
-            </div>
-
-            {/* Grounded Codebase Selector */}
-            {ghRepos.length > 0 && (
+          {/* STEP 3: DURATION, LANGUAGE & CONTEXT */}
+          <section className="iv-setup-section" aria-labelledby="setup-step-3">
+            <div className="iv-setup-section-head">
               <div>
-                <label className="interview-field-label">
-                  Grounded Codebase
+                <span className="iv-setup-step-tag">Step 3</span>
+                <h2 id="setup-step-3" className="iv-setup-section-title">
+                  Duration, Language &amp; Grounding
+                </h2>
+              </div>
+              <Clock size={16} color="var(--cv-text-muted)" />
+            </div>
+
+            <div className="iv-field" style={{ marginBottom: "14px" }}>
+              <span className="iv-field-label">Interview Duration &amp; Question Depth</span>
+              <div className="iv-duration-grid">
+                {DURATION_PRESETS.map((preset) => {
+                  const active = durationMinutes === preset.mins;
+                  return (
+                    <button
+                      key={preset.mins}
+                      type="button"
+                      onClick={() => {
+                        setDurationMinutes(preset.mins);
+                        setQuestionCount(preset.questions);
+                      }}
+                      className={`iv-duration-pill ${active ? "active" : ""}`}
+                    >
+                      <strong>{preset.label}</strong>
+                      <span>{preset.sub}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="iv-setup-form-grid">
+              <div className="iv-field">
+                <label className="iv-field-label" htmlFor="iv-spoken-lang">
+                  <Globe size={13} style={{ display: "inline", marginRight: 5, verticalAlign: "text-bottom" }} />
+                  Spoken &amp; Prompt Language
                 </label>
                 <select
-                  value={selectedRepoId}
-                  onChange={(e) => setSelectedRepoId(e.target.value)}
+                  id="iv-spoken-lang"
+                  value={selectedLang}
+                  onChange={(e) => setSelectedLang(e.target.value)}
                   className="interview-select"
                 >
-                  <option value="">Auto-Detect Most Relevant Repo</option>
-                  {ghRepos.map((repo, idx) => (
-                    <option key={repo.id || idx} value={repo.id || repo.name}>
-                      {repo.name} {repo.language ? `(${repo.language})` : ""}
+                  {SUPPORTED_LANGUAGES.map((lang) => (
+                    <option key={lang.code} value={lang.code}>
+                      {lang.label}
                     </option>
                   ))}
                 </select>
               </div>
-            )}
 
-            {/* Audio Voice Test */}
-            <div>
-              <label className="interview-field-label">
-                AI Audio Proctoring
-              </label>
-              <div style={{ display: "flex", alignItems: "center", gap: "8px", height: "42px" }}>
+              {ghRepos.length > 0 ? (
+                <div className="iv-field">
+                  <label className="iv-field-label" htmlFor="iv-grounded-repo">
+                    Grounded Repository
+                  </label>
+                  <select
+                    id="iv-grounded-repo"
+                    value={selectedRepoId}
+                    onChange={(e) => setSelectedRepoId(e.target.value)}
+                    className="interview-select"
+                  >
+                    <option value="">Auto-Detect Most Relevant Repo</option>
+                    {ghRepos.map((repo, idx) => (
+                      <option key={repo.id || idx} value={repo.id || repo.name}>
+                        {repo.name} {repo.language ? `(${repo.language})` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div className="iv-field">
+                  <span className="iv-field-label">Cyra Audio Check</span>
+                  <button
+                    type="button"
+                    onClick={handleTestVoiceAudio}
+                    disabled={isTestingVoice}
+                    className="interview-back-btn"
+                    style={{ width: "100%", height: "42px", justifyContent: "center" }}
+                  >
+                    <Volume2 size={15} color="var(--cv-accent)" />
+                    {isTestingVoice ? "Speaking sample…" : "Test Cyra's Voice"}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {ghRepos.length > 0 && (
+              <div style={{ marginTop: "12px", display: "flex", justifyContent: "flex-end" }}>
                 <button
                   type="button"
                   onClick={handleTestVoiceAudio}
                   disabled={isTestingVoice}
                   className="interview-back-btn"
-                  style={{ flex: 1, justifyContent: "center", height: "42px", fontWeight: 700 }}
                 >
-                  <Volume2 size={16} color="var(--accent, #4f46e5)" />
+                  <Volume2 size={15} color="var(--cv-accent)" />
                   {isTestingVoice ? "Speaking sample…" : "Test Cyra's Voice"}
                 </button>
               </div>
+            )}
+          </section>
+        </div>
+
+        {/* RIGHT COLUMN: Sticky Session Summary & Verified Profile Context */}
+        <aside className="iv-setup-rail" aria-label="Configuration Summary">
+          <div className="iv-summary-panel">
+            <div className="iv-summary-head">
+              <Target size={16} color="var(--cv-accent)" />
+              <h3>Session Summary</h3>
             </div>
+
+            <div className="iv-summary-track">
+              <span className="iv-summary-kicker">Selected Track</span>
+              <div className="iv-summary-track-name">{currentTrack.title}</div>
+            </div>
+
+            <dl className="iv-summary-list">
+              <div>
+                <dt>Target Role</dt>
+                <dd>{targetRole || "Software Engineer"}</dd>
+              </div>
+              <div>
+                <dt>Difficulty</dt>
+                <dd>{selectedDiffLabel}</dd>
+              </div>
+              <div>
+                <dt>Experience</dt>
+                <dd>{selectedExpLabel}</dd>
+              </div>
+              <div>
+                <dt>Duration &amp; Depth</dt>
+                <dd>{durationMinutes} min ({questionCount} questions)</dd>
+              </div>
+              <div>
+                <dt>Language</dt>
+                <dd>{selectedLangLabel}</dd>
+              </div>
+              <div>
+                <dt>Grounding Context</dt>
+                <dd>{selectedRepoLabel}</dd>
+              </div>
+            </dl>
+
+            <button
+              type="button"
+              data-testid="start-interview-btn"
+              onClick={handleLaunch}
+              disabled={loading}
+              className="iv-launch-cta"
+            >
+              <Play size={16} />
+              {loading ? "Starting Interview…" : "Start Interview"}
+            </button>
           </div>
 
-          {/* Primary Action Launch Button */}
-          <button
-            type="button"
-            onClick={handleLaunch}
-            disabled={loading}
-            className="interview-launch-btn"
-          >
-            <Sparkles size={20} />
-            {loading ? "Starting Interview…" : `Start ${currentTrack.title} →`}
-          </button>
-        </div>
+          <div className="iv-evidence-panel">
+            <div className="iv-evidence-head">
+              <div style={{ display: "flex", alignItems: "center", gap: "7px" }}>
+                <ShieldCheck size={15} color="var(--cv-accent)" />
+                <span>Profile Context</span>
+              </div>
+              <Link to="/resume" className="iv-evidence-link">
+                Manage →
+              </Link>
+            </div>
+
+            <ul className="iv-evidence-rows">
+              <li>
+                <span>LeetCode</span>
+                <strong>{lcSolved > 0 ? `${lcSolved} solved` : lcProfile ? "Connected (0 solved)" : "Not connected"}</strong>
+              </li>
+              <li>
+                <span>GitHub</span>
+                <strong>{ghRepos.length > 0 ? `${ghRepos.length} repositories` : ghProfile ? "Connected (0 repos)" : "Not connected"}</strong>
+              </li>
+              <li>
+                <span>HackerRank</span>
+                <strong>{hrSolved > 0 ? `${hrSolved} solved` : hrProfile ? "Connected (0 solved)" : "Not connected"}</strong>
+              </li>
+              <li>
+                <span>Resume Skills</span>
+                <strong>{skillsList.length > 0 ? `${skillsList.length} verified` : "No resume uploaded"}</strong>
+              </li>
+              {certsList.length > 0 && (
+                <li>
+                  <span>Certifications</span>
+                  <strong>{certsList.length} credentials</strong>
+                </li>
+              )}
+            </ul>
+          </div>
+        </aside>
       </main>
 
-      {/* Spaced Repetition Modal */}
       {renderQuestionHistoryModal()}
     </div>
   );

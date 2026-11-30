@@ -23,6 +23,12 @@ from app.models.career_roadmap import (
     RoadmapTrendSignal,
     RoadmapChangeLog,
 )
+from app.models.dsa_studio import (
+    PlatformProblemCatalogue,
+    CandidateProblemStatus,
+    PlatformSyncLog,
+)
+from app.models.question_bank import SavedQuestion
 
 __all__ = [
     "Role",
@@ -48,4 +54,8 @@ __all__ = [
     "RoadmapMilestone",
     "RoadmapTrendSignal",
     "RoadmapChangeLog",
+    "PlatformProblemCatalogue",
+    "CandidateProblemStatus",
+    "PlatformSyncLog",
+    "SavedQuestion",
 ]

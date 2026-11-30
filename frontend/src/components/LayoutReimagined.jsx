@@ -1,78 +1,82 @@
-/**
- * CareerVerse — Reimagined Layout Shell
- * Ported from CareerVerse-Reimagined editorial aesthetic.
- *
- * - No sidebar. Compact sticky topbar.
- * - Chapter index popover (numbered, 01–08)
- * - Theme Studio (6 themes via data-theme on <html>)
- * - Profile & Settings Popover with User Initial Avatar Logo
- * - ⌘K command palette
- * - Mobile bottom nav
- */
-
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   ArrowRight,
   BookOpen,
-  Compass,
-  Layers3,
-  Menu,
-  Orbit,
-  Search,
-  Settings2,
-  X,
-  Check,
-  User,
-  LogOut,
-  FileText,
   Brain,
-  ShieldCheck,
-  ChevronRight,
-  ExternalLink,
+  Code2,
+  Compass,
+  FileText,
+  GraduationCap,
+  History,
+  LayoutDashboard,
+  LogOut,
+  Map,
+  Menu,
+  Mic,
+  Moon,
+  Orbit,
+  PanelLeft,
+  Search,
+  Sparkles,
+  Sun,
+  Target,
+  User,
+  X,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
-import { useTheme, THEMES } from "../context/ThemeContext";
+import { useTheme } from "../context/ThemeContext";
+import { CHAPTERS, NAV_GROUPS, SIDEBAR_PRIMARY, SIDEBAR_SECONDARY, useSidebarCollapsed } from "../utils/navigationConfig";
+import CareerVerseLogo from "./CareerVerseLogo";
+import CyraMascot from "./CyraMascot";
+import CyraAssistantDrawer from "./dashboard/CyraAssistantDrawer";
+import "../pages/DashboardReimagined.css";
+export { NAV_GROUPS };
 
-/* ── Chapters (numbered exactly like the reimagined design) ──────────────── */
-export const CHAPTERS = [
-  { number: "01", label: "Your Story",      href: "/profile",          key: "story"    },
-  { number: "02", label: "Your Work",       href: "/resume",           key: "work"     },
-  { number: "03", label: "Your Options",    href: "/career-discovery", key: "options"  },
-  { number: "04", label: "Your Gaps",       href: "/skill-gap",        key: "gaps"     },
-  { number: "05", label: "Your Journey",    href: "/career-roadmap",   key: "journey"  },
-  { number: "06", label: "Interview Room",  href: "/ai/interview",     key: "interview" },
-  { number: "07", label: "AI Teaching Room",href: "/ai/teaching",      key: "teaching"  },
-  { number: "08", label: "Career Mirror",   href: "/ai/intelligence",  key: "mirror"   },
-];
-
-const EXTRAS = [
-  { number: "⚡", label: "DSA Practice",     href: "/dsa-practice", key: "dsa" },
-  { number: "📚", label: "Question Bank",    href: "/question-bank", key: "questions" },
-  { number: "↗", label: "Dashboard",        href: "/dashboard",    key: "home"   },
-  { number: "↗", label: "Career Navigator", href: "/career-discovery", key: "nav" },
-  { number: "↗", label: "Career Compass",   href: "/career-quiz", key: "compass" },
-];
-
-/* ── Main Layout ─────────────────────────────────────────────────────────── */
 export default function LayoutReimagined() {
-  const { theme, setTheme } = useTheme();
+  const { theme, toggleTheme } = useTheme();
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [showIndex,   setShowIndex]   = useState(false);
-  const [showThemes,  setShowThemes]  = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, toggleSidebarCollapsed] = useSidebarCollapsed();
   const [showProfile, setShowProfile] = useState(false);
-  const [showCmd,     setShowCmd]     = useState(false);
-  const [showMore,    setShowMore]    = useState(false);
+  const [showCmd, setShowCmd] = useState(false);
+  const [cyraOpen, setCyraOpen] = useState(false);
   const [search, setSearch] = useState("");
   const cmdInput = useRef(null);
 
+  const isDark = theme === "dark";
   const userDisplayName = user?.name || user?.email?.split("@")[0] || "User";
   const userInitial = (user?.name || user?.email || "U").trim().charAt(0).toUpperCase();
 
-  // Global ⌘K listener
+  const allNavItems = useMemo(() => NAV_GROUPS.flatMap((g) => g.items), []);
+  const currentItem = useMemo(() => {
+    const isSessionsView = location.pathname === "/question-bank" && location.search.includes("view=sessions");
+    if (isSessionsView) return { label: "History" };
+    return (
+      allNavItems.find((item) => item.href.split("?")[0] === location.pathname && !item.href.includes("?")) ||
+      allNavItems.find((item) => item.href === location.pathname) ||
+      { label: "CareerVerse" }
+    );
+  }, [allNavItems, location.pathname, location.search]);
+
+  const isNavItemActive = (href, routerIsActive) => {
+    if (href === "/question-bank?view=sessions") {
+      return location.pathname === "/question-bank" && location.search.includes("view=sessions");
+    }
+    if (href === "/question-bank") {
+      return location.pathname === "/question-bank" && !location.search.includes("view=sessions");
+    }
+    return routerIsActive;
+  };
+
+  const filteredItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return !q ? allNavItems : allNavItems.filter((c) => `${c.label} ${c.href}`.toLowerCase().includes(q));
+  }, [search, allNavItems]);
+
   useEffect(() => {
     const handler = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -81,17 +85,14 @@ export default function LayoutReimagined() {
       }
       if (e.key === "Escape") {
         setShowCmd(false);
-        setShowThemes(false);
-        setShowIndex(false);
         setShowProfile(false);
-        setShowMore(false);
+        setSidebarOpen(false);
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, []);
 
-  // Focus command input when opened
   useEffect(() => {
     if (showCmd) {
       setSearch("");
@@ -99,369 +100,367 @@ export default function LayoutReimagined() {
     }
   }, [showCmd]);
 
-  // Close popovers on route change
   useEffect(() => {
-    setShowIndex(false);
-    setShowThemes(false);
     setShowProfile(false);
     setShowCmd(false);
-    setShowMore(false);
+    setSidebarOpen(false);
   }, [location.pathname]);
 
-  const allChapters = [...CHAPTERS, ...EXTRAS];
-  const filteredChapters = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return !q ? allChapters : allChapters.filter((c) =>
-      `${c.label} ${c.href} ${c.number}`.toLowerCase().includes(q)
-    );
-  }, [search]);
-
-  const currentChapter = allChapters.find((c) => c.href === location.pathname);
-  const chapterLabel = currentChapter
-    ? `${currentChapter.number} / ${currentChapter.label}`
-    : "Navigate";
-
   return (
-    <div className="cv2-app-shell">
+    <div
+      className="cv-saas-shell"
+      style={{
+        display: "flex",
+        minHeight: "100vh",
+        width: "100%",
+        maxWidth: "100vw",
+        overflowX: "clip",
+        background: "var(--cv-bg)",
+        color: "var(--cv-text)",
+      }}
+    >
       <a className="skip-link" href="#cv2-main">Skip to content</a>
 
-      {/* ── Top bar ─────────────────────────────────────────────────────── */}
-      <header className="cv2-topbar">
-        {/* Brand */}
-        <Link to="/dashboard" className="cv2-brand">
-          <span className="cv2-brand-mark" aria-hidden="true">
-            <Orbit size={13} />
-          </span>
-          <span>CareerVerse</span>
-        </Link>
-
-        <span className="cv2-masthead-meta">A personal career operating system</span>
-
-        {/* Chapter trigger */}
-        <button
-          className="cv2-chapter-trigger"
-          type="button"
-          onClick={() => {
-            setShowIndex((v) => !v);
-            setShowThemes(false);
-            setShowProfile(false);
+      {/* Mobile Sidebar Backdrop */}
+      {sidebarOpen && (
+        <div
+          onClick={() => setSidebarOpen(false)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0, 0, 0, 0.45)",
+            zIndex: 45,
           }}
-          aria-expanded={showIndex}
-          aria-label="Open chapter index"
-        >
-          <span>{chapterLabel}</span>
-        </button>
+        />
+      )}
 
-        {/* Right actions */}
-        <div className="cv2-topbar-actions">
-          {/* Command search */}
-          <button
-            className="cv2-command-trigger"
-            type="button"
-            onClick={() => {
-              setShowCmd(true);
-              setShowThemes(false);
-              setShowProfile(false);
-            }}
-            aria-label="Search CareerVerse (⌘K)"
-          >
-            <Search size={15} />
-            <span>Find a chapter</span>
-            <kbd>⌘ K</kbd>
-          </button>
-
-          {/* Theme studio */}
-          <button
-            className="cv2-top-icon"
-            type="button"
-            aria-label="Open Theme Studio"
-            onClick={() => {
-              setShowThemes((v) => !v);
-              setShowIndex(false);
-              setShowProfile(false);
-            }}
-          >
-            <Settings2 size={15} />
-          </button>
-
-          {/* User Initial Avatar Button */}
-          <button
-            className="cv2-user-avatar-btn"
-            type="button"
-            aria-label={`Profile & Settings: ${userDisplayName}`}
-            title={`${userDisplayName} — Profile & Settings`}
-            onClick={() => {
-              setShowProfile((v) => !v);
-              setShowThemes(false);
-              setShowIndex(false);
-            }}
-          >
-            <span className="cv2-avatar-initial">{userInitial}</span>
-          </button>
-        </div>
-      </header>
-
-      {/* ── Page content ────────────────────────────────────────────────── */}
-      <main
-        className="cv2-main cv2-page-enter"
-        id="cv2-main"
-        key={location.pathname}
+      {/* ── Unified Constant Sidebar ───────────────────────────────────── */}
+      <aside
+        className={`cvd-sidebar ${sidebarCollapsed ? "collapsed" : ""} ${sidebarOpen ? "open" : ""}`}
+        aria-label="Primary navigation"
       >
-        <Outlet />
-      </main>
-
-      {/* ── Mobile bottom nav ────────────────────────────────────────────── */}
-      <nav className="cv2-mobile-nav" aria-label="Quick navigation">
-        <NavLink to="/profile"          className={({ isActive }) => isActive ? "active" : ""}><BookOpen size={17} />Story</NavLink>
-        <NavLink to="/resume"           className={({ isActive }) => isActive ? "active" : ""}><Layers3 size={17} />Work</NavLink>
-        <NavLink to="/career-discovery" className={({ isActive }) => isActive ? "active" : ""}><Compass size={17} />Options</NavLink>
-        <button type="button" onClick={() => setShowMore((v) => !v)} aria-expanded={showMore}>
-          <Menu size={17} />More
-        </button>
-      </nav>
-
-      {showMore && (
-        <div className="cv2-mobile-more" role="dialog" aria-label="More chapters">
-          {CHAPTERS.slice(3).concat(EXTRAS).map((c) => (
-            <Link key={c.key} to={c.href}>
-              {c.number}&nbsp;&nbsp;{c.label}
+        <div>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <Link to="/dashboard" className="cvd-brand">
+              <CareerVerseLogo size={32} />
+              <span>CareerVerse AI</span>
             </Link>
-          ))}
-          <button type="button" style={{ color: "var(--cv-danger)", marginTop: "8px" }} onClick={() => { logout(); navigate("/login"); }}>
-            Sign out
+            <button
+              type="button"
+              className="cvd-sidebar-toggle-btn"
+              data-testid="sidebar-collapse-btn"
+              onClick={() => (sidebarOpen ? setSidebarOpen(false) : toggleSidebarCollapsed())}
+              aria-label="Collapse sidebar"
+              title="Toggle sidebar"
+            >
+              <PanelLeft size={16} />
+            </button>
+          </div>
+
+          <nav className="cvd-nav-list">
+            {SIDEBAR_PRIMARY.map((item) => {
+              const Icon = item.icon;
+              return (
+                <NavLink
+                  key={item.label}
+                  to={item.href}
+                  className={({ isActive }) => `cvd-nav-item ${isNavItemActive(item.href, isActive) ? "active" : ""}`}
+                >
+                  <Icon size={17} />
+                  <span>{item.label}</span>
+                </NavLink>
+              );
+            })}
+          </nav>
+
+          <div className="cvd-nav-divider" />
+
+          <nav className="cvd-nav-list">
+            {SIDEBAR_SECONDARY.map((item) => {
+              const Icon = item.icon;
+              return (
+                <NavLink
+                  key={item.label}
+                  to={item.href}
+                  className={({ isActive }) => `cvd-nav-item ${isNavItemActive(item.href, isActive) ? "active" : ""}`}
+                >
+                  <Icon size={17} />
+                  <span>{item.label}</span>
+                </NavLink>
+              );
+            })}
+          </nav>
+        </div>
+
+        <div className="cvd-cyra-card">
+          <CyraMascot size={76} style={{ margin: "0 auto", display: "block" }} />
+          <h4>Meet Cyra</h4>
+          <p>Your AI Career Companion</p>
+          <button type="button" className="cvd-cyra-btn" onClick={() => setCyraOpen(true)}>
+            Chat with Cyra <ArrowRight size={13} />
           </button>
         </div>
-      )}
+      </aside>
 
-      {/* ── Profile & Settings popover ───────────────────────────────────── */}
-      {showProfile && (
-        <section className="cv2-profile-popover" role="dialog" aria-label="Profile & Account Settings">
-          {/* User Info Header */}
-          <div className="cv2-profile-user-card">
-            <div className="cv2-profile-avatar-lg">
-              {userInitial}
-            </div>
-            <div className="cv2-profile-details">
-              <div className="cv2-profile-name">{user?.name || userDisplayName}</div>
-              <div className="cv2-profile-email">{user?.email || "candidate@careerverse.ai"}</div>
-              <div className="cv2-profile-badge">
-                <ShieldCheck size={12} /> Verified Dossier
-              </div>
-            </div>
-            <button
-              className="cv2-icon-btn"
-              type="button"
-              onClick={() => setShowProfile(false)}
-              aria-label="Close Profile Settings"
-            >
-              <X size={15} />
-            </button>
-          </div>
-
-          {/* Quick Profile Navigation */}
-          <div className="cv2-profile-menu-group">
-            <div className="cv2-profile-menu-label">Career Dossier & Evidence</div>
-            <Link
-              to="/profile"
-              className="cv2-profile-menu-item"
-              onClick={() => setShowProfile(false)}
-            >
-              <div className="cv2-profile-menu-left">
-                <User size={15} color="var(--cv-accent)" />
-                <span>Chapter 01 · Your Story & Profile</span>
-              </div>
-              <ChevronRight size={14} color="var(--cv-muted)" />
-            </Link>
-
-            <Link
-              to="/resume"
-              className="cv2-profile-menu-item"
-              onClick={() => setShowProfile(false)}
-            >
-              <div className="cv2-profile-menu-left">
-                <FileText size={15} color="var(--cv-accent)" />
-                <span>Chapter 02 · Resume & Sources</span>
-              </div>
-              <ChevronRight size={14} color="var(--cv-muted)" />
-            </Link>
-
-            <Link
-              to="/ai/intelligence"
-              className="cv2-profile-menu-item"
-              onClick={() => setShowProfile(false)}
-            >
-              <div className="cv2-profile-menu-left">
-                <Brain size={15} color="var(--cv-accent)" />
-                <span>Chapter 08 · Career Mirror Intelligence</span>
-              </div>
-              <ChevronRight size={14} color="var(--cv-muted)" />
-            </Link>
-          </div>
-
-          {/* Appearance Quick Switcher */}
-          <div className="cv2-profile-menu-group">
-            <div className="cv2-profile-menu-label">Active Theme Palette</div>
-            <div className="cv2-profile-theme-strip">
-              <span style={{ color: "var(--cv-muted)", fontWeight: 500 }}>
-                {THEMES.find((t) => t.id === theme)?.name || "Paper / Ink"}
-              </span>
-              <div style={{ display: "flex", gap: "6px" }}>
-                {THEMES.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setTheme(t.id)}
-                    title={t.name}
-                    style={{
-                      width: "18px",
-                      height: "18px",
-                      borderRadius: "50%",
-                      border: theme === t.id ? "2px solid var(--cv-accent)" : "1px solid var(--cv-rule)",
-                      background: t.preview?.bg || (
-                        t.id === "paper" ? "#f1eee4" :
-                        t.id === "black" ? "#11141c" :
-                        t.id === "clay" ? "#eee3d5" :
-                        t.id === "moss-graphite" || t.id === "botanical" ? "#181B1A" :
-                        t.id === "mono" ? "#e9e9e3" : "#1c1b18"
-                      ),
-                      cursor: "pointer",
-                      padding: 0,
-                      boxShadow: theme === t.id ? "0 0 0 2px var(--cv-paper), 0 0 8px var(--cv-glow)" : "none",
-                    }}
-                  />
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Sign Out Action */}
-          <button
-            type="button"
-            className="cv2-profile-signout"
-            onClick={() => {
-              logout();
-              navigate("/login");
-            }}
-          >
-            <LogOut size={14} /> Sign Out of CareerVerse
-          </button>
-        </section>
-      )}
-
-      {/* ── Chapter index popover ────────────────────────────────────────── */}
-      {showIndex && (
-        <section className="cv2-popover" role="dialog" aria-label="Chapter index">
-          <div className="cv2-popover-head">
-            <div>
-              <h2>Read the chapters</h2>
-              <p>Move through your career story, one chapter at a time.</p>
-            </div>
-            <button className="cv2-icon-btn" type="button" onClick={() => setShowIndex(false)} aria-label="Close chapter index">
-              <X size={15} />
-            </button>
-          </div>
-          <div className="cv2-chapter-index-list">
-            {CHAPTERS.map((c) => (
-              <Link
-                key={c.key}
-                to={c.href}
-                className="cv2-chapter-row"
-                onClick={() => setShowIndex(false)}
-              >
-                <span className="cv2-row-number">{c.number}</span>
-                <span className="cv2-row-label">{c.label}</span>
-                <ArrowRight size={14} />
-              </Link>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* ── Theme Studio popover ─────────────────────────────────────────── */}
-      {showThemes && (
-        <section className="cv2-popover" role="dialog" aria-label="Theme Studio">
-          <div className="cv2-popover-head">
-            <div>
-              <h2>Theme Studio</h2>
-              <p>Six visual readings of one CareerVerse identity.</p>
-            </div>
-            <button className="cv2-icon-btn" type="button" onClick={() => setShowThemes(false)} aria-label="Close Theme Studio">
-              <X size={15} />
-            </button>
-          </div>
-          <div className="cv2-theme-grid">
-            {THEMES.map((t) => (
+      {/* ── Right Content Column ────────────────────────────────────────── */}
+      <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+        <header
+          className="cvd-topbar"
+          style={{
+            background: "var(--cv-surface)",
+            borderBottom: "1px solid var(--cv-border)",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+            {sidebarCollapsed && (
               <button
-                key={t.id}
                 type="button"
-                className={`cv2-theme-option ${theme === t.id ? "selected" : ""}`}
-                data-preview={t.id}
-                onClick={() => setTheme(t.id)}
-                aria-pressed={theme === t.id}
+                className="cvd-topbar-toggle-btn"
+                data-testid="sidebar-expand-btn"
+                onClick={toggleSidebarCollapsed}
+                aria-label="Open sidebar"
+                title="Open sidebar"
               >
-                <span className="cv2-theme-preview">
-                  <strong>{t.name.split(" / ")[0]}</strong>
-                </span>
-                <span className="cv2-theme-name">
-                  <span>{t.name}</span>
-                  {theme === t.id && <Check size={13} aria-label="Selected" />}
-                </span>
-                <span className="sr-only">{t.desc}</span>
+                <PanelLeft size={16} />
               </button>
-            ))}
+            )}
+            <button
+              type="button"
+              className="cv-sidebar-mobile-btn"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Open navigation menu"
+              style={{
+                background: "var(--cv-bg-subtle)",
+                border: "1px solid var(--cv-border)",
+                borderRadius: "6px",
+                padding: "6px",
+                color: "var(--cv-text)",
+                cursor: "pointer",
+                display: "none",
+              }}
+            >
+              <Menu size={16} />
+            </button>
+            <span style={{ fontSize: "0.92rem", fontWeight: 700, color: "var(--cv-text)" }}>
+              {currentItem.label}
+            </span>
           </div>
-        </section>
-      )}
 
-      {/* ── Command palette ──────────────────────────────────────────────── */}
+          <div style={{ display: "flex", alignItems: "center", gap: "10px", position: "relative" }}>
+            <button
+              type="button"
+              onClick={() => setShowCmd(true)}
+              aria-label="Search CareerVerse (⌘K)"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "8px",
+                padding: "6px 12px",
+                borderRadius: "7px",
+                border: "1px solid var(--cv-border)",
+                background: "var(--cv-bg-subtle)",
+                color: "var(--cv-text-muted)",
+                fontSize: "0.8rem",
+                cursor: "pointer",
+              }}
+            >
+              <Search size={14} />
+              <span>Search…</span>
+              <kbd style={{ fontSize: "0.7rem", opacity: 0.75 }}>⌘K</kbd>
+            </button>
+
+            <button
+              type="button"
+              data-testid="global-theme-toggle"
+              onClick={toggleTheme}
+              aria-label={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+              title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "6px",
+                padding: "6px 11px",
+                borderRadius: "7px",
+                border: "1px solid var(--cv-border)",
+                background: "var(--cv-bg-subtle)",
+                color: "var(--cv-text)",
+                fontSize: "0.8rem",
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              {isDark ? <Sun size={14} /> : <Moon size={14} />}
+              <span>{isDark ? "Light" : "Dark"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowProfile((v) => !v)}
+              aria-label={`Account menu: ${userDisplayName}`}
+              style={{
+                width: 32,
+                height: 32,
+                borderRadius: "50%",
+                border: "1px solid var(--cv-accent-border)",
+                background: "var(--cv-accent-soft)",
+                color: "var(--cv-accent)",
+                fontWeight: 700,
+                fontSize: "0.82rem",
+                cursor: "pointer",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              {userInitial}
+            </button>
+
+            {showProfile && (
+              <div
+                role="dialog"
+                aria-label="Account Menu"
+                style={{
+                  position: "absolute",
+                  right: 0,
+                  top: "44px",
+                  width: "230px",
+                  background: "var(--cv-surface)",
+                  border: "1px solid var(--cv-border)",
+                  borderRadius: "10px",
+                  boxShadow: "var(--cv-shadow-lg)",
+                  padding: "12px",
+                  zIndex: 100,
+                }}
+              >
+                <div style={{ fontWeight: 700, fontSize: "0.88rem", color: "var(--cv-text)" }}>{userDisplayName}</div>
+                <div style={{ fontSize: "0.76rem", color: "var(--cv-text-muted)", marginBottom: "10px" }}>
+                  {user?.email || "candidate@careerverse.ai"}
+                </div>
+                <div style={{ borderTop: "1px solid var(--cv-border)", paddingTop: "8px", display: "flex", flexDirection: "column", gap: "4px" }}>
+                  <Link
+                    to="/profile"
+                    onClick={() => setShowProfile(false)}
+                    style={{ padding: "6px 8px", borderRadius: "6px", textDecoration: "none", color: "var(--cv-text)", fontSize: "0.82rem" }}
+                  >
+                    Profile &amp; Settings
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      logout();
+                      navigate("/login");
+                    }}
+                    style={{
+                      textAlign: "left",
+                      padding: "6px 8px",
+                      borderRadius: "6px",
+                      border: "none",
+                      background: "transparent",
+                      color: "var(--cv-danger)",
+                      fontSize: "0.82rem",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Sign out
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </header>
+
+        <main id="cv2-main" style={{ flex: 1, minWidth: 0 }}>
+          <Outlet />
+        </main>
+      </div>
+
+      {/* ⌘K Command Search Modal */}
       {showCmd && (
         <div
-          className="cv2-modal-backdrop"
-          onMouseDown={(e) => { if (e.target === e.currentTarget) setShowCmd(false); }}
-          role="presentation"
+          onClick={() => setShowCmd(false)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0,0,0,0.45)",
+            zIndex: 120,
+            display: "flex",
+            alignItems: "flex-start",
+            justifyContent: "center",
+            paddingTop: "12vh",
+          }}
         >
-          <section className="cv2-command-modal" role="dialog" aria-modal="true" aria-label="CareerVerse chapter search">
-            <div className="cv2-command-search">
-              <Search size={17} />
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: "min(480px, 92vw)",
+              background: "var(--cv-surface)",
+              border: "1px solid var(--cv-border)",
+              borderRadius: "12px",
+              boxShadow: "var(--cv-shadow-lg)",
+              overflow: "hidden",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: "10px", padding: "12px 14px", borderBottom: "1px solid var(--cv-border)" }}>
+              <Search size={15} color="var(--cv-text-muted)" />
               <input
                 ref={cmdInput}
+                type="text"
+                placeholder="Jump to any CareerVerse page…"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Find a chapter or destination"
-                aria-label="Search chapters"
+                style={{
+                  flex: 1,
+                  border: "none",
+                  outline: "none",
+                  background: "transparent",
+                  color: "var(--cv-text)",
+                  fontSize: "0.9rem",
+                }}
               />
-              <kbd>ESC</kbd>
             </div>
-            <div className="cv2-command-items">
-              <p className="cv2-command-label">Go to</p>
-              {filteredChapters.length ? (
-                filteredChapters.map((c) => (
-                  <Link
-                    key={c.key}
-                    to={c.href}
-                    className="cv2-command-item"
-                    onClick={() => setShowCmd(false)}
-                  >
-                    <span>{c.number}&nbsp;&nbsp;{c.label}</span>
-                    <ArrowRight size={14} />
-                  </Link>
-                ))
-              ) : (
-                <p className="cv2-command-label">No chapter matches that phrase.</p>
-              )}
-              <p className="cv2-command-label" style={{ marginTop: "8px" }}>Appearance</p>
-              <button
-                className="cv2-command-item"
-                type="button"
-                onClick={() => { setShowCmd(false); setShowThemes(true); }}
-              >
-                <span>Open Theme Studio</span>
-                <Settings2 size={14} />
-              </button>
+            <div style={{ maxHeight: "300px", overflowY: "auto", padding: "6px" }}>
+              {filteredItems.map((item) => (
+                <button
+                  key={item.href}
+                  type="button"
+                  onClick={() => {
+                    navigate(item.href);
+                    setShowCmd(false);
+                  }}
+                  style={{
+                    width: "100%",
+                    textAlign: "left",
+                    padding: "9px 12px",
+                    borderRadius: "7px",
+                    border: "none",
+                    background: "transparent",
+                    color: "var(--cv-text)",
+                    fontSize: "0.86rem",
+                    cursor: "pointer",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "10px",
+                  }}
+                >
+                  <BookOpen size={14} color="var(--cv-accent)" />
+                  <span>{item.label}</span>
+                </button>
+              ))}
             </div>
-          </section>
+          </div>
         </div>
       )}
+
+      <CyraAssistantDrawer open={cyraOpen} onClose={() => setCyraOpen(false)} />
+
+      <style>{`
+        @media (max-width: 1024px) {
+          .cv-sidebar-mobile-btn {
+            display: inline-flex !important;
+          }
+        }
+      `}</style>
     </div>
   );
 }

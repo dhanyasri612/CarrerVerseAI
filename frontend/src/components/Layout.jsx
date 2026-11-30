@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
+import CareerVerseLogo from "./CareerVerseLogo";
 
 /* ─── CHAPTER MAP ─────────────────────────────────────────────────────────── */
 const CHAPTERS = [
@@ -94,7 +95,7 @@ export default function Layout() {
       <header className="cv-topbar">
         {/* Brand */}
         <div className="cv-brand" onClick={() => navigate("/dashboard")} role="link" tabIndex={0}>
-          <span className="cv-brand-mark"><Orbit size={13} /></span>
+          <CareerVerseLogo size={28} />
           <span>CareerVerse</span>
         </div>
 

@@ -1,0 +1,273 @@
+.ivs-shell {
+  background: var(--cv-bg);
+  color: var(--cv-text);
+}
+
+.ivs-shell .ivs-topbar,
+.ivs-shell .ivs-progress-bar,
+.ivs-shell .ivs-question-card,
+.ivs-shell .ivs-transcript-section,
+.ivs-shell .ivs-answer-composer,
+.ivs-shell .ivs-aside-card,
+.ivs-shell .ivs-chat-card,
+.ivs-shell .ivs-chat-header,
+.ivs-shell .ivs-chat-composer,
+.ivs-shell .ivs-cyra-stage-row,
+.ivs-shell .ivs-evidence-panel,
+.ivs-shell .ivs-transcript-box,
+.ivs-shell .ivs-code-panel,
+.ivs-shell .ivs-panel-header,
+.ivs-shell .ivs-editor-toolbar,
+.ivs-shell .ivs-editor-actions-bar,
+.ivs-shell .ivs-output-tabs {
+  color: var(--cv-text);
+  background: var(--cv-surface);
+  border-color: var(--cv-border);
+}
+
+.ivs-shell .ivs-interviewer-stage,
+.ivs-shell .ivs-question-banner {
+  color: var(--cv-text);
+  background: var(--cv-surface-raised);
+  border-color: var(--cv-accent-border);
+}
+
+.ivs-shell .ivs-back-btn,
+.ivs-shell .ivs-ctrl-btn,
+.ivs-shell .ivs-pill,
+.ivs-shell .ivs-code-copy,
+.ivs-shell .ivs-run-btn {
+  color: var(--cv-text);
+  background: var(--cv-surface);
+  border-color: var(--cv-border);
+}
+
+.ivs-shell .ivs-brand-badge,
+.ivs-shell .ivs-q-letter,
+.ivs-shell .ivs-stage-step.active .ivs-stage-num,
+.ivs-shell .ivs-chat-send-btn,
+.ivs-shell .ivs-send-btn,
+.ivs-shell .ivs-submit-btn {
+  color: var(--cv-accent-contrast);
+  background: var(--cv-accent);
+  border-color: var(--cv-accent);
+}
+
+.ivs-shell .ivs-pill.stage,
+.ivs-shell .ivs-stage-step.active,
+.ivs-shell .ivs-feedback-title,
+.ivs-shell .ivs-score-badge,
+.ivs-shell .ivs-cyra-state-label,
+.ivs-shell .ivs-chat-status-pill.speaking,
+.ivs-shell .ivs-chat-status-pill.thinking,
+.ivs-shell .ivs-chat-expand-btn,
+.ivs-shell .ivs-quick-ask-btn,
+.ivs-shell .ivs-guidance-tab.active,
+.ivs-shell .ivs-output-tab.active {
+  color: var(--cv-accent);
+  background-color: var(--cv-accent-soft);
+  border-color: var(--cv-accent-border);
+}
+
+.ivs-shell .ivs-studio-title,
+.ivs-shell .ivs-aside-title,
+.ivs-shell .ivs-guidance-toggle-btn,
+.ivs-shell .ivs-guidance-accordion-btn,
+.ivs-shell .ivs-panel-header,
+.ivs-shell .ivs-chat-header,
+.ivs-shell .ivs-q-prompt-text,
+.ivs-shell .ivs-chat-md-content h1,
+.ivs-shell .ivs-chat-md-content h2,
+.ivs-shell .ivs-chat-md-content h3,
+.ivs-shell .ivs-chat-md-content h4,
+.ivs-shell .ivs-chat-md-content strong,
+.ivs-shell .ivs-approach-panel strong {
+  color: var(--cv-text);
+}
+
+.ivs-shell .ivs-studio-subtitle,
+.ivs-shell .ivs-status-label,
+.ivs-shell .ivs-stage-step,
+.ivs-shell .ivs-q-context,
+.ivs-shell .ivs-evidence-item,
+.ivs-shell .ivs-guidance-tab,
+.ivs-shell .ivs-approach-panel,
+.ivs-shell .ivs-approach-panel p,
+.ivs-shell .ivs-approach-language,
+.ivs-shell .ivs-mic-status,
+.ivs-shell .ivs-chat-name,
+.ivs-shell .ivs-chat-meta,
+.ivs-shell .ivs-chat-wait-status {
+  color: var(--cv-text-muted);
+}
+
+.ivs-shell .ivs-chat-bubble.cyra,
+.ivs-shell .ivs-submitted-answer-preview,
+.ivs-shell .ivs-guidance-accordion,
+.ivs-shell .ivs-guidance-tabs,
+.ivs-shell .ivs-evidence-compact-card,
+.ivs-shell .ivs-approach-input {
+  color: var(--cv-text);
+  background: var(--cv-bg-subtle);
+  border-color: var(--cv-border);
+}
+
+.ivs-shell .ivs-chat-bubble.candidate {
+  color: var(--cv-accent-contrast);
+  background: var(--cv-accent);
+  border-color: var(--cv-accent);
+}
+
+.ivs-shell .ivs-chat-input,
+.ivs-shell .ivs-approach-input {
+  color: var(--cv-text) !important;
+  background: var(--cv-bg) !important;
+  border-color: var(--cv-border) !important;
+}
+
+.ivs-shell .ivs-chat-input::placeholder {
+  color: var(--cv-text-faint) !important;
+}
+
+.ivs-shell .ivs-chat-input:focus,
+.ivs-shell .ivs-code-copy:hover,
+.ivs-shell .ivs-panel-resize-handle:hover::after,
+.ivs-shell .ivs-output-resize-handle:hover::after {
+  border-color: var(--cv-accent);
+}
+
+.ivs-shell .ivs-chat-md-content code {
+  color: var(--cv-accent);
+  background: var(--cv-bg-subtle);
+}
+
+.ivs-shell .ivs-chat-md-content pre code {
+  color: var(--cv-text);
+  background: transparent;
+}
+
+.ivs-shell .ivs-chat-md-content th,
+.ivs-shell .ivs-chat-md-content td {
+  color: var(--cv-text);
+  border-color: var(--cv-border);
+}
+
+.ivs-shell .ivs-chat-md-content th {
+  background: var(--cv-bg-subtle);
+}
+
+.ivs-shell .ivs-feedback-card,
+.ivs-shell .ivs-evaluating-card {
+  color: var(--cv-text);
+  background: var(--cv-surface-raised);
+  border-color: var(--cv-accent-border);
+}
+
+.ivs-shell .ivs-feedback-section.good {
+  color: var(--cv-success);
+  background: var(--cv-success-soft);
+}
+
+.ivs-shell .ivs-feedback-section.warn {
+  color: var(--cv-warning);
+  background: var(--cv-warning-soft);
+}
+
+.ivs-shell .ivs-feedback-section.improve {
+  color: var(--cv-text);
+  background: var(--cv-bg-subtle);
+}
+
+.ivs-shell .ivs-guidance-tab.active,
+.ivs-shell .ivs-output-tab.active {
+  background: var(--cv-accent-soft);
+}
+
+.ivs-shell .ivs-chat-bubble.cyra a,
+.ivs-shell .ivs-chat-expand-btn,
+.ivs-shell .ivs-chat-expand-btn:hover {
+  color: var(--cv-accent);
+}
+
+.ivs-shell .ivs-chat-code-block,
+.ivs-shell .ivs-code-block {
+  background: var(--cv-bg-subtle);
+  border-color: var(--cv-border);
+}
+
+.ivs-shell .ivs-code-block-header {
+  color: var(--cv-text-muted);
+  border-color: var(--cv-border);
+}
+
+.ivs-shell .ivs-ai-orb {
+  background: radial-gradient(circle at 32% 30%, var(--cv-accent) 0%, var(--cv-accent-hover) 52%, var(--cv-bg) 100%);
+  box-shadow: 0 0 24px var(--cv-glow);
+}
+
+.ivs-shell .ivs-ai-orb-ring,
+.ivs-shell .ivs-panel-resize-handle::after,
+.ivs-shell .ivs-output-resize-handle::after {
+  border-color: var(--cv-accent-border);
+  background-color: var(--cv-accent-border);
+}
+
+.ivs-shell .ivs-mic-btn,
+.ivs-shell .ivs-quick-ask-btn {
+  color: var(--cv-accent);
+  background: var(--cv-accent-soft);
+  border-color: var(--cv-accent-border);
+}
+
+.ivs-shell .ivs-unanswered-card {
+  color: var(--cv-text);
+  background: var(--cv-warning-soft);
+  border-color: var(--cv-warning);
+}
+
+.ivs-shell .ivs-error-card {
+  color: var(--cv-danger);
+  background: var(--cv-danger-soft);
+  border-color: var(--cv-danger);
+}
+
+.ivs-shell .ivs-answer-textarea {
+  color: var(--cv-text);
+}
+
+.ivs-shell .ivs-code-panel select,
+.ivs-shell .ivs-code-panel textarea {
+  color: var(--cv-text);
+  background: var(--cv-bg);
+  border-color: var(--cv-border);
+}
+
+.ivs-shell .ivs-chat-md-content table {
+  color: var(--cv-text);
+}
+
+.ivs-shell .ivs-chat-md-content blockquote {
+  color: var(--cv-text-muted);
+  background: var(--cv-accent-soft);
+  border-color: var(--cv-accent);
+}
+
+.ivs-shell .ivs-copy-confirmation {
+  color: var(--cv-success);
+}
+
+.ivs-shell .ivs-copy-error {
+  color: var(--cv-danger);
+}
+
+.ivs-shell .ivs-chat-row.candidate .ivs-chat-name,
+.ivs-shell .ivs-chat-row.candidate .ivs-chat-meta {
+  color: var(--cv-text-muted);
+}
+
+.ivs-shell .ivs-chat-avatar.cyra,
+.ivs-shell .ivs-chat-avatar.candidate {
+  color: var(--cv-accent);
+  background: var(--cv-accent-soft);
+  border-color: var(--cv-accent-border);
+}

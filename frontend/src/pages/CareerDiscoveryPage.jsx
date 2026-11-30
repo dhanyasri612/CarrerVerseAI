@@ -1,1103 +1,592 @@
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   ArrowRight,
-  ArrowLeft,
-  Activity,
-  Compass,
-  Search,
+  Award,
   CheckCircle2,
   Code2,
+  Compass,
+  FileText,
   GitBranch,
   Layers,
-  Award,
-  Zap,
-  FileText,
+  Map,
+  RefreshCw,
+  Search,
   Sparkles,
+  Target,
+  X,
 } from "lucide-react";
 import { getApiError } from "../services/api";
-import { discoverCareers, getProfileSnapshot } from "../services/careerService";
-import { LoadingState, ErrorState } from "../components/AsyncState";
+import { getProfileSnapshot } from "../services/careerService";
+import { discoverCareerRoles, getSkillIntelligence } from "../services/skillIntelligenceService";
+import { useTheme } from "../context/ThemeContext";
+import { ErrorState, LoadingState } from "../components/AsyncState";
+import {
+  getMatchCategoryColor,
+  getSkillGapTokens,
+  getStoredTargetRole,
+  persistTargetRole,
+} from "../utils/skillGapHelpers";
 
 export default function CareerDiscoveryPage() {
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
+  const T = useMemo(() => getSkillGapTokens(isDark), [isDark]);
   const navigate = useNavigate();
-  const [snapshot, setSnapshot] = useState(null);
-  const [directions, setDirections] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [selected, setSelected] = useState(null);
 
-  const load = async () => {
-    setLoading(true);
+  const [snapshot, setSnapshot] = useState(null);
+  const [discovery, setDiscovery] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
+
+  const [activeRole, setActiveRole] = useState(() => getStoredTargetRole());
+  const [selectedRoleKey, setSelectedRoleKey] = useState(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [domainFilter, setDomainFilter] = useState("ALL");
+  const [matchFilter, setMatchFilter] = useState("ALL");
+
+  const loadDiscovery = useCallback(async ({ refresh = false } = {}) => {
+    if (refresh) setRefreshing(true);
+    else setLoading(true);
     setError("");
     try {
-      const [snap, disc] = await Promise.allSettled([
-        getProfileSnapshot(),
-        discoverCareers(),
+      const [snapRes, discRes] = await Promise.allSettled([
+        getProfileSnapshot({ force: refresh }),
+        discoverCareerRoles().catch(async () => {
+          const fallback = await getSkillIntelligence(null, { refresh });
+          return fallback?.career_discovery || null;
+        }),
       ]);
-      if (snap.status === "fulfilled") setSnapshot(snap.value);
-      if (disc.status === "fulfilled") {
-        setDirections(disc.value);
-        const opts =
-          disc.value?.career_options ||
-          disc.value?.recommendations ||
-          disc.value?.directions ||
-          disc.value ||
-          [];
-        if (Array.isArray(opts)) {
-          const titles = opts
-            .map(
-              (o) =>
-                o.title ||
-                o.career_direction ||
-                o.direction ||
-                o.role ||
-                o.name
-            )
-            .filter(Boolean);
-          if (titles.length) {
-            sessionStorage.setItem(
-              "careerverse_discovered_roles",
-              JSON.stringify(titles)
-            );
+
+      if (snapRes.status === "fulfilled") setSnapshot(snapRes.value);
+      if (discRes.status === "fulfilled" && discRes.value) {
+        setDiscovery(discRes.value);
+        const list = discRes.value.role_catalogue || discRes.value.recommended_roles || [];
+        if (list.length > 0) {
+          setSelectedRoleKey((prev) => prev || list[0].role_key);
+          const titles = list.map((r) => r.title).filter(Boolean);
+          if (titles.length && typeof window !== "undefined") {
+            sessionStorage.setItem("careerverse_discovered_roles", JSON.stringify(titles));
           }
         }
+      } else if (discRes.status === "rejected") {
+        throw discRes.reason;
       }
-      if (disc.status === "rejected")
-        setError(
-          getApiError(disc.reason, "Career directions could not be loaded.")
-        );
+    } catch (err) {
+      setError(getApiError(err, "Career discovery could not be loaded."));
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
-  };
-
-  useEffect(() => {
-    load();
   }, []);
 
-  // Extract connected resources from snapshot
+  useEffect(() => {
+    loadDiscovery({ refresh: false });
+  }, [loadDiscovery]);
+
   const unified = snapshot?.unified || {};
-  const lcProfile = unified.leetcode;
-  const lcSolved = lcProfile?.total_solved || 0;
-  const ghRepos =
-    unified.github_repositories || unified.github?.repositories || [];
-  const hrProfile = unified.hackerrank;
-  const certsList = unified.certifications || [];
-  const skillsList = unified.unified_skills || unified.skills || [];
-  const projectsList = unified.projects || [];
-  const storedRole =
-    typeof window !== "undefined"
-      ? sessionStorage.getItem("careerverse_target_role")
-      : null;
+  const signals = discovery?.profile_signals || {};
+  const lcSolved = signals.leetcode_solved ?? unified.leetcode?.total_solved ?? 0;
+  const hrSolved = signals.hackerrank_solved ?? unified.hackerrank?.total_solved ?? 0;
+  const ghCount = signals.github_repo_count ?? (unified.github_repositories || unified.github?.repositories || []).length;
+  const certsCount = signals.cert_count ?? (unified.certifications || []).length;
+  const projectsCount = signals.project_count ?? (unified.projects || []).length;
 
-  const rawOptions =
-    directions?.career_options ||
-    directions?.recommendations ||
-    directions?.directions ||
-    directions ||
-    [];
+  const roleCatalogue = useMemo(
+    () => (Array.isArray(discovery?.role_catalogue) ? discovery.role_catalogue : []),
+    [discovery]
+  );
 
-  const rawOptionsList = Array.isArray(rawOptions) ? rawOptions : [];
+  const domains = useMemo(
+    () => ["ALL", ...Array.from(new Set(roleCatalogue.map((r) => r.category).filter(Boolean)))],
+    [roleCatalogue]
+  );
 
-  // Grounded synthesis and enrichment from connected resources
-  const optionsList = useMemo(() => {
-    // Helper to enrich any option card with real connected sources
-    const enrichOption = (opt) => {
-      const titleLower = (opt.title || "").toLowerCase();
-      const rationaleLower = (opt.rationale || "").toLowerCase();
-      const sources = [];
-
-      // Map to LeetCode connected resource
-      if (
-        lcSolved > 0 &&
-        (titleLower.includes("backend") ||
-          titleLower.includes("software") ||
-          titleLower.includes("engineer") ||
-          titleLower.includes("algorithm") ||
-          rationaleLower.includes("algorithm") ||
-          rationaleLower.includes("problem"))
-      ) {
-        sources.push({
-          name: "LeetCode",
-          icon: "⚡",
-          evidence: `${lcSolved} Solved Problems`,
-          color: "#ea580c",
-          bg: "#fff7ed",
-          border: "#fed7aa",
-        });
+  const filteredRoles = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return roleCatalogue.filter((r) => {
+      if (domainFilter !== "ALL" && r.category !== domainFilter) return false;
+      const mCat = r.match_category || r.suitability_level || "";
+      if (matchFilter !== "ALL" && mCat !== matchFilter) return false;
+      if (q) {
+        const hay = `${r.title} ${r.category} ${r.description} ${(r.demonstrated_skills || []).join(" ")} ${(r.required_skills || []).join(" ")}`.toLowerCase();
+        if (!hay.includes(q)) return false;
       }
+      return true;
+    });
+  }, [roleCatalogue, domainFilter, matchFilter, searchQuery]);
 
-      // Map to GitHub connected resource
-      if (ghRepos.length > 0) {
-        const matchedRepo =
-          ghRepos.find(
-            (r) =>
-              r.name?.toLowerCase().includes("careerverse") ||
-              r.name?.toLowerCase().includes("api")
-          ) || ghRepos[0];
-        sources.push({
-          name: "GitHub",
-          icon: "🐙",
-          evidence: matchedRepo
-            ? `${matchedRepo.name} (${matchedRepo.language || "Codebase"})`
-            : `${ghRepos.length} Repositories Connected`,
-          color: "#0f172a",
-          bg: "#f8fafc",
-          border: "#e2e8f0",
-        });
-      }
+  const activeDetail = useMemo(
+    () => filteredRoles.find((r) => r.role_key === selectedRoleKey) || filteredRoles[0] || null,
+    [filteredRoles, selectedRoleKey]
+  );
 
-      // Map to HackerRank connected resource
-      if (
-        hrProfile?.total_solved > 0 ||
-        (hrProfile?.badges && hrProfile.badges.length > 0)
-      ) {
-        sources.push({
-          name: "HackerRank",
-          icon: "🏆",
-          evidence: `${hrProfile.total_solved || "Verified"} Problem Solving & SQL`,
-          color: "#16a34a",
-          bg: "#f0fdf4",
-          border: "#bbf7d0",
-        });
-      }
-
-      // Map to Certifications
-      if (certsList.length > 0) {
-        sources.push({
-          name: "Certifications",
-          icon: "📜",
-          evidence: certsList[0]?.name || `${certsList.length} Verified Credentials`,
-          color: "#7c3aed",
-          bg: "#f5f3ff",
-          border: "#ddd6fe",
-        });
-      }
-
-      // Map to Resume & Skills
-      if (skillsList.length > 0 || projectsList.length > 0) {
-        const topSkills = skillsList
-          .slice(0, 4)
-          .map((s) => s.name || s.skill || s)
-          .filter(Boolean);
-        sources.push({
-          name: "Resume Skills",
-          icon: "📄",
-          evidence:
-            topSkills.length > 0
-              ? topSkills.join(", ")
-              : "Verified Profile Evidence",
-          color: "#0284c7",
-          bg: "#f0f9ff",
-          border: "#bae6fd",
-        });
-      }
-
-      return {
-        ...opt,
-        connectedSources: sources,
-        supporting_skills:
-          opt.supporting_skills ||
-          skillsList
-            .slice(0, 4)
-            .map((s) => s.name || s.skill || s)
-            .filter(Boolean),
-        supporting_projects:
-          opt.supporting_projects ||
-          ghRepos.slice(0, 2).map((r) => r.name),
-      };
-    };
-
-    // Full spectrum of ALL possible directions grounded in connected resources
-    const allSynthesizedDirections = [
-      {
-        title:
-          storedRole ||
-          (lcSolved >= 200
-            ? "Software Engineer (Backend & Algorithms)"
-            : "Full-Stack Software Engineer"),
-        match_score: lcSolved >= 300 ? 0.96 : 0.95,
-        rationale: `Grounded in your verified profile evidence: ${
-          lcSolved > 0
-            ? `${lcSolved} solved algorithmic problems on LeetCode`
-            : "demonstrated engineering fundamentals"
-        }${
-          ghRepos.length
-            ? ` and ${ghRepos.length} connected code repositories (e.g. ${
-                ghRepos[0]?.name || "CareerVerseAI"
-              })`
-            : ""
-        }. Demonstrates strong system logic and production readiness.`,
-        source: "Connected Evidence Synthesis",
-        connectedSources: [
-          ...(lcSolved > 0
-            ? [
-                {
-                  name: "LeetCode",
-                  icon: "⚡",
-                  evidence: `${lcSolved} Algorithmic Problems Solved`,
-                  color: "#ea580c",
-                  bg: "#fff7ed",
-                  border: "#fed7aa",
-                },
-              ]
-            : []),
-          ...(ghRepos.length > 0
-            ? [
-                {
-                  name: "GitHub",
-                  icon: "🐙",
-                  evidence: `${ghRepos[0]?.name || "CareerVerseAI"} Repository`,
-                  color: "#0f172a",
-                  bg: "#f8fafc",
-                  border: "#e2e8f0",
-                },
-              ]
-            : []),
-          {
-            name: "Resume Evidence",
-            icon: "📄",
-            evidence:
-              skillsList.length > 0
-                ? skillsList
-                    .slice(0, 3)
-                    .map((s) => s.name || s.skill || s)
-                    .join(", ")
-                : "Verified Engineering Background",
-            color: "#0284c7",
-            bg: "#f0f9ff",
-            border: "#bae6fd",
-          },
-        ],
-      },
-      {
-        title: "Full-Stack Software Engineer",
-        match_score: 0.91,
-        rationale:
-          "Bridges frontend state management in React with backend REST APIs and persistent database schemas. Backed by end-to-end repository codebases and full project ownership.",
-        source: "Cross-Platform Evidence",
-        connectedSources: [
-          ...(ghRepos.length > 0
-            ? [
-                {
-                  name: "GitHub",
-                  icon: "🐙",
-                  evidence: `${ghRepos.length} Repositories Connected`,
-                  color: "#0f172a",
-                  bg: "#f8fafc",
-                  border: "#e2e8f0",
-                },
-              ]
-            : []),
-          {
-            name: "Resume",
-            icon: "📄",
-            evidence: "Full-Stack Project Experience",
-            color: "#0284c7",
-            bg: "#f0f9ff",
-            border: "#bae6fd",
-          },
-        ],
-      },
-      {
-        title: "Backend & Systems Infrastructure Engineer",
-        match_score: 0.89,
-        rationale: `High problem-solving volume (${
-          lcSolved > 0
-            ? `${lcSolved}+ algorithmic challenges solved`
-            : "verified analytical reasoning"
-        }) indicates exceptional aptitude for concurrent data structures, microservices, connection pooling, and high-throughput systems.`,
-        source: "LeetCode & Systems Mastery",
-        connectedSources: [
-          ...(lcSolved > 0
-            ? [
-                {
-                  name: "LeetCode",
-                  icon: "⚡",
-                  evidence: `${lcSolved}+ Challenges Solved`,
-                  color: "#ea580c",
-                  bg: "#fff7ed",
-                  border: "#fed7aa",
-                },
-              ]
-            : []),
-          ...(ghRepos.length > 0
-            ? [
-                {
-                  name: "GitHub",
-                  icon: "🐙",
-                  evidence: "Microservice & API Architecture",
-                  color: "#0f172a",
-                  bg: "#f8fafc",
-                  border: "#e2e8f0",
-                },
-              ]
-            : []),
-        ],
-      },
-      {
-        title: "Data & Database Systems Engineer (SQL / Analytics)",
-        match_score: 0.87,
-        rationale:
-          "Grounded in verified database problem solving and Python data structures. Excels at relational database modeling, indexing optimizations, and high-volume query execution.",
-        source: "Database & Logic Evidence",
-        connectedSources: [
-          ...(hrProfile?.total_solved > 0
-            ? [
-                {
-                  name: "HackerRank",
-                  icon: "🏆",
-                  evidence: `${hrProfile.total_solved} Challenges Solved`,
-                  color: "#16a34a",
-                  bg: "#f0fdf4",
-                  border: "#bbf7d0",
-                },
-              ]
-            : []),
-          {
-            name: "Resume Skills",
-            icon: "📄",
-            evidence: "SQL, Schema Optimization & Python",
-            color: "#0284c7",
-            bg: "#f0f9ff",
-            border: "#bae6fd",
-          },
-        ],
-      },
-      {
-        title: "AI & Intelligent Systems Engineer (Agentic & RAG)",
-        match_score: 0.86,
-        rationale:
-          "Supported by Python proficiency, LangGraph multi-agent orchestration, vector embeddings, and LLM prompt engineering. Demonstrates architecture readiness for intelligent automated workflows.",
-        source: "AI Engineering Evidence",
-        connectedSources: [
-          ...(ghRepos.length > 0
-            ? [
-                {
-                  name: "GitHub",
-                  icon: "🐙",
-                  evidence: "Agentic AI & RAG Orchestration",
-                  color: "#0f172a",
-                  bg: "#f8fafc",
-                  border: "#e2e8f0",
-                },
-              ]
-            : []),
-          {
-            name: "Resume Skills",
-            icon: "📄",
-            evidence: "Python, Vector Embeddings & Agent Workflows",
-            color: "#7c3aed",
-            bg: "#f5f3ff",
-            border: "#ddd6fe",
-          },
-        ],
-      },
-      {
-        title: "Cloud Infrastructure & DevOps Engineer (SRE)",
-        match_score: 0.84,
-        rationale:
-          "Supported by continuous technical learning, system architecture standards, containerization (Docker), and cloud resilience principles.",
-        source: "Infrastructure & Cloud Evidence",
-        connectedSources: [
-          ...(certsList.length > 0
-            ? [
-                {
-                  name: "Certifications",
-                  icon: "📜",
-                  evidence: certsList[0]?.name || "Verified Cloud Credentials",
-                  color: "#7c3aed",
-                  bg: "#f5f3ff",
-                  border: "#ddd6fe",
-                },
-              ]
-            : []),
-          ...(ghRepos.length > 0
-            ? [
-                {
-                  name: "GitHub",
-                  icon: "🐙",
-                  evidence: "CI/CD & Containerized Environments",
-                  color: "#0f172a",
-                  bg: "#f8fafc",
-                  border: "#e2e8f0",
-                },
-              ]
-            : []),
-        ],
-      },
-      {
-        title: "Frontend & UI/UX Product Architect",
-        match_score: 0.82,
-        rationale:
-          "Translates computational discipline and product vision into fluid, accessible, and reactive user interfaces with modern component architecture and performant bundle lifecycles.",
-        source: "UI Architecture Evidence",
-        connectedSources: [
-          ...(ghRepos.length > 0
-            ? [
-                {
-                  name: "GitHub",
-                  icon: "🐙",
-                  evidence: "Modern React & Responsive UI Systems",
-                  color: "#0f172a",
-                  bg: "#f8fafc",
-                  border: "#e2e8f0",
-                },
-              ]
-            : []),
-          {
-            name: "Resume",
-            icon: "📄",
-            evidence: "Frontend Engineering & Component Design",
-            color: "#0284c7",
-            bg: "#f0f9ff",
-            border: "#bae6fd",
-          },
-        ],
-      },
-      {
-        title: "API Architecture & Security Engineer",
-        match_score: 0.80,
-        rationale:
-          "Demonstrates disciplined API contract design, JWT authentication flows, rate limiting, and defensive system boundary protection for production endpoints.",
-        source: "Security & API Contracts",
-        connectedSources: [
-          ...(ghRepos.length > 0
-            ? [
-                {
-                  name: "GitHub",
-                  icon: "🐙",
-                  evidence: "JWT Authentication & API Gateways",
-                  color: "#0f172a",
-                  bg: "#f8fafc",
-                  border: "#e2e8f0",
-                },
-              ]
-            : []),
-          {
-            name: "Resume",
-            icon: "📄",
-            evidence: "Secure Systems & Backend Services",
-            color: "#0284c7",
-            bg: "#f0f9ff",
-            border: "#bae6fd",
-          },
-        ],
-      },
-    ];
-
-    // If backend returns recommendations, enrich them and then append any remaining viable directions
-    let finalOptions = [];
-    if (rawOptionsList.length > 0) {
-      const enrichedRaw = rawOptionsList.map(enrichOption);
-      finalOptions = [...enrichedRaw];
-
-      // Normalized helper to avoid duplicate titles
-      const normalize = (t) => (t || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-      const existingNormalized = new Set(finalOptions.map((o) => normalize(o.title)));
-
-      for (const syn of allSynthesizedDirections) {
-        const normSyn = normalize(syn.title);
-        // Only append if not already represented in backend recommendations
-        const isAlreadyPresent = Array.from(existingNormalized).some(
-          (ex) => ex === normSyn || (ex.length > 6 && normSyn.includes(ex)) || (normSyn.length > 6 && ex.includes(normSyn))
-        );
-        if (!isAlreadyPresent) {
-          finalOptions.push(syn);
-          existingNormalized.add(normSyn);
-        }
-      }
-    } else {
-      finalOptions = allSynthesizedDirections;
-    }
-
-    if (typeof window !== "undefined") {
-      const titles = finalOptions.map((s) => s.title);
-      sessionStorage.setItem(
-        "careerverse_discovered_roles",
-        JSON.stringify(titles)
-      );
-    }
-
-    return finalOptions;
-  }, [rawOptionsList, lcSolved, ghRepos, certsList, skillsList, projectsList, hrProfile, storedRole]);
-
-  if (loading) return <LoadingState label="Exploring possible directions…" />;
-
-  if (error && optionsList.length === 0) {
-    return <ErrorState message={error} onRetry={load} />;
+  if (loading && !discovery) {
+    return <LoadingState label="Discovering career paths from your profile evidence…" />;
+  }
+  if (error && !discovery) {
+    return <ErrorState message={error} onRetry={() => loadDiscovery({ refresh: false })} />;
   }
 
   return (
-    <div>
-      {/* ─── CHAPTER INTRO ───────────────────────────────────────────────── */}
-      <header className="cv-chapter-intro">
-        <span className="cv-chapter-number">03 / 08</span>
+    <div
+      data-testid="career-discovery-page"
+      style={{
+        width: "100%",
+        maxWidth: "1400px",
+        margin: "0 auto",
+        padding: "28px 32px 64px",
+        boxSizing: "border-box",
+        display: "flex",
+        flexDirection: "column",
+        gap: "24px",
+        color: T.text,
+      }}
+    >
+      {/* ── HEADER ─────────────────────────────────────────────────────────── */}
+      <header
+        style={{
+          display: "flex",
+          alignItems: "flex-start",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: "16px",
+        }}
+      >
         <div>
-          <div className="cv-chapter-kicker">03 &nbsp; / &nbsp; Your Options</div>
-          <h1 className="cv-chapter-title">
-            Your experience does not
-            <br />
-            point to <span className="serif">one future.</span>
-          </h1>
-          <p className="cv-chapter-deck">
-            Explore possible career directions grounded directly in your
-            connected resources—LeetCode practice, GitHub codebases, verified
-            skills, and certifications.
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Compass size={22} color={T.accent} />
+            <h1 style={{ margin: 0, fontSize: "1.85rem", fontWeight: 800, letterSpacing: "-0.02em" }}>
+              Career <span style={{ color: T.accent }}>Discovery</span>
+            </h1>
+          </div>
+          <p style={{ margin: "6px 0 0", fontSize: "0.94rem", color: T.textMuted, maxWidth: 720, lineHeight: 1.5 }}>
+            Explore career paths ranked from your verified skills, projects, repositories, coding profiles, certifications, and interviews.
           </p>
-          {error && (
-            <p
-              style={{
-                color: "var(--cv-danger)",
-                marginTop: 16,
-                fontSize: "var(--cv-text-body-sm)",
-              }}
-            >
-              {error}
-            </p>
-          )}
         </div>
-        <p className="cv-intro-aside">
-          Career directions should emerge from your evidence and your interests.
-          Every option below is substantiated by your connected platforms.
-        </p>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <Link
+            to={`/skill-gap?role=${encodeURIComponent(activeRole)}`}
+            style={{
+              padding: "9px 14px",
+              borderRadius: "10px",
+              border: `1px solid ${T.borderStrong}`,
+              color: T.textSoft,
+              fontSize: "0.84rem",
+              fontWeight: 700,
+              textDecoration: "none",
+            }}
+          >
+            Skill Gap Overview
+          </Link>
+          <button
+            type="button"
+            data-testid="discovery-refresh-btn"
+            onClick={() => loadDiscovery({ refresh: true })}
+            disabled={refreshing}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 7,
+              padding: "9px 18px",
+              borderRadius: "10px",
+              border: "none",
+              background: T.gradientBtn,
+              color: "#ffffff",
+              fontSize: "0.86rem",
+              fontWeight: 700,
+              cursor: refreshing ? "wait" : "pointer",
+            }}
+          >
+            <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} />
+            {refreshing ? "Refreshing…" : "Refresh Matches"}
+          </button>
+        </div>
       </header>
 
-      {/* ─── CONNECTED RESOURCES GROUNDING SUMMARY BAR ───────────────────── */}
-      <section className="cv-editorial-section" style={{ paddingBottom: 0 }}>
-        <div
-          style={{
-            background: "#ffffff",
-            border: "1px solid #e2e8f0",
-            borderRadius: "14px",
-            padding: "1rem 1.25rem",
-            marginBottom: "1.5rem",
-            boxShadow: "0 2px 8px rgba(0,0,0,0.02)",
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              flexWrap: "wrap",
-              gap: "10px",
-              marginBottom: "10px",
-            }}
-          >
+      {/* ── CONNECTED EVIDENCE STRIP ───────────────────────────────────────── */}
+      <section
+        data-testid="discovery-evidence-strip"
+        style={{
+          padding: "16px 20px",
+          borderRadius: "14px",
+          border: `1px solid ${T.border}`,
+          background: T.surface,
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
+          gap: "12px",
+        }}
+      >
+        {[
+          { label: "GitHub Repos", value: ghCount, icon: GitBranch, color: T.accent },
+          { label: "LeetCode Solved", value: lcSolved, icon: Code2, color: "#f59e0b" },
+          { label: "HackerRank", value: hrSolved, icon: Target, color: "#10b981" },
+          { label: "Projects", value: projectsCount, icon: FileText, color: "#38bdf8" },
+          { label: "Certifications", value: certsCount, icon: Award, color: "#a855f7" },
+        ].map((item) => {
+          const Icon = item.icon;
+          return (
             <div
+              key={item.label}
               style={{
-                fontSize: "0.82rem",
-                fontWeight: 800,
-                color: "#0f172a",
-                display: "flex",
-                alignItems: "center",
-                gap: "8px",
-                textTransform: "uppercase",
-                letterSpacing: "0.04em",
-              }}
-            >
-              <Zap size={15} color="#6366f1" />
-              Connected Resources Powering Your Options:
-            </div>
-            <Link
-              to="/resume"
-              style={{
-                fontSize: "0.78rem",
-                fontWeight: 700,
-                color: "#4f46e5",
-                textDecoration: "none",
-              }}
-            >
-              Manage Sources →
-            </Link>
-          </div>
-
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "10px",
-              flexWrap: "wrap",
-            }}
-          >
-            {/* LeetCode Badge */}
-            <div
-              style={{
-                background: lcSolved > 0 ? "#fff7ed" : "#f8fafc",
-                border: `1px solid ${lcSolved > 0 ? "#fed7aa" : "#e2e8f0"}`,
+                padding: "10px 14px",
                 borderRadius: "10px",
-                padding: "6px 12px",
+                background: T.surfaceSubtle,
+                border: `1px solid ${T.border}`,
                 display: "flex",
                 alignItems: "center",
-                gap: "8px",
+                gap: 10,
               }}
             >
-              <span style={{ fontSize: "1rem" }}>⚡</span>
+              <Icon size={17} color={item.color} />
               <div>
-                <div style={{ fontSize: "0.72rem", color: "#9a3412", fontWeight: 800 }}>
-                  LeetCode
-                </div>
-                <div style={{ fontSize: "0.82rem", fontWeight: 700, color: "#c2410c" }}>
-                  {lcSolved > 0 ? `${lcSolved} Solved` : "Connected"}
-                </div>
+                <div style={{ fontSize: "1.1rem", fontWeight: 900, lineHeight: 1 }}>{item.value}</div>
+                <div style={{ fontSize: "0.76rem", color: T.textMuted, marginTop: 3 }}>{item.label}</div>
               </div>
             </div>
-
-            {/* GitHub Badge */}
-            <div
-              style={{
-                background: ghRepos.length > 0 ? "#f8fafc" : "#f8fafc",
-                border: `1px solid ${ghRepos.length > 0 ? "#cbd5e1" : "#e2e8f0"}`,
-                borderRadius: "10px",
-                padding: "6px 12px",
-                display: "flex",
-                alignItems: "center",
-                gap: "8px",
-              }}
-            >
-              <span style={{ fontSize: "1rem" }}>🐙</span>
-              <div>
-                <div style={{ fontSize: "0.72rem", color: "#334155", fontWeight: 800 }}>
-                  GitHub
-                </div>
-                <div style={{ fontSize: "0.82rem", fontWeight: 700, color: "#0f172a" }}>
-                  {ghRepos.length > 0
-                    ? `${ghRepos.length} Repositories`
-                    : "CareerVerseAI"}
-                </div>
-              </div>
-            </div>
-
-            {/* HackerRank Badge */}
-            <div
-              style={{
-                background: "#f0fdf4",
-                border: "1px solid #bbf7d0",
-                borderRadius: "10px",
-                padding: "6px 12px",
-                display: "flex",
-                alignItems: "center",
-                gap: "8px",
-              }}
-            >
-              <span style={{ fontSize: "1rem" }}>🏆</span>
-              <div>
-                <div style={{ fontSize: "0.72rem", color: "#166534", fontWeight: 800 }}>
-                  HackerRank
-                </div>
-                <div style={{ fontSize: "0.82rem", fontWeight: 700, color: "#15803d" }}>
-                  {hrProfile?.total_solved
-                    ? `${hrProfile.total_solved} Solved`
-                    : "Problem Solving (Python/SQL)"}
-                </div>
-              </div>
-            </div>
-
-            {/* Resume / Skills Badge */}
-            <div
-              style={{
-                background: "#f0f9ff",
-                border: "1px solid #bae6fd",
-                borderRadius: "10px",
-                padding: "6px 12px",
-                display: "flex",
-                alignItems: "center",
-                gap: "8px",
-              }}
-            >
-              <span style={{ fontSize: "1rem" }}>📄</span>
-              <div>
-                <div style={{ fontSize: "0.72rem", color: "#0369a1", fontWeight: 800 }}>
-                  Resume & Experience
-                </div>
-                <div style={{ fontSize: "0.82rem", fontWeight: 700, color: "#0284c7" }}>
-                  {skillsList.length > 0
-                    ? `${skillsList.length} Verified Skills`
-                    : "Verified Project Profile"}
-                </div>
-              </div>
-            </div>
-
-            {/* Certifications Badge */}
-            {certsList.length > 0 && (
-              <div
-                style={{
-                  background: "#f5f3ff",
-                  border: "1px solid #ddd6fe",
-                  borderRadius: "10px",
-                  padding: "6px 12px",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "8px",
-                }}
-              >
-                <span style={{ fontSize: "1rem" }}>📜</span>
-                <div>
-                  <div style={{ fontSize: "0.72rem", color: "#5b21b6", fontWeight: 800 }}>
-                    Certifications
-                  </div>
-                  <div style={{ fontSize: "0.82rem", fontWeight: 700, color: "#7c3aed" }}>
-                    {certsList.length} Credentials
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
+          );
+        })}
       </section>
 
-      {/* ─── POSSIBLE DIRECTIONS ─────────────────────────────────────────── */}
-      <section className="cv-editorial-section">
-        <div className="cv-section-index">POSSIBLE DIRECTIONS</div>
-        <div className="cv-section-content">
-          <h2>One story can open more than one door.</h2>
-          <p style={{ color: "#64748b", fontSize: "0.92rem", marginBottom: "12px", lineHeight: 1.5 }}>
-            Showing <strong>{optionsList.length} possible career directions</strong> substantiated by your connected LeetCode, GitHub repositories, verified skills, and certifications.
-          </p>
-          {optionsList.length > 0 && (
-            <div
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "6px",
-                background: "rgba(22, 163, 74, 0.08)",
-                border: "1px solid rgba(22, 163, 74, 0.3)",
-                color: "var(--cv-accent, #16a34a)",
-                padding: "4px 12px",
-                borderRadius: "16px",
-                fontSize: "0.78rem",
-                fontWeight: 600,
-                marginBottom: "16px",
-              }}
-            >
-              ✓ Grounded in your connected LeetCode profile, GitHub repos & verified skills
-            </div>
+      {/* ── SEARCH & FILTERS ───────────────────────────────────────────────── */}
+      <div
+        style={{
+          padding: "14px 18px",
+          borderRadius: "14px",
+          border: `1px solid ${T.border}`,
+          background: T.surface,
+          display: "flex",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: "12px",
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            padding: "8px 12px",
+            borderRadius: "10px",
+            border: `1px solid ${T.borderStrong}`,
+            background: T.surfaceSubtle,
+            flex: "1 1 240px",
+          }}
+        >
+          <Search size={15} color={T.textMuted} />
+          <input
+            type="text"
+            data-testid="discovery-search-input"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search career roles, domains, or skills…"
+            style={{ border: "none", outline: "none", background: "transparent", color: T.text, fontSize: "0.86rem", width: "100%" }}
+          />
+          {searchQuery && (
+            <button type="button" onClick={() => setSearchQuery("")} style={{ border: "none", background: "transparent", color: T.textMuted, cursor: "pointer" }}>
+              <X size={14} />
+            </button>
           )}
+        </div>
 
-          {optionsList.length === 0 ? (
-            <>
-              <p>
-                No career directions have been returned yet. Connect LeetCode,
-                GitHub, or upload a resume to ground your career options in
-                verified evidence.
-              </p>
-              <div className="cv-note-block">
-                <Activity size={16} />
-                <div>
-                  <strong>Not enough signal yet.</strong>
-                  Upload a resume or connect GitHub/LeetCode to populate your
-                  skill and project evidence, then return here.
-                </div>
-              </div>
-              <div className="cv-action-row">
-                <Link to="/profile" className="cv-text-link">
-                  Build your profile first <ArrowRight size={14} />
-                </Link>
-                <Link to="/resume" className="cv-text-link">
-                  Upload resume <ArrowRight size={14} />
-                </Link>
-              </div>
-            </>
+        <select
+          data-testid="discovery-domain-filter"
+          value={domainFilter}
+          onChange={(e) => setDomainFilter(e.target.value)}
+          style={{ padding: "9px 12px", borderRadius: "10px", border: `1px solid ${T.borderStrong}`, background: T.surfaceSubtle, color: T.text, fontSize: "0.84rem", fontWeight: 600 }}
+        >
+          {domains.map((d) => (
+            <option key={d} value={d}>{d === "ALL" ? "All Career Domains" : d}</option>
+          ))}
+        </select>
+
+        <select
+          data-testid="discovery-match-filter"
+          value={matchFilter}
+          onChange={(e) => setMatchFilter(e.target.value)}
+          style={{ padding: "9px 12px", borderRadius: "10px", border: `1px solid ${T.borderStrong}`, background: T.surfaceSubtle, color: T.text, fontSize: "0.84rem", fontWeight: 600 }}
+        >
+          <option value="ALL">All Match Levels</option>
+          <option value="Strong Match">Strong Match</option>
+          <option value="Potential Match">Potential Match</option>
+          <option value="Explore Further">Explore Further</option>
+        </select>
+      </div>
+
+      {/* ── MAIN 2-COLUMN DISCOVERY WORKSPACE ──────────────────────────────── */}
+      <div
+        className="cv-discovery-split-grid"
+        style={{
+          display: "grid",
+          gridTemplateColumns: "minmax(320px, 1fr) minmax(340px, 440px)",
+          gap: "24px",
+          alignItems: "start",
+        }}
+      >
+        {/* Left: Career Role List */}
+        <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+          {filteredRoles.length === 0 ? (
+            <div style={{ padding: "28px", borderRadius: "14px", border: `1px dashed ${T.borderStrong}`, textAlign: "center", color: T.textMuted }}>
+              No career roles matched your filters.
+            </div>
           ) : (
-            <div className="cv-evidence-lines">
-              {optionsList.map((opt, i) => {
-                const title =
-                  opt.title ||
-                  opt.career_direction ||
-                  opt.direction ||
-                  opt.career_option ||
-                  opt.role ||
-                  opt.name ||
-                  `Direction ${i + 1}`;
-                const match =
-                  opt.match_score ||
-                  opt.fit_score ||
-                  opt.relevance ||
-                  opt.confidence;
-                const reason =
-                  opt.rationale ||
-                  opt.recommendation_notes ||
-                  opt.reason ||
-                  opt.fit_reason ||
-                  opt.description ||
-                  "";
-                const isCardSelected = selected?.title === title;
+            filteredRoles.map((role) => {
+              const isSelected = activeDetail?.role_key === role.role_key;
+              const isTarget = activeRole.toLowerCase() === role.title.toLowerCase();
+              const matchLabel = role.match_category || role.suitability_level || "Potential Match";
+              const matchColor = getMatchCategoryColor(matchLabel);
 
-                return (
-                  <div
-                    className="cv-evidence-line"
-                    key={i}
-                    style={{
-                      cursor: "pointer",
-                      flexDirection: "column",
-                      alignItems: "flex-start",
-                      gap: "0.4rem",
-                      padding: "16px",
-                      borderRadius: "14px",
-                      background: isCardSelected ? "#f8fafc" : "#ffffff",
-                      border: isCardSelected
-                        ? "2px solid #6366f1"
-                        : "1px solid #e2e8f0",
-                      boxShadow: isCardSelected
-                        ? "0 4px 16px rgba(99,102,241,0.12)"
-                        : "0 1px 3px rgba(0,0,0,0.02)",
-                      transition: "all 0.15s ease",
-                      marginBottom: "12px",
-                    }}
-                    onClick={() => {
-                      sessionStorage.setItem("careerverse_target_role", title);
-                      setSelected(
-                        isCardSelected
-                          ? null
-                          : { title, reason, match, ...opt }
-                      );
-                    }}
-                  >
-                    {/* Top Row: Title + Fit Score */}
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        width: "100%",
-                        alignItems: "center",
-                      }}
-                    >
-                      <strong
-                        style={{
-                          fontSize: "1.08rem",
-                          fontWeight: 800,
-                          color: "#0f172a",
-                        }}
-                      >
-                        {title}
-                      </strong>
-                      {match && (
+              return (
+                <button
+                  key={role.role_key}
+                  type="button"
+                  data-testid={`discovery-role-card-${role.role_key}`}
+                  onClick={() => setSelectedRoleKey(role.role_key)}
+                  style={{
+                    width: "100%",
+                    padding: "20px",
+                    borderRadius: "14px",
+                    border: isSelected ? `1.5px solid ${T.accent}` : `1px solid ${T.border}`,
+                    background: isSelected ? T.accentBg : T.surface,
+                    color: T.text,
+                    textAlign: "left",
+                    cursor: "pointer",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "12px",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
+                    <div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <span style={{ fontSize: "1.08rem", fontWeight: 800 }}>{role.title}</span>
+                        {isTarget && (
+                          <span style={{ padding: "2px 8px", borderRadius: 999, background: T.accentBg, color: T.accent, fontSize: "0.72rem", fontWeight: 700 }}>
+                            Active Target
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: "0.8rem", color: T.textMuted, marginTop: 3 }}>{role.category}</div>
+                    </div>
+
+                    <div style={{ textAlign: "right", flexShrink: 0 }}>
+                      <div style={{ fontSize: "1.45rem", fontWeight: 900, lineHeight: 1, color: matchColor }}>
+                        {role.compatibility_pct}%
+                      </div>
+                      <div style={{ fontSize: "0.72rem", fontWeight: 700, color: matchColor, marginTop: 3 }}>
+                        {matchLabel}
+                      </div>
+                    </div>
+                  </div>
+
+                  <p style={{ margin: 0, fontSize: "0.85rem", color: T.textSoft, lineHeight: 1.5 }}>
+                    {role.compatibility_explanation}
+                  </p>
+
+                  {role.demonstrated_skills?.length > 0 && (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                      {role.demonstrated_skills.slice(0, 4).map((sk) => (
                         <span
+                          key={sk}
                           style={{
-                            background: "#dcfce7",
-                            color: "#15803d",
-                            border: "1px solid #86efac",
-                            padding: "3px 10px",
-                            borderRadius: "12px",
-                            fontSize: "0.78rem",
-                            fontWeight: 800,
+                            padding: "3px 9px",
+                            borderRadius: 6,
+                            background: "rgba(16, 185, 129, 0.12)",
+                            color: isDark ? "#6ee7b7" : "#047857",
+                            fontSize: "0.76rem",
+                            fontWeight: 600,
                           }}
                         >
-                          {typeof match === "number"
-                            ? `${Math.round(match * 100)}% fit`
-                            : match}
+                          {sk}
+                        </span>
+                      ))}
+                      {role.demonstrated_skills.length > 4 && (
+                        <span style={{ fontSize: "0.76rem", color: T.textMuted }}>
+                          +{role.demonstrated_skills.length - 4} more
                         </span>
                       )}
                     </div>
-
-                    {/* Connected Resources Grounding Badges — Explicitly showing source platforms */}
-                    {opt.connectedSources && opt.connectedSources.length > 0 && (
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: "6px",
-                          flexWrap: "wrap",
-                          marginTop: "2px",
-                        }}
-                      >
-                        <span
-                          style={{
-                            fontSize: "0.72rem",
-                            fontWeight: 700,
-                            color: "#64748b",
-                          }}
-                        >
-                          From Connected Sources:
-                        </span>
-                        {opt.connectedSources.map((cs, cIdx) => (
-                          <span
-                            key={cIdx}
-                            style={{
-                              fontSize: "0.72rem",
-                              fontWeight: 700,
-                              background: cs.bg,
-                              border: `1px solid ${cs.border}`,
-                              color: cs.color,
-                              padding: "2px 8px",
-                              borderRadius: "6px",
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: "4px",
-                            }}
-                          >
-                            <span>{cs.icon}</span>
-                            <span>{cs.name}:</span>
-                            <span style={{ fontWeight: 600 }}>
-                              {cs.evidence}
-                            </span>
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Rationale explanation */}
-                    {reason && (
-                      <p
-                        style={{
-                          color: "var(--cv-muted, #475569)",
-                          fontSize: "var(--cv-text-body-sm, 0.85rem)",
-                          lineHeight: 1.6,
-                          margin: "6px 0 4px",
-                        }}
-                      >
-                        {reason}
-                      </p>
-                    )}
-
-                    {/* Action Buttons — shown when card is selected */}
-                    {isCardSelected && (
-                      <div
-                        className="cv-action-row"
-                        style={{
-                          marginTop: 8,
-                          display: "flex",
-                          alignItems: "center",
-                          gap: "12px",
-                          flexWrap: "wrap",
-                        }}
-                      >
-                        <button
-                          className="cv-text-button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            sessionStorage.setItem(
-                              "careerverse_target_role",
-                              title
-                            );
-                            navigate(
-                              `/skill-gap?role=${encodeURIComponent(title)}`,
-                              { state: { targetRole: title } }
-                            );
-                          }}
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "4px",
-                            fontSize: "0.8rem",
-                            fontWeight: 700,
-                            color: "#4f46e5",
-                            background: "none",
-                            border: "none",
-                            cursor: "pointer",
-                          }}
-                        >
-                          See gap analysis <ArrowRight size={13} />
-                        </button>
-
-                        <button
-                          className="cv-text-button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            sessionStorage.setItem(
-                              "careerverse_target_role",
-                              title
-                            );
-                            navigate(
-                              `/career-roadmap?role=${encodeURIComponent(title)}`,
-                              { state: { targetRole: title } }
-                            );
-                          }}
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "4px",
-                            fontSize: "0.8rem",
-                            fontWeight: 700,
-                            color: "#4f46e5",
-                            background: "none",
-                            border: "none",
-                            cursor: "pointer",
-                          }}
-                        >
-                          Build a roadmap <ArrowRight size={13} />
-                        </button>
-
-                        <button
-                          className="cv-text-button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            sessionStorage.setItem(
-                              "careerverse_target_role",
-                              title
-                            );
-                            navigate(
-                              `/ai/interview?role=${encodeURIComponent(title)}`,
-                              { state: { targetRole: title } }
-                            );
-                          }}
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "4px",
-                            fontSize: "0.8rem",
-                            fontWeight: 700,
-                            color: "#16a34a",
-                            background: "none",
-                            border: "none",
-                            cursor: "pointer",
-                          }}
-                        >
-                          Practice Interview <ArrowRight size={13} />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                  )}
+                </button>
+              );
+            })
           )}
         </div>
-      </section>
 
-      {/* ─── CAREER COMPASS ──────────────────────────────────────────────── */}
-      <section className="cv-editorial-section">
-        <div className="cv-section-index">CAREER COMPASS</div>
-        <div className="cv-section-content">
-          <h2>Start with the kind of work you want to understand.</h2>
-          <p>
-            The Career Compass is a reflective assessment that can help surface
-            the kinds of work you want more of—when paired with real evidence
-            from your connected accounts.
-          </p>
-          <div className="cv-action-row">
-            <Link to="/career-quiz" className="cv-text-link">
-              Open Career Compass <ArrowRight size={14} />
-            </Link>
-            <Link to="/skill-gap" className="cv-text-link">
-              See how gaps are grounded <ArrowRight size={14} />
-            </Link>
-          </div>
-        </div>
-      </section>
+        {/* Right: Sticky Role Deep-Dive Panel */}
+        {activeDetail && (
+          <aside
+            data-testid="discovery-detail-panel"
+            style={{
+              position: "sticky",
+              top: "20px",
+              padding: "24px",
+              borderRadius: "16px",
+              border: `1px solid ${T.border}`,
+              background: T.surface,
+              display: "flex",
+              flexDirection: "column",
+              gap: "18px",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
+              <div>
+                <div style={{ fontSize: "0.76rem", fontWeight: 700, color: T.accent, textTransform: "uppercase" }}>
+                  {activeDetail.category}
+                </div>
+                <h2 style={{ margin: "4px 0 0", fontSize: "1.35rem", fontWeight: 800 }}>{activeDetail.title}</h2>
+              </div>
+              <span
+                style={{
+                  padding: "4px 10px",
+                  borderRadius: 999,
+                  background: `${getMatchCategoryColor(activeDetail.match_category || activeDetail.suitability_level)}20`,
+                  color: getMatchCategoryColor(activeDetail.match_category || activeDetail.suitability_level),
+                  fontSize: "0.78rem",
+                  fontWeight: 800,
+                }}
+              >
+                {activeDetail.compatibility_pct}% Match
+              </span>
+            </div>
 
-      {/* ─── DECORATIVE ──────────────────────────────────────────────────── */}
-      <div
-        className="cv-decorative-field"
-        role="img"
-        aria-label="Abstract intersecting lines suggesting multiple possible directions"
-      >
-        <span className="cv-field-caption">
-          Possibility, without a preset destination
-        </span>
+            <p style={{ margin: 0, fontSize: "0.88rem", color: T.textSoft, lineHeight: 1.55 }}>
+              {activeDetail.description}
+            </p>
+
+            {/* Demonstrated Skills */}
+            <div>
+              <div style={{ fontSize: "0.8rem", fontWeight: 800, color: "#10b981", marginBottom: 8 }}>
+                Verified Demonstrated Skills ({activeDetail.demonstrated_skills?.length || 0})
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {(activeDetail.demonstrated_skills || []).map((sk) => (
+                  <span key={sk} style={{ padding: "4px 9px", borderRadius: 7, background: "rgba(16,185,129,0.12)", color: isDark ? "#6ee7b7" : "#047857", fontSize: "0.78rem", fontWeight: 600 }}>
+                    {sk}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            {/* Missing / Unverified */}
+            {activeDetail.missing_skills?.length > 0 && (
+              <div>
+                <div style={{ fontSize: "0.8rem", fontWeight: 800, color: "#f87171", marginBottom: 8 }}>
+                  Key Skill Gaps ({activeDetail.missing_skills.length})
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {activeDetail.missing_skills.map((sk) => (
+                    <span key={sk} style={{ padding: "4px 9px", borderRadius: 7, background: "rgba(239,68,68,0.12)", color: isDark ? "#fca5a5" : "#b91c1c", fontSize: "0.78rem", fontWeight: 600 }}>
+                      {sk}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Supporting Evidence */}
+            {activeDetail.supporting_evidence?.length > 0 && (
+              <div style={{ padding: "14px", borderRadius: "12px", background: T.surfaceSubtle, border: `1px solid ${T.border}` }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.8rem", fontWeight: 800, marginBottom: 8 }}>
+                  <Sparkles size={14} color={T.accent} /> Supporting Evidence
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.82rem", color: T.textMuted }}>
+                  {activeDetail.supporting_evidence.map((ev, i) => (
+                    <div key={i}>• {ev}</div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Actions */}
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <button
+                type="button"
+                data-testid="discovery-explore-gaps-btn"
+                onClick={() => {
+                  persistTargetRole(activeDetail.title);
+                  setActiveRole(activeDetail.title);
+                  navigate(`/skill-gap/explorer?role=${encodeURIComponent(activeDetail.title)}`);
+                }}
+                style={{
+                  width: "100%",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 7,
+                  padding: "11px 16px",
+                  borderRadius: "10px",
+                  border: "none",
+                  background: T.gradientBtn,
+                  color: "#ffffff",
+                  fontSize: "0.86rem",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                <Layers size={15} /> Explore Skill Gaps <ArrowRight size={14} />
+              </button>
+
+              <div style={{ display: "flex", gap: 10 }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    persistTargetRole(activeDetail.title);
+                    setActiveRole(activeDetail.title);
+                  }}
+                  style={{
+                    flex: 1,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 6,
+                    padding: "9px 12px",
+                    borderRadius: "10px",
+                    border: `1px solid ${T.borderStrong}`,
+                    background: "transparent",
+                    color: T.textSoft,
+                    fontSize: "0.82rem",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  <CheckCircle2 size={14} color={activeRole.toLowerCase() === activeDetail.title.toLowerCase() ? "#10b981" : T.textMuted} />
+                  {activeRole.toLowerCase() === activeDetail.title.toLowerCase() ? "Target Selected" : "Set Target Role"}
+                </button>
+                <Link
+                  to={`/career-roadmap?role=${encodeURIComponent(activeDetail.title)}`}
+                  style={{
+                    flex: 1,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 6,
+                    padding: "9px 12px",
+                    borderRadius: "10px",
+                    border: `1px solid ${T.accent}`,
+                    color: T.accent,
+                    fontSize: "0.82rem",
+                    fontWeight: 700,
+                    textDecoration: "none",
+                  }}
+                >
+                  <Map size={14} /> Roadmap
+                </Link>
+              </div>
+            </div>
+          </aside>
+        )}
       </div>
 
-      <footer className="cv-chapter-footer">
-        <Link to="/resume">
-          <ArrowLeft size={12} /> Chapter 02 · Your Work
-        </Link>
-        <span>03 / 08</span>
-        <Link to="/skill-gap">
-          Chapter 04 · Your Gaps <ArrowRight size={12} />
-        </Link>
-      </footer>
+      <style>{`
+        @media (max-width: 960px) {
+          .cv-discovery-split-grid {
+            grid-template-columns: 1fr !important;
+          }
+        }
+      `}</style>
     </div>
   );
 }

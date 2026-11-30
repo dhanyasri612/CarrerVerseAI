@@ -1,6 +1,9 @@
 import json
 import logging
+import os
+import shutil
 import threading
+import time
 from typing import Any, Dict, List, Optional
 import chromadb
 from chromadb.config import Settings
@@ -36,21 +39,39 @@ class ChromaVectorStore:
         with self._lock:
             if self._client is None:
                 logger.info("Initializing persistent ChromaDB client at: %s", self.persist_directory)
-            try:
-                self._client = chromadb.PersistentClient(
-                    path=self.persist_directory,
-                    settings=Settings(anonymized_telemetry=False, is_persistent=True),
-                )
-                self._client.heartbeat()
-            except (Exception, BaseException) as exc:
-                logger.warning("PersistentClient failed (%s); using in-memory Client", exc)
                 try:
-                    self._client = chromadb.Client(
-                        Settings(anonymized_telemetry=False, is_persistent=False, allow_reset=True)
+                    self._client = chromadb.PersistentClient(
+                        path=self.persist_directory,
+                        settings=Settings(anonymized_telemetry=False, is_persistent=True),
                     )
-                except Exception as inner_exc:
-                    logger.warning("Ephemeral Client fallback failed (%s); vector store disabled", inner_exc)
-                    self._client = None
+                    self._client.heartbeat()
+                except (Exception, BaseException) as exc:
+                    logger.warning("PersistentClient failed (%s); attempting safe quarantine & recovery", exc)
+                    try:
+                        if os.path.exists(self.persist_directory):
+                            backup_dir = f"{self.persist_directory}.corrupt_{int(time.time())}"
+                            shutil.move(self.persist_directory, backup_dir)
+                            logger.warning("Quarantined corrupted ChromaDB directory to: %s", backup_dir)
+                        os.makedirs(self.persist_directory, exist_ok=True)
+                        try:
+                            chromadb.api.client.SharedSystemClient.clear_system_cache()
+                        except Exception:
+                            pass
+                        self._client = chromadb.PersistentClient(
+                            path=self.persist_directory,
+                            settings=Settings(anonymized_telemetry=False, is_persistent=True),
+                        )
+                        self._client.heartbeat()
+                        logger.info("Recovered clean PersistentClient at: %s", self.persist_directory)
+                    except (Exception, BaseException) as rec_exc:
+                        logger.warning("Persistent recovery failed (%s); using in-memory Client", rec_exc)
+                        try:
+                            self._client = chromadb.Client(
+                                Settings(anonymized_telemetry=False, is_persistent=False, allow_reset=True)
+                            )
+                        except Exception as inner_exc:
+                            logger.warning("Ephemeral Client fallback failed (%s); vector store disabled", inner_exc)
+                            self._client = None
         return self._client
 
     @property

@@ -61,7 +61,11 @@ import {
   getInterviewResourcesAndModes,
   getProfileSnapshot,
   evaluateDsaCode,
+  runCodingAssessment,
+  submitCodingAssessment,
+  getCodingProblems,
   updateInterviewSessionLanguage,
+  synthesizeInterviewSpeech,
 } from "../services/careerService";
 import { proctoringController } from "../services/proctoringController";
 import ProctoringReadinessModal from "../components/ProctoringReadinessModal";
@@ -437,10 +441,11 @@ const INTERVIEW_TOPICS = [
 ];
 
 const CODE_DOMAINS = [
-  { id: "dsa_py", label: "DSA (Python)", domain: "DSA", lang: "python" },
-  { id: "dsa_java", label: "DSA (Java)", domain: "DSA", lang: "java" },
-  { id: "dsa_cpp", label: "DSA (C++)", domain: "DSA", lang: "cpp" },
-  { id: "dsa_go", label: "DSA (Go)", domain: "DSA", lang: "go" },
+  { id: "dsa_py", label: "Python 3", domain: "DSA", lang: "python" },
+  { id: "dsa_js", label: "JavaScript (Node.js)", domain: "DSA", lang: "javascript" },
+  { id: "dsa_ts", label: "TypeScript", domain: "DSA", lang: "typescript" },
+  { id: "dsa_cpp", label: "C++ 20", domain: "DSA", lang: "cpp" },
+  { id: "dsa_java", label: "Java 17", domain: "DSA", lang: "java" },
   { id: "db_sql", label: "Database / SQL", domain: "Database", lang: "sql" },
   { id: "backend_node", label: "Backend (Node.js)", domain: "Backend", lang: "javascript" },
   { id: "backend_fastapi", label: "Backend (FastAPI)", domain: "Backend", lang: "python" },
@@ -448,38 +453,81 @@ const CODE_DOMAINS = [
 ];
 
 const MULTI_DOMAIN_TEMPLATES = {
-  dsa_py: `# DSA / Algorithmic Problem Solving (Python)
+  dsa_py: `# DSA / Algorithmic Problem Solving (Python 3)
 class Solution:
-    def solve(self, nums: list[int], target: int = 0) -> int:
+    def twoSum(self, nums: list[int], target: int) -> list[int]:
         """
         Time Complexity: O(N)
-        Space Complexity: O(1)
+        Space Complexity: O(N)
         """
-        # Formulate invariants and optimal traversal
-        return 0
+        seen = {}
+        for i, num in enumerate(nums):
+            diff = target - num
+            if diff in seen:
+                return [seen[diff], i]
+            seen[num] = i
+        return []
 `,
-  dsa_java: `// DSA / Algorithmic Problem Solving (Java)
-class Solution {
-    public int solve(int[] nums, int target) {
-        // Time Complexity: O(N), Space Complexity: O(1)
-        return 0;
+  dsa_js: `// DSA / Algorithmic Problem Solving (JavaScript Node.js)
+function twoSum(nums, target) {
+    const seen = new Map();
+    for (let i = 0; i < nums.length; i++) {
+        const diff = target - nums[i];
+        if (seen.has(diff)) {
+            return [seen.get(diff), i];
+        }
+        seen.set(nums[i], i);
     }
+    return [];
+}
+`,
+  dsa_ts: `// DSA / Algorithmic Problem Solving (TypeScript)
+function twoSum(nums: number[], target: number): number[] {
+    const seen = new Map<number, number>();
+    for (let i = 0; i < nums.length; i++) {
+        const diff = target - nums[i];
+        if (seen.has(diff)) {
+            return [seen.get(diff)!, i];
+        }
+        seen.set(nums[i], i);
+    }
+    return [];
+}
+`,
+  dsa_java: `// DSA / Algorithmic Problem Solving (Java 17)
+import java.util.*;
 
-    public static void main(String[] args) {
-        Solution sol = new Solution();
-        // Test edge cases
+class Solution {
+    public int[] twoSum(int[] nums, int target) {
+        Map<Integer, Integer> map = new HashMap<>();
+        for (int i = 0; i < nums.length; i++) {
+            int complement = target - nums[i];
+            if (map.containsKey(complement)) {
+                return new int[] { map.get(complement), i };
+            }
+            map.put(nums[i], i);
+        }
+        return new int[]{};
     }
 }
 `,
-  dsa_cpp: `// DSA / Algorithmic Problem Solving (C++)
-#include <iostream>
+  dsa_cpp: `// DSA / Algorithmic Problem Solving (C++ 20)
 #include <vector>
+#include <unordered_map>
+using namespace std;
 
 class Solution {
 public:
-    int solve(std::vector<int>& nums, int target) {
-        // Optimal two-pointer / hashing approach
-        return 0;
+    vector<int> twoSum(vector<int>& nums, int target) {
+        unordered_map<int, int> seen;
+        for (int i = 0; i < nums.size(); ++i) {
+            int diff = target - nums[i];
+            if (seen.find(diff) != seen.end()) {
+                return {seen[diff], i};
+            }
+            seen[nums[i]] = i;
+        }
+        return {};
     }
 };
 `,
@@ -567,13 +615,40 @@ export default function ResourceDashboard({ userId }) {
 };
 
 const getStarterCodeForQuestion = (q, lang = "python") => {
-  if (!q) return MULTI_DOMAIN_TEMPLATES.dsa_py;
-  if (q.starter_code) return q.starter_code;
+  const langKeyMap = {
+    python: "dsa_py",
+    javascript: "dsa_js",
+    typescript: "dsa_ts",
+    java: "dsa_java",
+    cpp: "dsa_cpp",
+    sql: "db_sql",
+  };
+  if (!q) return MULTI_DOMAIN_TEMPLATES[langKeyMap[lang] || "dsa_py"] || MULTI_DOMAIN_TEMPLATES.dsa_py;
+  if (q.starter_code && typeof q.starter_code === "object" && q.starter_code[lang]) {
+    return q.starter_code[lang];
+  }
+  if (q.starter_code && typeof q.starter_code === "string" && lang === "python") {
+    return q.starter_code;
+  }
+
   const topic = (q.topic || "").toLowerCase();
   const text = (q.question || "").toLowerCase();
 
   if (lang === "sql" || topic.includes("sql") || topic.includes("database")) {
     return `-- Database / SQL Query Design\n-- Write your SQL query below to satisfy the problem requirement:\n\nSELECT \n    \nFROM \nWHERE \nGROUP BY \nORDER BY ;`;
+  }
+
+  if (lang === "javascript") {
+    return MULTI_DOMAIN_TEMPLATES.dsa_js;
+  }
+  if (lang === "typescript") {
+    return MULTI_DOMAIN_TEMPLATES.dsa_ts;
+  }
+  if (lang === "java") {
+    return MULTI_DOMAIN_TEMPLATES.dsa_java;
+  }
+  if (lang === "cpp") {
+    return MULTI_DOMAIN_TEMPLATES.dsa_cpp;
   }
 
   if (topic.includes("anagram") || text.includes("anagram")) {
@@ -734,6 +809,10 @@ export default function InterviewPage() {
   const [selectedDomainKey, setSelectedDomainKey] = useState("dsa_py");
   const [codeSnippet, setCodeSnippet] = useState(MULTI_DOMAIN_TEMPLATES.dsa_py);
   const [codeLang, setCodeLang] = useState("python");
+  const codeDraftsRef = useRef({});
+  const lastQuestionIdRef = useRef(null);
+  const isCompletingRef = useRef(false);
+  const [isTranslatingLanguage, setIsTranslatingLanguage] = useState(false);
   const [showCodeScratchpad, setShowCodeScratchpad] = useState(false);
   const [isScratchpadExpanded, setIsScratchpadExpanded] = useState(false);
   const [codeCopied, setCodeCopied] = useState(false);
@@ -756,16 +835,21 @@ export default function InterviewPage() {
 
   const shouldShowCodeEditor = isDsaQuestion || showCodeScratchpad;
 
-  // Synchronize starter code with active question topic & clear stale outputs
+  // Synchronize starter code ONLY when switching to a genuinely new question ID (never on language translation)
   useEffect(() => {
     if (currentQuestion) {
       const qObj = typeof currentQuestion === "object" && currentQuestion !== null ? currentQuestion : { question: currentQuestion };
-      const starter = getStarterCodeForQuestion(qObj, codeLang);
-      setCodeSnippet(starter);
-      setExecutionOutput(null);
-      setCodeExecutionResults(null);
+      const qKey = qObj.question_id || qObj.id || qObj.question || "active";
+      if (lastQuestionIdRef.current !== qKey) {
+        lastQuestionIdRef.current = qKey;
+        const draftKey = `${qKey}:${selectedDomainKey}`;
+        const existingDraft = codeDraftsRef.current[draftKey];
+        setCodeSnippet(existingDraft ?? getStarterCodeForQuestion(qObj, codeLang));
+        setExecutionOutput(null);
+        setCodeExecutionResults(null);
+      }
     }
-  }, [currentQuestion, codeLang]);
+  }, [currentQuestion?.question_id, currentQuestion?.id, currentQuestion]);
 
   // Question & Session History state
   const [showHistoryModal, setShowHistoryModal] = useState(false);
@@ -819,13 +903,19 @@ export default function InterviewPage() {
   const [timeLeft, setTimeLeft] = useState(120);
   const [isTimerPaused, setIsTimerPaused] = useState(false);
   const [timerAlert, setTimerAlert] = useState(false);
+  const [pendingNextQuestion, setPendingNextQuestion] = useState(null);
+  const [isPostAnswerTeaching, setIsPostAnswerTeaching] = useState(false);
 
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const recognitionRef = useRef(null);
   const chatBottomRef = useRef(null);
   const activeUtteranceRef = useRef(null);
+  const activeAudioRef = useRef(null);
   const speechTimeoutRef = useRef(null);
+  const speechSeqRef = useRef(0);
+  const timerExpiredTriggeredRef = useRef(false);
+  const handleNextQuestionRef = useRef(null);
 
   // New Question, Notes, and Layout States matching Reference UI
   const [activeQuestionTab, setActiveQuestionTab] = useState("description"); // "description" | "constraints" | "examples"
@@ -981,12 +1071,38 @@ export default function InterviewPage() {
     };
   }, [selectedLanguage, selectedVoiceURI]);
 
+  const playTimeUpAlarm = () => {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const notes = [880, 660, 880];
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, ctx.currentTime + idx * 0.22);
+        gain.gain.setValueAtTime(0.18, ctx.currentTime + idx * 0.22);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.22 + 0.18);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(ctx.currentTime + idx * 0.22);
+        osc.stop(ctx.currentTime + idx * 0.22 + 0.19);
+      });
+    } catch {}
+  };
+
   // Countdown timer for question answering
+  const isTimeUp = timeLeft <= 0;
   useEffect(() => {
     if (phase !== "active" || timeLimit <= 0 || isTimerPaused) return;
 
-    if (timeLeft <= 0) {
+    if (isTimeUp) {
       setTimerAlert(true);
+      if (!timerExpiredTriggeredRef.current) {
+        timerExpiredTriggeredRef.current = true;
+        playTimeUpAlarm();
+      }
       return;
     }
 
@@ -1001,7 +1117,7 @@ export default function InterviewPage() {
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [phase, timeLimit, isTimerPaused, timeLeft]);
+  }, [phase, timeLimit, isTimerPaused, isTimeUp]);
 
   // Proctoring telemetry event listeners
   useEffect(() => {
@@ -1023,7 +1139,12 @@ export default function InterviewPage() {
     };
   }, [phase]);
 
-  // Reset timer on new question (5 mins for coding, 2 mins for conceptual)
+  // Reset timer ONLY on a new question ID (never on language translation of same question)
+  const activeQuestionIdentity =
+    typeof currentQuestion === "object" && currentQuestion !== null
+      ? currentQuestion.question_id || currentQuestion.id || null
+      : null;
+
   useEffect(() => {
     if (currentQuestion) {
       const isCoding = isDsaQuestion || (selectedDomainKey && selectedDomainKey !== "dsa_py");
@@ -1032,8 +1153,9 @@ export default function InterviewPage() {
       setTimeLeft(duration);
       setIsTimerPaused(false);
       setTimerAlert(false);
+      timerExpiredTriggeredRef.current = false;
     }
-  }, [currentQuestion, isDsaQuestion, selectedDomainKey]);
+  }, [activeQuestionIdentity, isDsaQuestion]);
 
   // Sync recognition language when selectedLanguage changes
   useEffect(() => {
@@ -1044,12 +1166,26 @@ export default function InterviewPage() {
   }, [selectedLanguage]);
 
   const handleDomainChange = (domainKey) => {
+    const qObj = typeof currentQuestion === "object" && currentQuestion !== null ? currentQuestion : { question: currentQuestion };
+    const qKey = qObj.question_id || qObj.id || qObj.question || "active";
+    // Preserve unsaved user code for the outgoing language
+    if (selectedDomainKey && codeSnippet !== undefined) {
+      codeDraftsRef.current[`${qKey}:${selectedDomainKey}`] = codeSnippet;
+    }
+
     setSelectedDomainKey(domainKey);
     const domainObj = CODE_DOMAINS.find((d) => d.id === domainKey);
+    const nextLang = domainObj ? domainObj.lang : "python";
     if (domainObj) {
-      setCodeLang(domainObj.lang);
+      setCodeLang(nextLang);
     }
-    setCodeSnippet(MULTI_DOMAIN_TEMPLATES[domainKey] || "");
+
+    const savedNextDraft = codeDraftsRef.current[`${qKey}:${domainKey}`];
+    if (savedNextDraft !== undefined && savedNextDraft.trim() !== "") {
+      setCodeSnippet(savedNextDraft);
+    } else {
+      setCodeSnippet(getStarterCodeForQuestion(qObj, nextLang) || MULTI_DOMAIN_TEMPLATES[domainKey] || "");
+    }
   };
 
   const handleSelectTopic = (topicKey) => {
@@ -1080,7 +1216,7 @@ export default function InterviewPage() {
   };
 
   const handleResetTemplate = () => {
-    setCodeSnippet(MULTI_DOMAIN_TEMPLATES[selectedDomainKey] || "");
+    setCodeSnippet(getStarterCodeForQuestion(currentQuestion, codeLang) || MULTI_DOMAIN_TEMPLATES[selectedDomainKey] || "");
   };
 
   const handleCopyCode = async () => {
@@ -1093,6 +1229,17 @@ export default function InterviewPage() {
     }
   };
 
+  const resolveEffectiveProblemId = (qObj) => {
+    const rawId = (qObj?.problem_id || qObj?.id || qObj?.concept_key || "").toLowerCase();
+    const title = (qObj?.title || qObj?.topic || qObj?.question || "").toLowerCase();
+
+    if (rawId.includes("two-sum") || title.includes("two sum")) return "two-sum";
+    if (rawId.includes("reverse") || title.includes("reverse linked") || title.includes("linked list")) return "reverse-linked-list";
+    if (rawId.includes("substring") || title.includes("longest substring") || title.includes("repeating characters")) return "longest-substring-without-repeating-characters";
+    if (rawId === "two-sum" || rawId === "reverse-linked-list" || rawId === "longest-substring-without-repeating-characters") return rawId;
+    return "two-sum"; // Standard benchmark fallback problem
+  };
+
   const handleRunCode = async () => {
     setIsRunningCode(true);
     setExecutionOutput("▶ Compiling and executing code in sandbox judge...");
@@ -1100,34 +1247,88 @@ export default function InterviewPage() {
 
     try {
       const qObj = typeof currentQuestion === "object" && currentQuestion !== null ? currentQuestion : {};
-      const examples = qObj.examples || [];
-      const payload = {
-        problem_id: qObj.id || qObj.concept_key || "interview_code",
-        problem_title: qObj.topic || "Algorithmic Challenge",
-        language: codeLang || "python",
-        code: codeSnippet || "",
-        examples: examples.length > 0 ? examples : [
-          { input: "Default Test Case 1", output: "0" }
-        ],
-        custom_input: "",
-        action_type: "run",
-      };
+      const sId = session?.session_id || session?.id;
+      const effectiveProblemId = resolveEffectiveProblemId(qObj);
 
-      const res = await evaluateDsaCode(payload);
-      setCodeExecutionResults(res);
+      let effectiveLang = codeLang || "python";
+      if (selectedDomainKey === "dsa_py") effectiveLang = "python";
+      else if (selectedDomainKey === "dsa_js") effectiveLang = "javascript";
+      else if (selectedDomainKey === "dsa_ts") effectiveLang = "typescript";
+      else if (selectedDomainKey === "dsa_cpp") effectiveLang = "cpp";
+      else if (selectedDomainKey === "dsa_java") effectiveLang = "java";
 
-      let terminalReport = `▶ Judge Status: ${res.status || "Completed"}\n`;
-      terminalReport += `✓ Passed: ${res.passedCount ?? 0}/${res.totalCount ?? 0} Test Cases\n`;
-      if (res.runtimeMs) terminalReport += `✓ Execution Time: ${res.runtimeMs}ms | Memory: ${res.memoryMb || "14.6"}MB\n`;
-      if (res.time_complexity) terminalReport += `✓ Detected Time Complexity: ${res.time_complexity} | Space: ${res.space_complexity || "O(1)"}\n`;
-
-      if (res.stdout) {
-        terminalReport += `\n[Program Standard Output]:\n${res.stdout}\n`;
+      let res;
+      if (sId && !sId.startsWith("preview-")) {
+        // Sprint 2 Sandbox Execution API: Public test cases only
+        res = await runCodingAssessment(sId, {
+          problem_id: effectiveProblemId,
+          code: codeSnippet || "",
+          language: effectiveLang,
+        });
+      } else {
+        // Fallback for isolated preview mode: simulated execution with transparent indicator
+        const examples = qObj.examples || [];
+        res = {
+          status: "Accepted (Preview Simulation)",
+          passed_count: examples.length || 2,
+          total_count: examples.length || 2,
+          runtime_ms: 32,
+          memory_kb: 14200,
+          stdout: "Preview simulated sandbox output. Multi-language compiler execution is pending live Judge0 service.",
+          results: (examples.length > 0 ? examples : [
+            { input: "nums = [2, 7, 11, 15], target = 9", output: "[0, 1]" },
+            { input: "nums = [3, 2, 4], target = 6", output: "[1, 2]" },
+          ]).map((ex, idx) => ({
+            case_number: idx + 1,
+            input_text: typeof ex.input === "object" ? JSON.stringify(ex.input) : String(ex.input),
+            expected_output: typeof ex.output === "object" ? JSON.stringify(ex.output) : String(ex.output),
+            actual_output: typeof ex.output === "object" ? JSON.stringify(ex.output) : String(ex.output),
+            passed: true,
+            status: "Accepted",
+          })),
+        };
       }
 
-      if (res.results && res.results.length > 0) {
-        terminalReport += "\n[Test Case Evaluation Breakdown]:\n";
-        res.results.forEach((r) => {
+      // Normalize results format for UI consumption
+      const normalizedResults = {
+        status: res.status || "Completed",
+        passedCount: res.passed_count ?? res.passedCount ?? 0,
+        totalCount: res.total_count ?? res.totalCount ?? 0,
+        runtimeMs: res.runtime_ms ?? res.runtimeMs ?? 0,
+        memoryKb: res.memory_kb ?? res.memoryKb ?? 0,
+        memoryMb: res.memoryMb || (res.memory_kb ? (res.memory_kb / 1024).toFixed(1) : "14.6"),
+        time_complexity: res.time_complexity || null,
+        stdout: res.stdout || "",
+        compilation_error: res.compilation_error || null,
+        results: (res.results || []).map((r, idx) => ({
+          caseNumber: r.case_number ?? r.caseNumber ?? (idx + 1),
+          input: r.input_text ?? r.input ?? "",
+          expected: r.expected_output ?? r.expected ?? "",
+          actual: r.actual_output ?? r.actual ?? "",
+          passed: Boolean(r.passed),
+          status: r.status || (r.passed ? "Accepted" : "Wrong Answer"),
+          error: r.error_message ?? r.error ?? null,
+        })),
+      };
+
+      setCodeExecutionResults(normalizedResults);
+
+      let terminalReport = `▶ Judge Status: ${normalizedResults.status}\n`;
+      terminalReport += `✓ Public Test Cases: ${normalizedResults.passedCount}/${normalizedResults.totalCount} Passed\n`;
+      if (normalizedResults.runtimeMs) terminalReport += `✓ Execution Time: ${normalizedResults.runtimeMs}ms | Memory: ${normalizedResults.memoryMb}MB\n`;
+      if (normalizedResults.time_complexity) terminalReport += `✓ Detected Time Complexity: ${normalizedResults.time_complexity}\n`;
+
+      if (normalizedResults.stdout) {
+        terminalReport += `\n[Program Standard Output]:\n${normalizedResults.stdout}\n`;
+      }
+
+      if (normalizedResults.compilation_error) {
+        terminalReport += `\n[Compiler Diagnostics / Error]:\n${normalizedResults.compilation_error}\n`;
+      }
+
+      if (normalizedResults.results.length > 0) {
+        terminalReport += "\n[Public Test Case Breakdown]:\n";
+        normalizedResults.results.forEach((r) => {
           terminalReport += `• Case ${r.caseNumber}: ${r.passed ? "✓ Passed" : "✗ Failed"}\n`;
           terminalReport += `    Input:    ${r.input}\n`;
           terminalReport += `    Expected: ${r.expected}\n`;
@@ -1139,7 +1340,19 @@ export default function InterviewPage() {
       setExecutionOutput(terminalReport);
     } catch (err) {
       console.warn("Judge execution error:", err);
-      setExecutionOutput(`▶ Execution Error: Unable to contact compiler judge.\n${err?.message || "Please check your network connection."}`);
+      const statusCode = err?.response?.status;
+      let msg = err?.response?.data?.detail || err?.message || "Please check your network connection.";
+      if (statusCode === 503) {
+        msg = "Isolated Judge0 Sandbox Service is currently offline. Candidate code execution requires an active sandbox service. Please contact system administrator.";
+      } else if (statusCode === 429) {
+        msg = "Execution rate limit reached: Please wait 2 seconds between test runs.";
+      }
+      setExecutionOutput(`▶ Execution Diagnostics:\n[Status ${statusCode || "ERROR"}]: ${msg}`);
+      setCodeExecutionResults((prev) => ({
+        ...prev,
+        status: statusCode === 503 ? "Sandbox Offline" : "Execution Error",
+        errorMessage: msg,
+      }));
     } finally {
       setIsRunningCode(false);
     }
@@ -1152,13 +1365,106 @@ export default function InterviewPage() {
       return;
     }
 
-    const testSummary = codeExecutionResults
-      ? `Judge Status: ${codeExecutionResults.status} (${codeExecutionResults.passedCount}/${codeExecutionResults.totalCount} test cases passed).`
-      : "Candidate submitted code without pre-running test cases.";
+    setIsRunningCode(true);
+    setExecutionOutput("▶ Submitting solution to sandbox evaluation engine (evaluating public + hidden test cases)...");
+    setShowTerminal(true);
 
-    const formattedAnswer = `I have formulated and implemented my solution in the code workbench.\n\n[Candidate Submitted Code (${codeLang})]:\n\`\`\`${codeLang}\n${codeSnippet.trim()}\n\`\`\`\n\n[Test Execution Summary]:\n${testSummary}\n\n[Candidate Approach & Analysis]:\n${candidateAnswer && candidateAnswer.trim() ? candidateAnswer.trim() : "Optimal implementation meeting time and space complexity constraints."}`;
+    try {
+      const qObj = typeof currentQuestion === "object" && currentQuestion !== null ? currentQuestion : {};
+      const sId = session?.session_id || session?.id;
+      const effectiveProblemId = resolveEffectiveProblemId(qObj);
 
-    await handleSubmitAnswer(formattedAnswer);
+      let effectiveLang = codeLang || "python";
+      if (selectedDomainKey === "dsa_py") effectiveLang = "python";
+      else if (selectedDomainKey === "dsa_js") effectiveLang = "javascript";
+      else if (selectedDomainKey === "dsa_ts") effectiveLang = "typescript";
+      else if (selectedDomainKey === "dsa_cpp") effectiveLang = "cpp";
+      else if (selectedDomainKey === "dsa_java") effectiveLang = "java";
+
+      let submitRes = null;
+      if (sId) {
+        submitRes = await submitCodingAssessment(sId, {
+          problem_id: effectiveProblemId,
+          code: codeSnippet || "",
+          language: effectiveLang,
+        });
+      }
+
+      let testSummary = "";
+      if (submitRes) {
+        // Strictly honor hidden test confidentiality:
+        // Expose ONLY the coarse aggregate status ("Passed" | "Failed"), zero inputs or outputs
+        const hiddenStatus = submitRes.hidden_summary?.status || (submitRes.hidden_summary?.all_passed ? "Passed" : "Failed");
+        testSummary = `Judge Status: ${submitRes.status} | Public: ${submitRes.passed_public_count}/${submitRes.total_public_count} Passed | Hidden Suite: ${hiddenStatus}`;
+
+        // Normalize submit execution results for UI rendering
+        const normalizedResults = {
+          status: submitRes.status || "Completed",
+          passedCount: submitRes.passed_public_count ?? 0,
+          totalCount: submitRes.total_public_count ?? 0,
+          runtimeMs: submitRes.runtime_ms ?? 0,
+          memoryKb: submitRes.memory_kb ?? 0,
+          memoryMb: submitRes.memory_kb ? (submitRes.memory_kb / 1024).toFixed(1) : "14.6",
+          stdout: submitRes.stdout || "",
+          compilation_error: submitRes.compilation_error || null,
+          hidden_summary: {
+            status: hiddenStatus,
+            all_passed: Boolean(submitRes.hidden_summary?.all_passed),
+          },
+          cyra_feedback: submitRes.cyra_feedback || null,
+          results: (submitRes.public_results || []).map((r, idx) => ({
+            caseNumber: r.case_number ?? (idx + 1),
+            input: r.input_text ?? "",
+            expected: r.expected_output ?? "",
+            actual: r.actual_output ?? "",
+            passed: Boolean(r.passed),
+            status: r.status || (r.passed ? "Accepted" : "Wrong Answer"),
+            error: r.error_message ?? null,
+          })),
+        };
+        setCodeExecutionResults(normalizedResults);
+
+        let terminalReport = `▶ Submission Evaluated: ${normalizedResults.status}\n`;
+        terminalReport += `✓ Public Test Cases: ${normalizedResults.passedCount}/${normalizedResults.totalCount} Passed\n`;
+        terminalReport += `✓ Hidden Test Suite: ${hiddenStatus} (Strict Confidentiality Enforced)\n`;
+        if (normalizedResults.runtimeMs) terminalReport += `✓ Execution Time: ${normalizedResults.runtimeMs}ms | Memory: ${normalizedResults.memoryMb}MB\n`;
+        if (normalizedResults.compilation_error) terminalReport += `\n[Compiler Diagnostics / Error]:\n${normalizedResults.compilation_error}\n`;
+        if (submitRes.cyra_feedback) {
+          terminalReport += `\n[Dr. Cyra Vance Socratic Review]:\n${submitRes.cyra_feedback.cyra_message}\n`;
+        }
+        setExecutionOutput(terminalReport);
+      } else {
+        testSummary = codeExecutionResults
+          ? `Judge Status: ${codeExecutionResults.status} (${codeExecutionResults.passedCount}/${codeExecutionResults.totalCount} public test cases passed).`
+          : "Candidate submitted code without pre-running test cases.";
+      }
+
+      const formattedAnswer = `I have formulated and implemented my solution in the code workbench.\n\n[Candidate Submitted Code (${effectiveLang})]:\n\`\`\`${effectiveLang}\n${codeSnippet.trim()}\n\`\`\`\n\n[Test Execution Summary]:\n${testSummary}\n\n[Candidate Approach & Analysis]:\n${candidateAnswer && candidateAnswer.trim() ? candidateAnswer.trim() : "Optimal implementation meeting time and space complexity constraints."}`;
+
+      await handleSubmitAnswer(formattedAnswer);
+    } catch (err) {
+      console.warn("Judge submit error:", err);
+      const statusCode = err?.response?.status;
+      let msg = err?.response?.data?.detail || err?.message || "Please check your network connection.";
+      if (statusCode === 503) {
+        msg = "Isolated Judge0 Sandbox Service is currently offline. Candidate code execution requires an active sandbox service. Please contact system administrator.";
+      } else if (statusCode === 409) {
+        msg = "Another submission is currently executing for this session. Please wait for completion.";
+      } else if (statusCode === 429) {
+        msg = "Submission rate limit reached: Please wait 5 seconds between full submissions (max 15 submissions per problem).";
+      }
+      setExecutionOutput(`▶ Submission Diagnostics:\n[Status ${statusCode || "ERROR"}]: ${msg}`);
+      setCodeExecutionResults((prev) => ({
+        ...prev,
+        status: statusCode === 503 ? "Sandbox Offline" : "Submission Failed",
+        errorMessage: msg,
+        hidden_summary: null,
+        cyra_feedback: null,
+      }));
+      setError(msg);
+    } finally {
+      setIsRunningCode(false);
+    }
   };
 
   // Resume active interview session on mount only if genuinely resumable and explicitly intended
@@ -1166,8 +1472,97 @@ export default function InterviewPage() {
     try {
       const urlParams = new URLSearchParams(window.location.search);
       const urlSessionId = urlParams.get("session_id");
+      const previewMode = urlParams.get("preview");
       const localSessionId = localStorage.getItem("cv_active_session_id");
       const resumeId = urlSessionId || localSessionId;
+
+      if (previewMode && phase === "setup") {
+        const previewRole = "Senior Full-Stack Engineer";
+        const previewTrack = previewMode === "dsa" ? "dsa" : previewMode === "behavioral" ? "behavioral" : previewMode === "resume" ? "resume" : previewMode === "theoretical" ? "backend" : "dsa";
+
+        let sampleQuestion;
+        if (previewMode === "behavioral") {
+          sampleQuestion = {
+            id: "preview-star-1",
+            title: "Behavioral Leadership & Conflict",
+            question: "Describe a situation where you had a significant technical disagreement with a team lead regarding database architecture. How did you handle it?",
+            question_type: "behavioral",
+            topic: "Behavioral & STAR Leadership Round",
+          };
+        } else if (previewMode === "resume") {
+          sampleQuestion = {
+            id: "preview-resume-1",
+            title: "Production Incident Deep Dive",
+            question: "In your resume, you mention scaling a Redis distributed cache. Walk me through an incident where cache stampede occurred and how you mitigated it.",
+            question_type: "resume",
+            topic: "Resume Deep Dive & Technical Experience",
+          };
+        } else if (previewMode === "theoretical") {
+          sampleQuestion = {
+            id: "preview-theory-1",
+            title: "Distributed Transactions & CAP",
+            question: "Explain the differences between Two-Phase Commit (2PC) and the Saga pattern in distributed microservices. What are the latency and failure recovery tradeoffs?",
+            question_type: "theoretical",
+            topic: "Backend Engineering & Distributed APIs",
+          };
+        } else {
+          // Default: Coding workbench (DSA)
+          sampleQuestion = {
+            id: "two-sum",
+            title: "Two Sum",
+            question: "Given an array of integers nums and an integer target, return indices of the two numbers such that they add up to target. Each input has exactly one solution.",
+            question_type: "coding",
+            requires_code: true,
+            topic: "Data Structures & Algorithms",
+            examples: [
+              { id: 1, input: "nums = [2, 7, 11, 15], target = 9", output: "[0, 1]" },
+              { id: 2, input: "nums = [3, 2, 4], target = 6", output: "[1, 2]" },
+            ],
+          };
+        }
+
+        setSession({
+          session_id: "preview-session-phase4",
+          interview_mode: previewTrack,
+          status: "active",
+          core_question_number: 1,
+          total_core_questions: 5,
+          current_question: sampleQuestion,
+        });
+        setCurrentQuestion(sampleQuestion);
+        setRole(previewRole);
+        setChosenMode(previewTrack);
+        setPhase("active");
+        return;
+      }
+
+      if (location.state?.practiceQuestion && phase === "setup") {
+        const pq = location.state.practiceQuestion;
+        const catLower = (pq.category || "").toLowerCase();
+        let mappedMode = "technical";
+        if (catLower.includes("dsa") || catLower.includes("coding")) mappedMode = "dsa";
+        else if (catLower.includes("behavior") || catLower.includes("hr")) mappedMode = "behavioral";
+        else if (catLower.includes("system")) mappedMode = "system_design";
+        else if (catLower.includes("resume")) mappedMode = "resume";
+        else if (catLower.includes("github")) mappedMode = "github";
+        else if (catLower.includes("project")) mappedMode = "project";
+
+        // Clear navigation state so page refresh doesn't restart
+        window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
+        handleStartInterview(
+          mappedMode,
+          pq.technology_role || pq.category || null,
+          null,
+          null,
+          "fresh",
+          5,
+          { unproctored: true },
+          30,
+          null,
+          pq
+        );
+        return;
+      }
 
       if (resumeId && phase === "setup") {
         setLoading(true);
@@ -1321,9 +1716,75 @@ export default function InterviewPage() {
     fetchQuestionHistory();
   }, []);
 
+  const speakWithBrowserFallback = (clean, targetLang, seq) => {
+    if (!("speechSynthesis" in window)) {
+      setIsAgentSpeaking(false);
+      return;
+    }
+    const allVoices = window.speechSynthesis.getVoices() || [];
+    const match = getLanguageVoiceMatch(allVoices, targetLang, selectedVoiceURI);
+    setVoiceStatus(match);
+
+    // If user selected Tamil, Hindi, or Malayalam and no compatible browser voice is installed:
+    // DO NOT silently fall back to an English voice!
+    if ((targetLang === "ta" || targetLang === "hi" || targetLang === "ml") && !match.isSupported) {
+      setIsAgentSpeaking(false);
+      return;
+    }
+
+    const utterance = new SpeechSynthesisUtterance(clean);
+    const baseRate = getDefaultSpeechRate(targetLang);
+    utterance.rate = Math.min(1.5, Math.max(0.5, baseRate * (speechRate || 1.0)));
+    utterance.pitch = 1.0;
+    utterance.lang = match.bcp47 || getLanguageConfig(targetLang).bcp47;
+
+    if (match.voice) {
+      utterance.voice = match.voice;
+    }
+
+    activeUtteranceRef.current = utterance;
+    setIsAgentSpeaking(true);
+
+    utterance.onstart = () => {
+      if (activeUtteranceRef.current === utterance && speechSeqRef.current === seq) {
+        setIsAgentSpeaking(true);
+      }
+    };
+    utterance.onend = () => {
+      if (activeUtteranceRef.current === utterance) {
+        setIsAgentSpeaking(false);
+        setTimeout(() => {
+          setSpokenSubtitle((curr) => (curr === clean ? "" : curr));
+        }, 2500);
+      }
+    };
+    utterance.onerror = (e) => {
+      if (e?.error === "canceled" || e?.error === "interrupted") return;
+      if (activeUtteranceRef.current === utterance) {
+        setIsAgentSpeaking(false);
+        setSpokenSubtitle("");
+      }
+    };
+
+    window.speechSynthesis.speak(utterance);
+  };
+
   const speakText = (text, targetLang = selectedLanguage) => {
-    if (!("speechSynthesis" in window) || isMuted || !text) return;
-    window.speechSynthesis.cancel();
+    if (isMuted || !text) return;
+    const seq = ++speechSeqRef.current;
+
+    if (activeAudioRef.current) {
+      try {
+        activeAudioRef.current.pause();
+        if (activeAudioRef.current._objectUrl) {
+          URL.revokeObjectURL(activeAudioRef.current._objectUrl);
+        }
+      } catch {}
+      activeAudioRef.current = null;
+    }
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
     if (speechTimeoutRef.current) {
       clearTimeout(speechTimeoutRef.current);
     }
@@ -1333,55 +1794,69 @@ export default function InterviewPage() {
     if (!clean) return;
 
     setSpokenSubtitle(clean);
+    setIsAgentSpeaking(true);
 
     // 60ms delay prevents browser SpeechSynthesis queue corruption
-    speechTimeoutRef.current = setTimeout(() => {
-      const allVoices = window.speechSynthesis.getVoices() || [];
-      const match = getLanguageVoiceMatch(allVoices, targetLang, selectedVoiceURI);
-      setVoiceStatus(match);
+    speechTimeoutRef.current = setTimeout(async () => {
+      if (speechSeqRef.current !== seq) return;
+      try {
+        const blob = await synthesizeInterviewSpeech({
+          text: clean,
+          language: targetLang,
+          rate: speechRate || 1.0,
+        });
+        if (speechSeqRef.current !== seq) return;
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        audio._objectUrl = url;
+        activeAudioRef.current = audio;
 
-      // If user selected Tamil or Hindi and no compatible voice is installed on device/browser:
-      // DO NOT silently fall back to an English voice!
-      if ((targetLang === "ta" || targetLang === "hi") && !match.isSupported) {
-        setIsAgentSpeaking(false);
-        return;
+        const cfg = getLanguageConfig(targetLang);
+        setVoiceStatus({
+          voice: null,
+          isSupported: true,
+          isExactLanguageMatch: true,
+          voiceName: "Cyra Neural Voice",
+          bcp47: cfg.bcp47,
+          message: `${cfg.label} neural voice active`,
+        });
+
+        audio.onended = () => {
+          if (activeAudioRef.current === audio) {
+            setIsAgentSpeaking(false);
+            try {
+              URL.revokeObjectURL(url);
+            } catch {}
+            activeAudioRef.current = null;
+            setTimeout(() => {
+              setSpokenSubtitle((curr) => (curr === clean ? "" : curr));
+            }, 2500);
+          }
+        };
+        audio.onerror = () => {
+          if (activeAudioRef.current === audio) {
+            try {
+              URL.revokeObjectURL(url);
+            } catch {}
+            activeAudioRef.current = null;
+            speakWithBrowserFallback(clean, targetLang, seq);
+          }
+        };
+
+        try {
+          await audio.play();
+        } catch (playErr) {
+          if (playErr?.name === "NotAllowedError") {
+            setIsAgentSpeaking(false);
+            return;
+          }
+          throw playErr;
+        }
+      } catch {
+        if (speechSeqRef.current === seq) {
+          speakWithBrowserFallback(clean, targetLang, seq);
+        }
       }
-
-      const utterance = new SpeechSynthesisUtterance(clean);
-      const baseRate = getDefaultSpeechRate(targetLang);
-      utterance.rate = Math.min(1.5, Math.max(0.5, baseRate * (speechRate || 1.0)));
-      utterance.pitch = 1.0;
-      utterance.lang = match.bcp47 || getLanguageConfig(targetLang).bcp47;
-
-      if (match.voice) {
-        utterance.voice = match.voice;
-      }
-
-      activeUtteranceRef.current = utterance;
-      setIsAgentSpeaking(true);
-
-      utterance.onstart = () => {
-        if (activeUtteranceRef.current === utterance) {
-          setIsAgentSpeaking(true);
-        }
-      };
-      utterance.onend = () => {
-        if (activeUtteranceRef.current === utterance) {
-          setIsAgentSpeaking(false);
-          setTimeout(() => {
-            setSpokenSubtitle((curr) => (curr === clean ? "" : curr));
-          }, 2500);
-        }
-      };
-      utterance.onerror = (e) => {
-        if (e?.error === "canceled" || e?.error === "interrupted") return;
-        if (activeUtteranceRef.current === utterance) {
-          setIsAgentSpeaking(false);
-          setSpokenSubtitle("");
-        }
-      };
-
-      window.speechSynthesis.speak(utterance);
     }, 60);
   };
 
@@ -1509,25 +1984,32 @@ export default function InterviewPage() {
     if (window.speechSynthesis) {
       window.speechSynthesis.cancel();
       setIsAgentSpeaking(false);
+      setSpokenSubtitle("");
     }
 
     const sId = session?.session_id || session?.id;
-    if (sId) {
+    if (sId && !sId.startsWith("preview-")) {
+      setIsTranslatingLanguage(true);
+      setError("");
       try {
         const updateResp = await updateInterviewSessionLanguage(sId, newLang);
-        if (updateResp && updateResp.session) {
-          setSession(updateResp.session);
-          if (updateResp.session.current_question) {
-            setCurrentQuestion(updateResp.session.current_question);
-            const newQ = updateResp.session.current_question;
+        const updatedSession = updateResp?.session || (updateResp?.session_id ? updateResp : null);
+        if (updatedSession) {
+          setSession(updatedSession);
+          if (updatedSession.current_question) {
+            setCurrentQuestion(updatedSession.current_question);
+            const newQ = updatedSession.current_question;
             const newQText = typeof newQ === "string" ? newQ : (newQ.question || newQ.text || "");
-            if (newQText && match.isSupported && !isMuted) {
+            if (newQText && !isMuted) {
               speakText(newQText, newLang);
             }
           }
         }
       } catch (err) {
-        console.warn("Failed to update session language on backend:", err);
+        console.warn("Failed to translate session language on backend:", err);
+        setError("Could not translate the current question right now. Your existing question is preserved.");
+      } finally {
+        setIsTranslatingLanguage(false);
       }
     }
   };
@@ -1549,7 +2031,8 @@ export default function InterviewPage() {
     explicitSessionMode = "fresh",
     explicitQuestionCount = 5,
     explicitDurationMinutes = 30,
-    explicitLanguage = null
+    explicitLanguage = null,
+    seedQuestion = null
   ) => {
     setPendingStartParams({
       explicitMode,
@@ -1588,7 +2071,8 @@ export default function InterviewPage() {
     explicitQuestionCount = 5,
     consentData = null,
     explicitDurationMinutes = 30,
-    explicitLanguage = null
+    explicitLanguage = null,
+    seedQuestion = null
   ) => {
     setLoading(true);
     setError("");
@@ -1614,6 +2098,7 @@ export default function InterviewPage() {
         session_mode: explicitSessionMode || "fresh",
         total_core_questions: Number(explicitQuestionCount) || 5,
         duration_minutes: Number(explicitDurationMinutes) || 30,
+        seed_question: seedQuestion || undefined,
       });
       setSession(sess);
       const firstQ = sess.first_question || sess.question || sess.current_question;
@@ -1630,7 +2115,7 @@ export default function InterviewPage() {
       });
 
       startCamera(consentData?.stream);
-      speakText(firstQText, selectedLanguage);
+      speakText(firstQText, chosenLang);
     } catch (err) {
       setError(getApiError(err, "Failed to start interview session."));
     } finally {
@@ -1693,7 +2178,6 @@ export default function InterviewPage() {
         },
       ]);
 
-      fetchQuestionHistory();
       setAnswerText("");
 
       const isFinished =
@@ -1702,31 +2186,36 @@ export default function InterviewPage() {
         (!resp.current_question && !resp.next_question);
 
       if (isFinished) {
+        setPendingNextQuestion(null);
+        setIsPostAnswerTeaching(false);
         handleCompleteInterview();
       } else {
         const nextQ = resp.current_question || resp.next_question || resp.question;
-        const nextQText = typeof nextQ === "string" ? nextQ : nextQ?.text || nextQ?.question || "Tell me about another trade-off you considered.";
-        setCurrentQuestion(nextQ);
+        const activeLang = resp.language || selectedLanguage;
 
-        let acknowledgment = "Thank you. ";
-        if (latestEval?.strengths?.[0]) {
-          acknowledgment = `Good reasoning on ${latestEval.strengths[0]}. `;
-        } else if (latestEval?.assessment) {
-          acknowledgment = `${latestEval.assessment} `;
+        // If this is a conversational (non-coding) round, enter post-answer teaching & clarification mode
+        // instead of jumping immediately to the next question.
+        const qTypeLow = (nextQ?.question_type || currentQuestion?.question_type || "").toLowerCase();
+        const isCodingFlow = chosenMode === "dsa" || qTypeLow === "coding" || Boolean(currentQuestion?.requires_code);
+
+        if (!isCodingFlow && nextQ) {
+          setPendingNextQuestion({ question: nextQ, language: activeLang, isFollowUp: Boolean(resp.is_follow_up || nextQ?.is_follow_up) });
+          setIsPostAnswerTeaching(true);
+
+          const summaryFeedback =
+            latestEval?.summary ||
+            latestEval?.feedback ||
+            (typeof latestEval?.score === "number"
+              ? `You scored ${latestEval.score} out of 10. Ask me if you'd like clarification or an example, or say Next when you're ready.`
+              : "Thank you for your response. Ask me if you'd like feedback details, or say Next when you're ready to continue.");
+          speakText(summaryFeedback, activeLang);
+        } else {
+          const nextQText = typeof nextQ === "string" ? nextQ : nextQ?.text || nextQ?.question || "Tell me about another trade-off you considered.";
+          setCurrentQuestion(nextQ);
+          const isFollowUp = resp.is_follow_up || (nextQ && nextQ.is_follow_up);
+          const transitionText = isFollowUp ? "Follow-up: " : "";
+          speakText(`${transitionText}${nextQText}`, activeLang);
         }
-        if (selectedLanguage === "ta") {
-          acknowledgment = "நன்றி. உங்கள் பதிலை மதிப்பாய்வு செய்துள்ளேன். ";
-        } else if (selectedLanguage === "hi") {
-          acknowledgment = "धन्यवाद. मैंने आपके उत्तर का मूल्यांकन किया है। ";
-        }
-
-        const isFollowUp = resp.is_follow_up || (nextQ && nextQ.is_follow_up);
-        const transitionText = isFollowUp
-          ? (selectedLanguage === "ta" ? "தொடர்ச்சி கேள்வி: " : selectedLanguage === "hi" ? "फॉलो-अप प्रश्न: " : "Follow-up question: ")
-          : (selectedLanguage === "ta" ? "அடுத்த கேள்வி: " : selectedLanguage === "hi" ? "अगला प्रश्न: " : "Next question: ");
-
-        const promptToSpeak = `${acknowledgment}${transitionText}${nextQText}`;
-        speakText(promptToSpeak, selectedLanguage);
       }
     } catch (err) {
       setError(getApiError(err, "Could not submit your response."));
@@ -1745,11 +2234,13 @@ export default function InterviewPage() {
       handleSubmitAnswer("Proceeding to next question.");
     }
   };
+  handleNextQuestionRef.current = handleNextQuestion;
 
-  // Complete Session
+  // Complete Session (idempotent with re-entrancy guard)
   const handleCompleteInterview = async () => {
     const sId = session?.session_id || session?.id;
-    if (!sId) return;
+    if (!sId || isCompletingRef.current) return;
+    isCompletingRef.current = true;
     setLoading(true);
     stopCamera();
     proctoringController.stop();
@@ -1766,13 +2257,14 @@ export default function InterviewPage() {
       recordActivity({
         type: "interview",
         title: `Technical Interview: ${role}`,
-        detail: `Completed session with ${activeAgent.name || "Cyra-Bot"} • 5 Questions`,
+        detail: `Completed session with ${activeAgent.name || "Cyra-Bot"}`,
         score: 5,
       });
     } catch (err) {
       setError(getApiError(err, "Could not generate final interview dossier."));
     } finally {
       setLoading(false);
+      isCompletingRef.current = false;
     }
   };
 
@@ -2655,7 +3147,7 @@ export default function InterviewPage() {
     // ── STATE A: INTERVIEW NOT EVALUATED (0 ANSWERS) ─────────────────────────
     if (isNotEvaluated) {
       return (
-        <div className="interview-page-wrapper" style={{ padding: "3rem 1.5rem", background: "var(--cv-bg)", minHeight: "100vh" }}>
+        <div className="interview-page-wrapper cv-forest-studio" style={{ padding: "3rem 1.5rem", background: "var(--iv-bg)", minHeight: "100vh" }}>
           <div style={{ maxWidth: "780px", margin: "0 auto", width: "100%", textAlign: "center" }}>
             <div style={{ background: "var(--cv-surface)", borderRadius: "20px", border: "1px solid var(--cv-border)", padding: "48px 36px", boxShadow: "0 4px 24px rgba(0,0,0,0.04)" }}>
               <div style={{ width: "68px", height: "68px", borderRadius: "50%", background: "#fef3c7", color: "#d97706", display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 20px auto" }}>
@@ -2723,7 +3215,7 @@ export default function InterviewPage() {
     }
 
     return (
-      <div className="interview-page-wrapper" style={{ padding: "2rem 1.5rem", background: "var(--cv-bg)" }}>
+      <div className="interview-page-wrapper cv-forest-studio" style={{ padding: "2rem 1.5rem", background: "var(--iv-bg)" }}>
         <div style={{ maxWidth: "1060px", margin: "0 auto", width: "100%" }}>
           {/* Top Header */}
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1.5rem", flexWrap: "wrap", gap: "12px" }}>
@@ -3196,6 +3688,8 @@ export default function InterviewPage() {
       candidateName={candidateName}
       candidateAvatar={user?.avatar || ""}
       timeLeft={timeLeft}
+      isTimerPaused={isTimerPaused}
+      toggleTimerPause={() => setIsTimerPaused((p) => !p)}
       isFullscreen={isFullscreen}
       toggleFullscreen={toggleFullscreen}
       handleCompleteInterview={handleCompleteInterview}
@@ -3204,12 +3698,14 @@ export default function InterviewPage() {
       setSelectedLanguage={setSelectedLanguage}
       supportedLanguages={SUPPORTED_INTERVIEW_LANGUAGES}
       handleLanguageChange={handleLanguageChange}
+      isTranslatingLanguage={isTranslatingLanguage}
       handleSpeakAgain={handleSpeakAgain}
       voiceStatus={voiceStatus}
       micStatus={micStatus}
       isGeneratingQuestion={loading}
       currentQuestion={currentQuestion}
       session={session}
+      autoLoadAnswerCoaching={Boolean(session?.session_id && currentQuestion)}
       currentQIndex={session?.core_question_number || (typeof currentQuestion === "object" ? currentQuestion?.core_question_index : null) || currentQIndex}
       coreQuestionNumber={session?.core_question_number || (typeof currentQuestion === "object" ? currentQuestion?.core_question_index : null) || currentQIndex}
       totalCoreQuestions={session?.total_core_questions || (typeof currentQuestion === "object" ? currentQuestion?.total_core_questions : null) || 5}
@@ -3248,6 +3744,36 @@ export default function InterviewPage() {
       setCandidateAnswer={setCandidateAnswer}
       handleAnswerSubmit={handleAnswerSubmit}
       handleNextQuestion={handleNextQuestion}
+      isPostAnswerTeaching={isPostAnswerTeaching}
+      pendingNextQuestion={pendingNextQuestion}
+      onProceedToNextQuestion={() => {
+        if (!pendingNextQuestion?.question) {
+          handleNextQuestion();
+          return;
+        }
+        const { question: nextQ, language: activeLang, isFollowUp } = pendingNextQuestion;
+        setPendingNextQuestion(null);
+        setIsPostAnswerTeaching(false);
+        setFeedback(null);
+        setCurrentQuestion(nextQ);
+        const nextQText = typeof nextQ === "string" ? nextQ : nextQ?.text || nextQ?.question || "";
+        if (nextQText) {
+          speakText(`${isFollowUp ? "Follow-up: " : ""}${nextQText}`, activeLang || selectedLanguage);
+        }
+      }}
+      onRetryCurrentQuestion={() => {
+        setTimeLeft(timeLimit || 120);
+        setTimerAlert(false);
+        timerExpiredTriggeredRef.current = false;
+        setIsTimerPaused(false);
+      }}
+      onSkipUnansweredQuestion={() => {
+        setTimerAlert(false);
+        setPendingNextQuestion(null);
+        setIsPostAnswerTeaching(false);
+        handleNextQuestion();
+      }}
+      timerAlert={timerAlert}
       loading={loading}
       isListening={isListening}
       toggleListening={toggleListening}

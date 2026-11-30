@@ -1,25 +1,48 @@
 import React, { useState } from "react";
-import { Link, useNavigate, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
-  Orbit, Mail, Lock, Eye, EyeOff,
-  ArrowRight, ShieldCheck, Sparkles, AlertCircle, CheckCircle2
+  AlertCircle,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Lock,
+  Mail,
+  X,
 } from "lucide-react";
 import { loginUser } from "../services/authService";
 import { useAuth } from "../context/AuthContext";
 import { getApiError } from "../services/api";
-import { useTheme } from "../context/ThemeContext";
+import { AuthRobotScene, CareerVerseLogoMark } from "../components/auth/AuthRobotScene";
+import "./AuthPages.css";
+
+const REMEMBERED_EMAIL_KEY = "cv_remembered_email";
 
 export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { login } = useAuth();
-  const { theme, setTheme, themes = [] } = useTheme?.() || { theme: "paper-iris", setTheme: () => {}, themes: [] };
 
-  const [form, setForm] = useState({
-    email: location.state?.registeredEmail || "",
-    password: "",
+  const [form, setForm] = useState(() => {
+    let savedEmail = "";
+    try {
+      savedEmail = localStorage.getItem(REMEMBERED_EMAIL_KEY) || "";
+    } catch {}
+    return {
+      email: location.state?.registeredEmail || savedEmail,
+      password: "",
+    };
+  });
+  const [rememberMe, setRememberMe] = useState(() => {
+    try {
+      return Boolean(localStorage.getItem(REMEMBERED_EMAIL_KEY));
+    } catch {
+      return false;
+    }
   });
   const [showPassword, setShowPassword] = useState(false);
+  const [forgotOpen, setForgotOpen] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -30,7 +53,9 @@ export default function LoginPage() {
 
   const handleSubmit = async (event) => {
     event.preventDefault();
+    if (loading) return;
     setError("");
+
     if (!form.email.trim()) {
       setError("Please provide your email address.");
       return;
@@ -41,10 +66,16 @@ export default function LoginPage() {
     }
 
     setLoading(true);
-
     try {
-      const response = await loginUser(form);
-      login(response, { email: form.email });
+      const response = await loginUser({ email: form.email.trim(), password: form.password });
+      try {
+        if (rememberMe) {
+          localStorage.setItem(REMEMBERED_EMAIL_KEY, form.email.trim());
+        } else {
+          localStorage.removeItem(REMEMBERED_EMAIL_KEY);
+        }
+      } catch {}
+      login(response, { email: form.email.trim() });
       navigate("/dashboard");
     } catch (err) {
       setError(getApiError(err, "Authentication failed. Please verify your email and password."));
@@ -54,154 +85,60 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="cv-auth-shell">
-      {/* Editorial Left Brand Sidebar */}
-      <aside className="cv-auth-sidebar">
-        <div className="cv-auth-brand-row">
-          <Link to="/" className="cv-auth-brand-logo">
-            <div className="cv-auth-brand-icon">
-              <Orbit size={20} />
-            </div>
-            <div>
-              <div className="cv-auth-brand-title">CareerVerse AI</div>
-              <div className="cv-auth-brand-tag">Intelligence Dossier</div>
-            </div>
-          </Link>
+    <div className="cv-auth2-root" data-testid="login-page">
+      {/* Subtle bottom-left wave accent */}
+      <svg className="cv-auth2-wave-bl" viewBox="0 0 420 150" fill="none" aria-hidden="true">
+        <path
+          d="M0 150 L0 85 Q110 35 220 92 T420 68 L420 150 Z"
+          fill="rgba(167, 139, 250, 0.25)"
+        />
+      </svg>
 
-          <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
-            {(themes.length > 0 ? themes : [
-              { id: "paper-iris", name: "Paper / Iris", preview: { bg: "#F9F8F5" } },
-              { id: "midnight-nebula", name: "Midnight / Nebula", preview: { bg: "#0B0E14" } },
-              { id: "clay-sunrise", name: "Clay / Sunrise", preview: { bg: "#FAF6F0" } },
-              { id: "moss-graphite", name: "Moss / Graphite", preview: { bg: "#181B1A" } },
-              { id: "ocean-mist", name: "Ocean / Mist", preview: { bg: "#F2F7FA" } },
-              { id: "cinema-night", name: "Cinema / Night", preview: { bg: "#1C1B18" } },
-            ]).map((t) => {
-              const isSelected = theme === t.id ||
-                (t.id === "paper-iris" && (theme === "paper" || theme === "paper-iris")) ||
-                (t.id === "midnight-nebula" && (theme === "black" || theme === "midnight-nebula")) ||
-                (t.id === "moss-graphite" && (theme === "botanical" || theme === "moss-graphite"));
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setTheme && setTheme(t.id)}
-                  title={`Theme: ${t.name}`}
-                  style={{
-                    width: "18px",
-                    height: "18px",
-                    borderRadius: "50%",
-                    border: isSelected ? "2px solid var(--cv-accent)" : "1px solid var(--cv-rule)",
-                    background: t.preview?.bg,
-                    boxShadow: isSelected ? "0 0 0 2px var(--cv-paper), 0 0 8px var(--cv-glow)" : "none",
-                    cursor: "pointer",
-                    padding: 0,
-                    transition: "transform 0.15s ease, box-shadow 0.15s ease",
-                  }}
-                />
-              );
-            })}
-          </div>
-        </div>
+      <div className="cv-auth2-stage">
+        {/* Floating Glassmorphism Sign-in Card */}
+        <div className="cv-auth2-card-wrap">
+          <main className="cv-auth2-card">
+            <Link to="/" className="cv-auth2-brand">
+              <CareerVerseLogoMark size={30} />
+              <span className="cv-auth2-brand-name">CareerVerse AI</span>
+            </Link>
 
-        <div className="cv-auth-sidebar-body">
-          <div className="cv-auth-kicker">
-            <Sparkles size={14} /> Chapter 00 · Candidate Access
-          </div>
-          <h1 className="cv-auth-headline">
-            Return to your <span className="serif">verified strategy.</span>
-          </h1>
-
-          <div className="cv-auth-feature-list">
-            <div className="cv-auth-feature-item">
-              <span className="cv-auth-feature-num">01</span>
-              <div className="cv-auth-feature-text">
-                <h4>Continuous Trajectory Mapping</h4>
-                <p>Pick up right where your skills, gap analyses, and roadmaps left off.</p>
-              </div>
-            </div>
-
-            <div className="cv-auth-feature-item">
-              <span className="cv-auth-feature-num">02</span>
-              <div className="cv-auth-feature-text">
-                <h4>Multi-Agent Career Mirror</h4>
-                <p>Access your synthesized intelligence dossier with live recommendations.</p>
-              </div>
-            </div>
-
-            <div className="cv-auth-feature-item">
-              <span className="cv-auth-feature-num">03</span>
-              <div className="cv-auth-feature-text">
-                <h4>Interview Simulation Analytics</h4>
-                <p>Track your score progression and feedback over multiple practice rounds.</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="cv-auth-sidebar-footer">
-          <span>Grounded Intelligence Framework</span>
-          <span>Volume I · Edition 2026</span>
-        </div>
-      </aside>
-
-      {/* Form Content Right Pane */}
-      <main className="cv-auth-content-pane">
-        <div className="cv-auth-form-wrapper">
-          <div className="cv-auth-card">
-            <div className="cv-auth-card-header">
-              <span className="cv-auth-card-kicker">01 / Sign In</span>
-              <h2 className="cv-auth-card-title">Welcome back.</h2>
-              <p className="cv-auth-card-subtitle">
-                Enter your credentials to access your CareerVerse intelligence dossier.
-              </p>
-            </div>
+            <h1 className="cv-auth2-title">Welcome back 👋</h1>
+            <p className="cv-auth2-subtitle">
+              Sign in to continue your career journey.
+            </p>
 
             {location.state?.registeredEmail && !error && (
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "10px",
-                  padding: "10px 14px",
-                  marginBottom: "18px",
-                  borderRadius: "4px",
-                  background: "color-mix(in srgb, var(--cv-success) 12%, var(--cv-paper))",
-                  border: "1px solid color-mix(in srgb, var(--cv-success) 35%, transparent)",
-                  color: "var(--cv-success)",
-                  fontSize: "0.82rem",
-                }}
-              >
-                <CheckCircle2 size={16} />
+              <div className="cv-auth2-alert cv-auth2-alert-success" role="status">
+                <CheckCircle2 size={16} style={{ flexShrink: 0, marginTop: 1 }} />
                 <span>Account created successfully! Please sign in.</span>
               </div>
             )}
 
             {error && (
-              <div className="cv-auth-error-banner" role="alert" style={{ marginBottom: "18px" }}>
-                <AlertCircle size={18} style={{ flexShrink: 0, marginTop: "2px" }} />
-                <div>{error}</div>
+              <div className="cv-auth2-alert cv-auth2-alert-error" role="alert" data-testid="login-error">
+                <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+                <span>{error}</span>
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="cv-auth-form">
-              <div className="cv-auth-field">
-                <label className="cv-auth-label" htmlFor="login-email">
-                  Email Address
+            <form onSubmit={handleSubmit} className="cv-auth2-form" noValidate>
+              <div className="cv-auth2-field">
+                <label className="cv-auth2-label" htmlFor="login-email">
+                  Email address
                 </label>
-                <div className="cv-auth-input-wrap">
-                  <span className="cv-auth-input-icon">
+                <div className="cv-auth2-input-wrap">
+                  <span className="cv-auth2-input-icon">
                     <Mail size={16} />
                   </span>
                   <input
                     id="login-email"
                     name="email"
                     type="email"
-                    className="cv-auth-input"
-                    style={{ paddingLeft: "44px" }}
+                    className="cv-auth2-input"
                     value={form.email}
                     onChange={handleChange}
-                    placeholder="you@example.com"
+                    placeholder="Enter your email"
                     autoComplete="email"
                     required
                     disabled={loading}
@@ -209,65 +146,133 @@ export default function LoginPage() {
                 </div>
               </div>
 
-              <div className="cv-auth-field">
-                <label className="cv-auth-label" htmlFor="login-password">
+              <div className="cv-auth2-field">
+                <label className="cv-auth2-label" htmlFor="login-password">
                   Password
                 </label>
-                <div className="cv-auth-input-wrap">
-                  <span className="cv-auth-input-icon">
+                <div className="cv-auth2-input-wrap">
+                  <span className="cv-auth2-input-icon">
                     <Lock size={16} />
                   </span>
                   <input
                     id="login-password"
                     name="password"
                     type={showPassword ? "text" : "password"}
-                    className="cv-auth-input"
-                    style={{ paddingLeft: "44px", paddingRight: "42px" }}
+                    className="cv-auth2-input"
                     value={form.password}
                     onChange={handleChange}
-                    placeholder="••••••••"
+                    placeholder="Enter your password"
                     autoComplete="current-password"
                     required
                     disabled={loading}
                   />
                   <button
                     type="button"
-                    className="cv-auth-input-toggle"
+                    className="cv-auth2-eye-btn"
                     onClick={() => setShowPassword((v) => !v)}
                     aria-label={showPassword ? "Hide password" : "Show password"}
+                    data-testid="toggle-login-password"
                   >
                     {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
                 </div>
               </div>
 
+              <div className="cv-auth2-row-between">
+                <label className="cv-auth2-check-label">
+                  <input
+                    type="checkbox"
+                    className="cv-auth2-check-native"
+                    checked={rememberMe}
+                    onChange={(e) => setRememberMe(e.target.checked)}
+                    disabled={loading}
+                  />
+                  <span className="cv-auth2-check-box" aria-hidden="true">
+                    {rememberMe && <Check size={12} strokeWidth={3} />}
+                  </span>
+                  <span>Remember me</span>
+                </label>
+
+                <button
+                  type="button"
+                  className="cv-auth2-link-btn"
+                  onClick={() => setForgotOpen(true)}
+                  data-testid="forgot-password-btn"
+                >
+                  Forgot password?
+                </button>
+              </div>
+
               <button
                 type="submit"
-                className="cv-auth-btn"
+                className="cv-auth2-submit"
                 disabled={loading}
+                data-testid="login-submit-btn"
               >
                 {loading ? (
-                  <>Signing In...</>
+                  <span>Signing In…</span>
                 ) : (
                   <>
-                    Sign In <ArrowRight size={16} />
+                    <span>Sign In</span>
+                    <ArrowRight size={17} />
                   </>
                 )}
               </button>
             </form>
 
-            <p className="cv-auth-switch">
-              Don’t have an account yet?
-              <Link to="/register">Create one</Link>
+            <p className="cv-auth2-footer-link">
+              New to CareerVerse AI?
+              <Link to="/register" data-testid="goto-register-link">
+                Create an account →
+              </Link>
             </p>
-          </div>
+          </main>
+        </div>
 
-          <div className="cv-auth-trust-note">
-            <ShieldCheck size={16} />
-            <span>Encrypted credentials · Grounded without speculative hallucinations</span>
+        {/* 3D Cyra Robot holding the card */}
+        <AuthRobotScene />
+      </div>
+
+      {/* Honest Forgot Password Modal (matches supported backend flow) */}
+      {forgotOpen && (
+        <div
+          className="cv-auth2-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="forgot-pw-title"
+          data-testid="forgot-password-modal"
+        >
+          <div className="cv-auth2-modal">
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+              <h2 id="forgot-pw-title" style={{ margin: 0, fontSize: "1.1rem", fontWeight: 800 }}>
+                Password Recovery
+              </h2>
+              <button
+                type="button"
+                aria-label="Close modal"
+                onClick={() => setForgotOpen(false)}
+                style={{ background: "transparent", border: "none", cursor: "pointer", color: "#64748b", padding: 4 }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <p style={{ margin: "0 0 14px", fontSize: "0.88rem", color: "#475569", lineHeight: 1.5 }}>
+              Self-service email password reset is not enabled on this local CareerVerse AI server.
+              Please contact your workspace administrator or create a new account if needed.
+            </p>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button
+                type="button"
+                onClick={() => setForgotOpen(false)}
+                className="cv-auth2-submit"
+                style={{ width: "auto", padding: "0 18px", height: 38, fontSize: "0.85rem" }}
+              >
+                Got it
+              </button>
+            </div>
           </div>
         </div>
-      </main>
+      )}
     </div>
   );
 }

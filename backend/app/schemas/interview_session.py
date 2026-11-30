@@ -27,18 +27,19 @@ INTERVIEW_MODES = {
     "hackerrank",
     "resume",
 }
-SUPPORTED_LANGUAGES = {"en", "ta", "hi", "es", "fr", "de", "te", "kn", "ml"}
+SUPPORTED_LANGUAGES = {"en", "ta", "tanglish", "hi", "es", "fr", "de", "te", "kn", "ml"}
 
 
 class InterviewSessionCreateRequest(BaseModel):
     target_role: Optional[str] = Field(None, max_length=200)
     interview_mode: str = Field("general", min_length=2, max_length=30)
     focus_topic: Optional[str] = Field(None, max_length=200)
-    language: str = Field("en", min_length=2, max_length=5)
+    language: str = Field("en", min_length=2, max_length=20)
     repository_id: Optional[int] = None
     session_mode: Optional[str] = Field("fresh", description="fresh | revision | mock_exam")
     total_core_questions: int = Field(5, ge=1, le=30)
     duration_minutes: Optional[int] = Field(30, ge=10, le=120)
+    seed_question: Optional[Dict[str, Any]] = None
 
     @model_validator(mode="after")
     def sync_duration_and_questions(self) -> "InterviewSessionCreateRequest":
