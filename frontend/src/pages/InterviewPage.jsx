@@ -56,6 +56,7 @@ import {
   submitInterviewAnswer,
   completeInterviewSession,
   endInterviewSession,
+  initProctoringSession,
   getInterviewProctoringSummary,
   getInterviewQuestionHistory,
   getInterviewResourcesAndModes,
@@ -69,10 +70,12 @@ import {
 } from "../services/careerService";
 import { proctoringController } from "../services/proctoringController";
 import ProctoringReadinessModal from "../components/ProctoringReadinessModal";
+import ProctoringReportPanel from "../components/ProctoringReportPanel";
 import { recordActivity } from "../services/activityTracker";
 import TalkingRobotMascot from "../components/TalkingRobotMascot";
 import LiveInterviewStudio from "../components/LiveInterviewStudio";
 import InterviewModeSelection from "../components/InterviewModeSelection";
+import LayoutReimagined from "../components/LayoutReimagined";
 import { useAuth } from "../context/AuthContext";
 import {
   cleanTextForSpeech,
@@ -784,11 +787,8 @@ export default function InterviewPage() {
   const [selectedTrackId, setSelectedTrackId] = useState("fullstack");
   const [activeStudioLeftTab, setActiveStudioLeftTab] = useState("description"); // "description" | "tutor"
 
-  // Proctoring Telemetry State
-  const [tabSwitches, setTabSwitches] = useState(0);
-  const [offScreenLooks, setOffScreenLooks] = useState(0);
-  const [faceViolations, setFaceViolations] = useState(0);
-  const integrityScore = Math.max(70, 100 - (tabSwitches * 5 + offScreenLooks * 3 + faceViolations * 10));
+  // Proctoring State
+  const [proctoringSummary, setProctoringSummary] = useState(null);
 
   // Selected interview focus topic & active agent
   const [selectedTopicKey, setSelectedTopicKey] = useState("all");
@@ -812,6 +812,7 @@ export default function InterviewPage() {
   const codeDraftsRef = useRef({});
   const lastQuestionIdRef = useRef(null);
   const isCompletingRef = useRef(false);
+  const isStartingInterviewRef = useRef(false);
   const [isTranslatingLanguage, setIsTranslatingLanguage] = useState(false);
   const [showCodeScratchpad, setShowCodeScratchpad] = useState(false);
   const [isScratchpadExpanded, setIsScratchpadExpanded] = useState(false);
@@ -819,19 +820,31 @@ export default function InterviewPage() {
   const [executionOutput, setExecutionOutput] = useState(null);
   const [isRunningCode, setIsRunningCode] = useState(false);
   const [codeExecutionResults, setCodeExecutionResults] = useState(null);
+  const [submissionsHistory, setSubmissionsHistory] = useState([]);
+
+  const activeQObj =
+    typeof currentQuestion === "object" && currentQuestion !== null ? currentQuestion : {};
+  const activeQType = String(
+    activeQObj.question_type || session?.current_question?.question_type || ""
+  ).toLowerCase();
+  const activeQTopic = String(
+    activeQObj.topic || session?.current_question?.topic || ""
+  ).toLowerCase();
 
   const isDsaQuestion =
-    selectedTopicKey === "dsa" ||
-    selectedTopicKey === "database" ||
-    (session?.current_question?.question_type || "").toLowerCase().includes("code") ||
-    (session?.current_question?.question_type || "").toLowerCase().includes("dsa") ||
-    (session?.current_question?.topic || "").toLowerCase().includes("dsa") ||
-    (session?.current_question?.topic || "").toLowerCase().includes("algorithm") ||
-    (session?.current_question?.topic || "").toLowerCase().includes("data structure") ||
-    (session?.current_question?.topic || "").toLowerCase().includes("database") ||
-    (session?.current_question?.topic || "").toLowerCase().includes("sql") ||
-    (session?.interview_mode || "").toLowerCase().includes("dsa") ||
-    activeAgent?.id === "dsa";
+    Boolean(activeQObj.requires_code) ||
+    activeQType.includes("code") ||
+    activeQType.includes("dsa") ||
+    (!["behavioral", "hr", "resume", "conceptual", "system_design"].includes(activeQType) &&
+      (selectedTopicKey === "dsa" ||
+        selectedTopicKey === "database" ||
+        activeQTopic.includes("dsa") ||
+        activeQTopic.includes("algorithm") ||
+        activeQTopic.includes("data structure") ||
+        activeQTopic.includes("database") ||
+        activeQTopic.includes("sql") ||
+        (session?.interview_mode || "").toLowerCase().includes("dsa") ||
+        activeAgent?.id === "dsa"));
 
   const shouldShowCodeEditor = isDsaQuestion || showCodeScratchpad;
 
@@ -867,17 +880,26 @@ export default function InterviewPage() {
   // Mentor feedback visibility
   const [dismissFeedback, setDismissFeedback] = useState(false);
 
-  // Proctoring & Lifecycle state
+  // Active Proctoring Status
   const [showReadinessModal, setShowReadinessModal] = useState(false);
   const [pendingStartParams, setPendingStartParams] = useState(null);
   const [pendingResumableSession, setPendingResumableSession] = useState(null);
   const [proctoringStatus, setProctoringStatus] = useState({
     monitoringActive: false,
+    paused: false,
+    mode: "standard",
     fullscreen: false,
     online: true,
     screenSharing: false,
     unproctored: false,
     warning: null,
+    warningDetails: null,
+    warningCount: 0,
+    cameraStatus: "off",
+    micStatus: "off",
+    presenceStatus: "off",
+    recentEvents: [],
+    codingActivity: {},
   });
 
   // Interaction logs
@@ -1119,25 +1141,7 @@ export default function InterviewPage() {
     return () => clearInterval(timer);
   }, [phase, timeLimit, isTimerPaused, isTimeUp]);
 
-  // Proctoring telemetry event listeners
-  useEffect(() => {
-    if (phase !== "active") return;
-    const handleVisibility = () => {
-      if (document.hidden) {
-        setTabSwitches((prev) => prev + 1);
-        setViolations((prev) => prev + 1);
-      }
-    };
-    const handleBlur = () => {
-      setOffScreenLooks((prev) => prev + 1);
-    };
-    document.addEventListener("visibilitychange", handleVisibility);
-    window.addEventListener("blur", handleBlur);
-    return () => {
-      document.removeEventListener("visibilitychange", handleVisibility);
-      window.removeEventListener("blur", handleBlur);
-    };
-  }, [phase]);
+  // Focus tracking is handled centrally by ProctoringController per active mode policy.
 
   // Reset timer ONLY on a new question ID (never on language translation of same question)
   const activeQuestionIdentity =
@@ -1312,6 +1316,18 @@ export default function InterviewPage() {
       };
 
       setCodeExecutionResults(normalizedResults);
+      setSubmissionsHistory((prev) => [
+        {
+          kind: "Run",
+          language: effectiveLang,
+          status: normalizedResults.status,
+          passedCount: normalizedResults.passedCount,
+          totalCount: normalizedResults.totalCount,
+          hiddenStatus: null,
+          runtimeMs: normalizedResults.runtimeMs,
+        },
+        ...prev.slice(0, 14),
+      ]);
 
       let terminalReport = `▶ Judge Status: ${normalizedResults.status}\n`;
       terminalReport += `✓ Public Test Cases: ${normalizedResults.passedCount}/${normalizedResults.totalCount} Passed\n`;
@@ -1423,6 +1439,18 @@ export default function InterviewPage() {
           })),
         };
         setCodeExecutionResults(normalizedResults);
+        setSubmissionsHistory((prev) => [
+          {
+            kind: "Submit",
+            language: effectiveLang,
+            status: normalizedResults.status,
+            passedCount: normalizedResults.passedCount,
+            totalCount: normalizedResults.totalCount,
+            hiddenStatus,
+            runtimeMs: normalizedResults.runtimeMs,
+          },
+          ...prev.slice(0, 14),
+        ]);
 
         let terminalReport = `▶ Submission Evaluated: ${normalizedResults.status}\n`;
         terminalReport += `✓ Public Test Cases: ${normalizedResults.passedCount}/${normalizedResults.totalCount} Passed\n`;
@@ -1891,6 +1919,7 @@ export default function InterviewPage() {
           videoRef.current.play().catch(() => {});
         }
         setCameraActive(true);
+        proctoringController.attachMediaStream(existingStream);
         return;
       }
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -1904,8 +1933,15 @@ export default function InterviewPage() {
         videoRef.current.play().catch(() => {});
       }
       setCameraActive(true);
-    } catch {
+      if (proctoringController.cameraStatus === "interrupted") {
+        proctoringController.sendEvent("camera_restored", null, { reason: "reconnected" });
+      }
+      proctoringController.attachMediaStream(stream);
+    } catch (err) {
       setCameraActive(false);
+      if (err?.name === "NotAllowedError" && proctoringController.isActive && !proctoringController.unproctored) {
+        proctoringController.sendEvent("camera_permission_denied", null, { reason: "permission_denied" });
+      }
     }
   };
 
@@ -2032,7 +2068,7 @@ export default function InterviewPage() {
     explicitQuestionCount = 5,
     explicitDurationMinutes = 30,
     explicitLanguage = null,
-    seedQuestion = null
+    extraOptions = null
   ) => {
     setPendingStartParams({
       explicitMode,
@@ -2043,6 +2079,7 @@ export default function InterviewPage() {
       explicitQuestionCount,
       explicitDurationMinutes,
       explicitLanguage,
+      proctoringMode: extraOptions?.proctoringMode || "standard",
     });
     if (typeof process !== "undefined" && process.env?.NODE_ENV === "test") {
       handleStartInterview(
@@ -2074,6 +2111,8 @@ export default function InterviewPage() {
     explicitLanguage = null,
     seedQuestion = null
   ) => {
+    if (isStartingInterviewRef.current) return;
+    isStartingInterviewRef.current = true;
     setLoading(true);
     setError("");
     localStorage.removeItem("cv_active_session_id");
@@ -2106,19 +2145,46 @@ export default function InterviewPage() {
       setCurrentQuestion(sess.current_question || firstQ);
       setPhase("active");
 
+      const resolvedMode = consentData?.unproctored ? "practice" : consentData?.mode || "standard";
+      try {
+        await initProctoringSession(sess.session_id, {
+          mode: resolvedMode,
+          camera_consent: Boolean(consentData?.cameraConsent),
+          mic_consent: Boolean(consentData?.micConsent),
+          screen_share_consent: Boolean(consentData?.screenShareConsent),
+          browser_monitoring_consent: consentData?.browserMonitoringConsent !== false,
+          presence_detection_consent: Boolean(consentData?.presenceDetectionConsent),
+          multiple_face_consent: Boolean(consentData?.multipleFaceConsent),
+          coding_activity_consent: consentData?.codingActivityConsent !== false,
+          technical_interruption_ack: consentData?.technicalInterruptionAck !== false,
+          unproctored_mode: Boolean(consentData?.unproctored),
+          accommodation_requested: Boolean(consentData?.accommodationRequested),
+          accommodation_note: consentData?.accommodationNote || null,
+          device_status: consentData?.deviceStatus || {},
+        });
+      } catch (_pErr) {
+        // Proctoring session init is non-blocking if route is unavailable
+      }
+
       proctoringController.start({
         sessionId: sess.session_id,
+        mode: resolvedMode,
         unproctored: Boolean(consentData?.unproctored),
+        consent: consentData || {},
+        mediaStream: consentData?.stream || null,
         onWarning: (w) => setProctoringStatus((prev) => ({ ...prev, warning: w })),
         onStatusChange: (s) => setProctoringStatus((prev) => ({ ...prev, ...s })),
         videoElement: videoRef.current,
       });
 
-      startCamera(consentData?.stream);
+      if (consentData?.stream) {
+        startCamera(consentData.stream);
+      }
       speakText(firstQText, chosenLang);
     } catch (err) {
       setError(getApiError(err, "Failed to start interview session."));
     } finally {
+      isStartingInterviewRef.current = false;
       setLoading(false);
     }
   };
@@ -2251,8 +2317,12 @@ export default function InterviewPage() {
     if (window.speechSynthesis) window.speechSynthesis.cancel();
 
     try {
-      const finalReport = await completeInterviewSession(sId);
+      const [finalReport, pSum] = await Promise.all([
+        completeInterviewSession(sId),
+        getInterviewProctoringSummary(sId).catch(() => null),
+      ]);
       setResults(finalReport);
+      setProctoringSummary(pSum);
       setPhase("complete");
       recordActivity({
         type: "interview",
@@ -2957,92 +3027,61 @@ export default function InterviewPage() {
   // RENDER: SETUP PHASE
   // ───────────────────────────────────────────────────────────────────────────
   if (phase === "setup") {
-    return (
-      <>
-        {pendingResumableSession && (
-          <div
-            style={{
-              maxWidth: "1280px",
-              margin: "16px auto 0 auto",
-              padding: "14px 20px",
-              background: "linear-gradient(135deg, rgba(79, 70, 229, 0.12) 0%, rgba(124, 58, 237, 0.08) 100%)",
-              border: "1px solid rgba(99, 102, 241, 0.35)",
-              borderRadius: "14px",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              flexWrap: "wrap",
-              gap: "12px",
-              boxShadow: "0 4px 14px rgba(79, 70, 229, 0.08)",
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-              <span style={{ fontSize: "1.3rem" }}>🎙️</span>
-              <div>
-                <div style={{ fontSize: "0.88rem", fontWeight: 800, color: "var(--cv-text, #0f172a)" }}>
-                  Ongoing Interview Session Found
-                </div>
-                <div style={{ fontSize: "0.78rem", color: "var(--cv-text-muted, #64748b)" }}>
-                  {pendingResumableSession.target_role || "Software Engineer"} • {pendingResumableSession.interview_mode?.toUpperCase()} • Question {pendingResumableSession.core_question_number || pendingResumableSession.question_number || 1} of {pendingResumableSession.total_core_questions || 5}
-                </div>
-              </div>
+    const resumableBannerNode = pendingResumableSession ? (
+      <div className="iv-sel-resume-banner">
+        <div className="iv-sel-resume-info">
+          <span className="iv-sel-resume-icon">
+            <Mic size={18} />
+          </span>
+          <div>
+            <div style={{ fontSize: "0.88rem", fontWeight: 700, color: "var(--ivs-text)" }}>
+              Ongoing Interview Session Found
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-              <button
-                type="button"
-                onClick={() => {
-                  localStorage.removeItem("cv_active_session_id");
-                  setPendingResumableSession(null);
-                }}
-                style={{
-                  background: "transparent",
-                  border: "1px solid var(--cv-border, #cbd5e1)",
-                  borderRadius: "8px",
-                  padding: "6px 14px",
-                  fontSize: "0.78rem",
-                  fontWeight: 600,
-                  color: "var(--cv-text-muted, #64748b)",
-                  cursor: "pointer",
-                }}
-              >
-                Discard &amp; Start Fresh
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const data = pendingResumableSession;
-                  setPendingResumableSession(null);
-                  setSession(data);
-                  const activeQ = data.current_question || data.first_question;
-                  setCurrentQuestion(activeQ);
-                  if (data.target_role) setRole(data.target_role);
-                  if (data.interview_mode) setChosenMode(data.interview_mode);
-                  if (data.language) setSelectedLanguage(data.language);
-                  setPhase("active");
-                  proctoringController.start({
-                    sessionId: data.session_id,
-                    onWarning: (w) => setProctoringStatus((prev) => ({ ...prev, warning: w })),
-                    onStatusChange: (s) => setProctoringStatus((prev) => ({ ...prev, ...s })),
-                  });
-                }}
-                style={{
-                  background: "var(--cv-accent, #6366f1)",
-                  border: "none",
-                  borderRadius: "8px",
-                  padding: "6px 18px",
-                  fontSize: "0.78rem",
-                  fontWeight: 700,
-                  color: "#ffffff",
-                  cursor: "pointer",
-                  boxShadow: "0 2px 8px rgba(99, 102, 241, 0.3)",
-                }}
-              >
-                Resume Interview →
-              </button>
+            <div style={{ fontSize: "0.78rem", color: "var(--ivs-text-soft)" }}>
+              {pendingResumableSession.target_role || "Software Engineer"} • {pendingResumableSession.interview_mode?.toUpperCase()} • Question {pendingResumableSession.core_question_number || pendingResumableSession.question_number || 1} of {pendingResumableSession.total_core_questions || 5}
             </div>
           </div>
-        )}
+        </div>
+        <div className="iv-sel-resume-actions">
+          <button
+            type="button"
+            onClick={() => {
+              localStorage.removeItem("cv_active_session_id");
+              setPendingResumableSession(null);
+            }}
+            className="iv-sel-ghost-btn"
+          >
+            Discard &amp; Start Fresh
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const data = pendingResumableSession;
+              setPendingResumableSession(null);
+              setSession(data);
+              const activeQ = data.current_question || data.first_question;
+              setCurrentQuestion(activeQ);
+              if (data.target_role) setRole(data.target_role);
+              if (data.interview_mode) setChosenMode(data.interview_mode);
+              if (data.language) setSelectedLanguage(data.language);
+              setPhase("active");
+              proctoringController.start({
+                sessionId: data.session_id,
+                onWarning: (w) => setProctoringStatus((prev) => ({ ...prev, warning: w })),
+                onStatusChange: (s) => setProctoringStatus((prev) => ({ ...prev, ...s })),
+              });
+            }}
+            className="iv-sel-primary-btn"
+            style={{ width: "auto", height: "36px", padding: "0 16px", fontSize: "0.82rem" }}
+          >
+            Resume Interview →
+          </button>
+        </div>
+      </div>
+    ) : null;
 
+    return (
+      <LayoutReimagined>
         <InterviewModeSelection
           candidateName={candidateName}
           activeSidebarItem={activeSidebarItem}
@@ -3067,6 +3106,7 @@ export default function InterviewPage() {
           onTestVoice={(text) => {
             speakText(text || "Hello! I am Cyra, your AI Interviewer. Your audio settings are configured cleanly.");
           }}
+          resumableBanner={resumableBannerNode}
         />
 
         <ProctoringReadinessModal
@@ -3074,6 +3114,7 @@ export default function InterviewPage() {
           onClose={() => setShowReadinessModal(false)}
           role={pendingStartParams?.explicitRole || role}
           interviewMode={pendingStartParams?.explicitMode || chosenMode}
+          initialProctoringMode={pendingStartParams?.proctoringMode || "standard"}
           onProceed={(consentData) => {
             setShowReadinessModal(false);
             if (!pendingStartParams) return;
@@ -3102,7 +3143,7 @@ export default function InterviewPage() {
         />
 
         {renderQuestionHistoryModal()}
-      </>
+      </LayoutReimagined>
     );
   }
 
@@ -3200,6 +3241,7 @@ export default function InterviewPage() {
                     setCurrentQuestion(null);
                     setFeedback(null);
                     setResults(null);
+                    setProctoringSummary(null);
                     setConversationLog([]);
                   }}
                   className="interview-launch-btn"
@@ -3209,6 +3251,12 @@ export default function InterviewPage() {
                 </button>
               </div>
             </div>
+
+            {proctoringSummary && (
+              <div style={{ marginTop: "24px", textAlign: "left" }}>
+                <ProctoringReportPanel report={proctoringSummary} />
+              </div>
+            )}
           </div>
         </div>
       );
@@ -3366,6 +3414,7 @@ export default function InterviewPage() {
               { id: "summary", label: "Summary" },
               { id: "skills", label: "Skill Metrics" },
               { id: "analysis", label: `Question Analysis (${questionEvaluations.length})` },
+              { id: "proctoring", label: "Proctoring Report" },
               { id: "transcript", label: "Full Transcript" },
             ].map((tab) => (
               <button
@@ -3625,7 +3674,12 @@ export default function InterviewPage() {
             </div>
           )}
 
-          {/* Tab 4: Full Transcript */}
+          {/* Tab 4: Proctoring Report */}
+          {careerMirrorTab === "proctoring" && (
+            <ProctoringReportPanel report={proctoringSummary} />
+          )}
+
+          {/* Tab 5: Full Transcript */}
           {careerMirrorTab === "transcript" && (
             <div style={{ background: "var(--cv-surface)", borderRadius: "16px", border: "1px solid var(--cv-border)", padding: "24px" }}>
               <h3 style={{ margin: "0 0 16px 0", fontSize: "1.05rem", fontWeight: 800, color: "var(--cv-text)" }}>
@@ -3681,8 +3735,16 @@ export default function InterviewPage() {
       connectedResources={resourceMeta?.connected_resources}
       proctoringStatus={proctoringStatus}
       onAcknowledgeWarning={() => {
-        setProctoringStatus((prev) => ({ ...prev, warning: null }));
+        setProctoringStatus((prev) => ({ ...prev, warning: null, warningDetails: null }));
         proctoringController.acknowledgeWarning();
+      }}
+      onPausePractice={() => {
+        setIsTimerPaused(true);
+        proctoringController.pauseMonitoring("candidate_paused");
+      }}
+      onResumePractice={() => {
+        setIsTimerPaused(false);
+        proctoringController.resumeMonitoring();
       }}
       role={role}
       candidateName={candidateName}
@@ -3725,8 +3787,17 @@ export default function InterviewPage() {
       isAgentSpeaking={isAgentSpeaking}
       spokenSubtitle={spokenSubtitle}
       speakText={speakText}
+      isMuted={isMuted}
+      toggleMute={() => setIsMuted((m) => !m)}
       speechRate={speechRate}
       onChangeSpeechRate={setSpeechRate}
+      availableVoices={availableVoices}
+      onSelectVoice={(uri) => {
+        setSelectedVoiceURI(uri);
+        try {
+          localStorage.setItem("cv_preferred_voice", uri);
+        } catch {}
+      }}
       cameraActive={cameraActive}
       startCamera={startCamera}
       stopCamera={stopCamera}
@@ -3735,7 +3806,12 @@ export default function InterviewPage() {
       setShowHints={setShowHints}
       showCaptions={showCaptions}
       setShowCaptions={setShowCaptions}
+      showSettingsModal={showSettingsModal}
       setShowSettingsModal={setShowSettingsModal}
+      isDsaQuestion={isDsaQuestion}
+      showCodeScratchpad={showCodeScratchpad}
+      setShowCodeScratchpad={setShowCodeScratchpad}
+      submissionsHistory={submissionsHistory}
       activeQuestionTab={activeQuestionTab}
       setActiveQuestionTab={setActiveQuestionTab}
       candidateNotes={candidateNotes}

@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field
@@ -162,13 +163,22 @@ from app.services.conversational_interview_service import (
     get_answer_coaching,
 )
 from app.schemas.proctoring import (
+    ProctoringAcknowledgeRequest,
+    ProctoringConsentRequest,
     ProctoringEventCreateRequest,
     ProctoringEventResponse,
+    ProctoringSessionResponse,
     ProctoringSummaryResponse,
+    TechnicalProblemReportRequest,
 )
 from app.services.proctoring_service import (
+    acknowledge_proctoring_warning,
+    delete_proctoring_session_data,
+    get_all_proctoring_policies,
     record_proctoring_event,
+    report_proctoring_technical_issue,
     get_session_proctoring_summary,
+    upsert_proctoring_session,
 )
 from app.schemas.profile_quiz import QuizAnswerRequest, QuizSessionCreateRequest, QuizSessionResponse
 from app.services.profile_quiz_service import (
@@ -1222,6 +1232,14 @@ def patch_conversational_interview_language(
         raise _handle_ai_error(exc) from exc
 
 
+from collections import defaultdict
+import time
+import threading
+
+_CYRA_CHAT_RATE_LOCK = threading.Lock()
+_CYRA_CHAT_TIMESTAMPS: dict[int, list[float]] = defaultdict(list)
+
+
 class CyraChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=2000)
     current_question: Optional[str] = None
@@ -1230,11 +1248,54 @@ class CyraChatRequest(BaseModel):
     execution_output: Optional[str] = None
     evaluation_summary: Optional[str] = None
     programming_language: Optional[str] = None
+    interview_mode: Optional[str] = None
+    interview_stage: Optional[str] = None
+    action_type: Optional[str] = "chat"
+    chat_history: Optional[List[Dict[str, str]]] = None
     role: Optional[str] = None
     language: Optional[str] = "en"
     session_id: Optional[str] = None
     teaching_mode: bool = False
     teaching_step: int = 0
+
+
+def _check_cyra_chat_rate_limit(user_id: int, max_per_minute: int = 30) -> None:
+    now = time.monotonic()
+    with _CYRA_CHAT_RATE_LOCK:
+        stamps = [ts for ts in _CYRA_CHAT_TIMESTAMPS[user_id] if now - ts < 60.0]
+        if len(stamps) >= max_per_minute:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many Cyra chat messages in a short window. Please pause briefly before sending another.",
+            )
+        stamps.append(now)
+        _CYRA_CHAT_TIMESTAMPS[user_id] = stamps
+
+
+@router.get(
+    "/career/interview/session/{session_id}/cyra-chat",
+    status_code=status.HTTP_200_OK,
+    summary="Retrieve session-linked Cyra chat assistance history (strictly separate from interview transcript)",
+)
+def get_cyra_chat_history(
+    session_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.models.interview_session import InterviewSession
+
+    sess = (
+        db.query(InterviewSession)
+        .filter(
+            InterviewSession.session_id == session_id,
+            InterviewSession.candidate_id == current_user.id,
+        )
+        .first()
+    )
+    if not sess:
+        raise HTTPException(status_code=404, detail="Interview session not found")
+    state = sess.adaptive_state if isinstance(sess.adaptive_state, dict) else {}
+    return {"session_id": session_id, "messages": state.get("cyra_chat_history", [])}
 
 
 @router.post(
@@ -1244,65 +1305,108 @@ class CyraChatRequest(BaseModel):
 )
 def post_cyra_chat(
     body: CyraChatRequest,
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     from app.ai.providers.factory import get_model_provider
+    from app.models.interview_session import InterviewSession
 
-    if body.teaching_mode:
+    _check_cyra_chat_rate_limit(current_user.id)
+
+    owned_session = None
+    persisted_history: List[Dict[str, Any]] = []
+    if body.session_id:
+        owned_session = (
+            db.query(InterviewSession)
+            .filter(
+                InterviewSession.session_id == body.session_id,
+                InterviewSession.candidate_id == current_user.id,
+            )
+            .first()
+        )
+        if not owned_session:
+            raise HTTPException(status_code=404, detail="Interview session not found")
+        state = owned_session.adaptive_state if isinstance(owned_session.adaptive_state, dict) else {}
+        persisted_history = list(state.get("cyra_chat_history") or [])
+
+    action = (body.action_type or "chat").strip().lower()
+    mode_norm = (body.interview_mode or (owned_session.interview_mode if owned_session else "") or "").strip().lower()
+    lang_code = (body.language or (owned_session.language if owned_session else "en") or "en").strip().lower()
+
+    lang_instruction = ""
+    if lang_code and lang_code != "en":
+        lang_instruction = f"\nRespond in the candidate's selected interview language: {lang_code}."
+
+    if body.teaching_mode or action == "teach":
         teaching_step = body.teaching_step or 1
-        lang_instruction = ""
-        if body.language and body.language != "en":
-            lang_instruction = f"\nRespond in the candidate's preferred language: {body.language}. Use clear, simple vocabulary."
-
         system_prompt = (
             "You are Cyra, an expert AI technical interviewer and personal tutor inside CareerVerse.\n"
-            "The candidate has indicated they don't know the answer to this question. "
-            "You are now in TEACHING MODE. Your goal is to teach this topic from scratch in a structured, step-by-step way.\n\n"
-            f"This is teaching step {teaching_step}. Follow this structured 10-step teaching framework:\n"
-            "1. Acknowledge kindly (don't make them feel bad for not knowing)\n"
-            "2. Rephrase the question in the simplest possible terms\n"
-            "3. Explain the core concept using an analogy or real-world example first\n"
-            "4. Walk through the technical definition and mechanism step by step\n"
-            "5. Give a concrete, minimal code or diagram example (if technical)\n"
-            "6. Explain trade-offs, when to use this vs alternatives\n"
-            "7. Show a complete, ideal interview answer for this question\n"
-            "8. List 2–3 key technical terms they should remember\n"
-            "9. Mention the most common mistakes candidates make with this topic\n"
-            "10. Ask a check-understanding question: 'Can you explain back to me in your own words?'\n\n"
-            f"On step {teaching_step}, focus only on the most relevant parts for this teaching interaction. "
-            "Keep responses concise but complete. Use Markdown with headers, numbered lists, and code blocks.\n"
-            "Never say the candidate should have known this. Be encouraging, patient, and pedagogically clear."
+            "You are providing concept-level tutoring for an active interview question WITHOUT submitting answers or modifying evaluation.\n\n"
+            f"Teaching interaction #{teaching_step}. Cover what is most helpful cleanly:\n"
+            "1. Acknowledge kindly and rephrase the core concept clearly\n"
+            "2. Use a concrete intuition, analogy, or small walkthrough\n"
+            "3. Explain trade-offs, complexity, or STAR/architecture structure appropriate for this track\n"
+            "4. Give a check-understanding prompt so the candidate formulates their own official answer.\n"
+            "Keep responses concise, structured with Markdown bullets, and never pretend to score or submit the interview answer."
             + lang_instruction
         )
-        max_tokens = 1200
+        max_tokens = 1100
     else:
+        domain_rules = []
+        if action == "hint":
+            prior_hints = sum(1 for m in persisted_history if m.get("action_type") == "hint" and m.get("sender") == "user")
+            domain_rules.append(
+                f"Provide progressive Hint #{prior_hints + 1}: nudge the candidate's reasoning WITHOUT revealing the complete solution or full code."
+            )
+        if any(k in mode_norm for k in ("dsa", "coding", "algo", "database", "sql")):
+            domain_rules.append(
+                "For coding rounds: clarify constraints, invariants, time/space complexity, and compiler/runtime errors without dumping a ready-to-submit full solution unless teaching concepts."
+            )
+        elif any(k in mode_norm for k in ("behavioral", "hr")):
+            domain_rules.append(
+                "For behavioral/HR rounds: explain what the interviewer evaluates and how to structure with STAR (Situation, Task, Action, Result), without inventing fabricated personal stories."
+            )
+        elif any(k in mode_norm for k in ("system_design", "backend", "github", "architecture")):
+            domain_rules.append(
+                "For architecture/system design/codebase rounds: clarify requirements, bottlenecks, scaling trade-offs, and failure scenarios."
+            )
+
         system_prompt = (
-            "You are Cyra, an expert AI technical interviewer and personal tutor inside CareerVerse.\n"
-            "Respond clearly and concisely using short paragraphs, bullet points, numbered steps, and fenced code blocks where appropriate.\n"
-            "Never repeat the entire problem statement. Tailor your answer directly to the active question, candidate's code/answer, "
-            "execution output, and evaluation context."
+            "You are Cyra, an expert AI technical interview assistant inside CareerVerse.\n"
+            "Respond concisely with short paragraphs and crisp bullet points. Never repeat the entire prompt verbatim.\n"
+            "You are an independent study/clarification assistant — never score, mark correct/incorrect, or advance interview stages.\n"
+            + (" ".join(domain_rules) + "\n" if domain_rules else "")
+            + lang_instruction
         )
-        if body.language and body.language != "en":
-            system_prompt += f"\nRespond in the candidate's preferred language: {body.language}."
         max_tokens = 900
 
+    history_slice = persisted_history[-6:] if persisted_history else (body.chat_history or [])[-6:]
     context_parts = []
     if body.role:
         context_parts.append(f"Target Role: {body.role}")
+    if body.interview_mode:
+        context_parts.append(f"Interview Category: {body.interview_mode}")
+    if body.interview_stage:
+        context_parts.append(f"Current Stage: {body.interview_stage}")
     if body.programming_language:
         context_parts.append(f"Programming Language: {body.programming_language}")
     if body.current_question:
         context_parts.append(f"Active Question:\n{body.current_question}")
     if body.candidate_answer:
-        context_parts.append(f"Candidate Answer:\n{body.candidate_answer}")
+        context_parts.append(f"Candidate Draft Answer:\n{body.candidate_answer}")
     if body.candidate_code:
-        context_parts.append(f"Candidate Code:\n```\n{body.candidate_code}\n```")
+        context_parts.append(f"Candidate Draft Code:\n```\n{body.candidate_code}\n```")
     if body.execution_output:
         context_parts.append(f"Execution Output:\n{body.execution_output}")
     if body.evaluation_summary:
         context_parts.append(f"Evaluation Summary:\n{body.evaluation_summary}")
+    if history_slice:
+        formatted_hist = "\n".join(
+            f"- {h.get('sender', 'user')}: {str(h.get('text', ''))[:260]}" for h in history_slice
+        )
+        context_parts.append(f"Recent Cyra Chat Context:\n{formatted_hist}")
 
-    user_msg = "\n\n".join(context_parts) + f"\n\nCandidate Request:\n{body.message}"
+    user_msg = "\n\n".join(context_parts) + f"\n\nCandidate Request ({action}):\n{body.message}"
     try:
         resp = get_model_provider().generate_text(
             system_prompt=system_prompt,
@@ -1311,8 +1415,19 @@ def post_cyra_chat(
         )
         reply = getattr(resp, "content", None) or getattr(resp, "text", None) or str(resp or "").strip()
         if not reply:
-            reply = "Focus on defining the core mechanism clearly, analyzing edge cases, and explaining trade-offs."
-        return {"reply": reply, "response": reply}
+            reply = "Focus on identifying the core invariant, clarifying edge conditions, and explaining your reasoning step by step."
+
+        if owned_session is not None:
+            now_iso = datetime.utcnow().isoformat() + "Z"
+            updated_hist = list(persisted_history)
+            updated_hist.append({"sender": "user", "text": body.message, "action_type": action, "timestamp": now_iso})
+            updated_hist.append({"sender": "cyra", "text": reply, "action_type": action, "timestamp": now_iso})
+            next_state = dict(owned_session.adaptive_state or {})
+            next_state["cyra_chat_history"] = updated_hist[-40:]
+            owned_session.adaptive_state = next_state
+            db.commit()
+
+        return {"reply": reply, "response": reply, "action_type": action}
     except Exception as exc:
         raise _handle_ai_error(exc) from exc
 
@@ -1397,6 +1512,37 @@ def end_conversational_interview(
         raise _handle_ai_error(exc) from exc
 
 
+@router.get(
+    "/career/interview/proctoring/policies",
+    status_code=status.HTTP_200_OK,
+    summary="Get centralized proctoring policies for Practice, Standard, and Strict Assessment modes",
+)
+def read_proctoring_policies(
+    current_user: User = Depends(get_current_user),
+):
+    return get_all_proctoring_policies()
+
+
+@router.post(
+    "/career/interview/session/{session_id}/proctoring/session",
+    response_model=ProctoringSessionResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Initialize or update proctoring mode, consent, device readiness, and retention policy",
+)
+def init_interview_proctoring_session(
+    session_id: str,
+    request: ProctoringConsentRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> ProctoringSessionResponse:
+    try:
+        return upsert_proctoring_session(db, current_user, session_id, request)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _handle_ai_error(exc) from exc
+
+
 @router.post(
     "/career/interview/session/{session_id}/proctoring/events",
     response_model=ProctoringEventResponse,
@@ -1417,6 +1563,42 @@ def record_interview_proctoring_event(
         raise _handle_ai_error(exc) from exc
 
 
+@router.post(
+    "/career/interview/session/{session_id}/proctoring/acknowledge",
+    status_code=status.HTTP_200_OK,
+    summary="Record candidate acknowledgement of a proctoring warning",
+)
+def acknowledge_interview_proctoring_warning(
+    session_id: str,
+    request: ProctoringAcknowledgeRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        return acknowledge_proctoring_warning(db, current_user, session_id, request)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _handle_ai_error(exc) from exc
+
+
+@router.post(
+    "/career/interview/session/{session_id}/proctoring/technical-issue",
+    status_code=status.HTTP_200_OK,
+    summary="Report a candidate technical or accessibility issue during a proctored session",
+)
+def report_interview_technical_issue(
+    session_id: str,
+    request: TechnicalProblemReportRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        return report_proctoring_technical_issue(db, current_user, session_id, request)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _handle_ai_error(exc) from exc
 
 
 @router.get(
@@ -1432,6 +1614,24 @@ def read_interview_proctoring_summary(
 ) -> ProctoringSummaryResponse:
     try:
         return get_session_proctoring_summary(db, current_user, session_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _handle_ai_error(exc) from exc
+
+
+@router.delete(
+    "/career/interview/session/{session_id}/proctoring",
+    status_code=status.HTTP_200_OK,
+    summary="Delete proctoring telemetry and policy session data for an owned session",
+)
+def delete_interview_proctoring_data(
+    session_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        return delete_proctoring_session_data(db, current_user, session_id)
     except HTTPException:
         raise
     except Exception as exc:

@@ -19,10 +19,7 @@ const CHAPTERS = [
   { key: "mirror",       number: "06", label: "Career Mirror",    to: "/ai/intelligence",   title: "Here is what your career signals say." },
 ];
 
-const EXTRAS = [
-  { key: "quiz",   number: "↗", label: "Career Compass",   to: "/career-quiz", title: "Reflective career assessment" },
-  { key: "resume", number: "↗", label: "Resume & Sources", to: "/resume",      title: "Resume, GitHub, coding profiles" },
-];
+const EXTRAS = [];
 
 const ALL_CHAPTERS = [...CHAPTERS, ...EXTRAS];
 

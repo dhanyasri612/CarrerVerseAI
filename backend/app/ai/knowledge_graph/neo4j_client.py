@@ -2,10 +2,18 @@ import logging
 from typing import Any, Dict, List, Optional
 try:
     from neo4j import Driver, GraphDatabase, Result
+    from neo4j.time import (
+        Date as Neo4jDate,
+        DateTime as Neo4jDateTime,
+        Duration as Neo4jDuration,
+        Time as Neo4jTime,
+    )
+    _NEO4J_TEMPORAL_TYPES = (Neo4jDateTime, Neo4jDate, Neo4jTime, Neo4jDuration)
 except ImportError:
     Driver = Any  # type: ignore
     GraphDatabase = None  # type: ignore
     Result = Any  # type: ignore
+    _NEO4J_TEMPORAL_TYPES = ()
 
 from app.core.config import (
     NEO4J_DATABASE,
@@ -15,6 +23,17 @@ from app.core.config import (
 )
 
 logger = logging.getLogger("careerverse.ai.knowledge_graph")
+
+
+def _normalize_neo4j_value(value: Any) -> Any:
+    """Recursively convert Neo4j temporal types into JSON/Pydantic-serializable values."""
+    if _NEO4J_TEMPORAL_TYPES and isinstance(value, _NEO4J_TEMPORAL_TYPES):
+        return value.iso_format()
+    if isinstance(value, dict):
+        return {k: _normalize_neo4j_value(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_normalize_neo4j_value(item) for item in value]
+    return value
 
 
 class Neo4jClient:
@@ -100,7 +119,7 @@ class Neo4jClient:
             db = database or self.database
             with self.driver.session(database=db) as session:
                 result: Result = session.run(query, parameters or {})
-                return [record.data() for record in result]
+                return [_normalize_neo4j_value(record.data()) for record in result]
         except Exception as exc:
             logger.warning("Neo4j execute_query error (%s); returning empty records", exc)
             return []
@@ -122,7 +141,7 @@ class Neo4jClient:
 
             def _tx_work(tx):
                 res = tx.run(query, parameters or {})
-                return [record.data() for record in res]
+                return [_normalize_neo4j_value(record.data()) for record in res]
 
             with self.driver.session(database=db) as session:
                 return session.execute_write(_tx_work)

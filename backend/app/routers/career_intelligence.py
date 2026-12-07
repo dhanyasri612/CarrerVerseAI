@@ -43,6 +43,7 @@ SUPPORTED_LANGUAGES = ["en", "ta", "hi", "te", "mr", "kn"]
 class GenerateReportRequest(BaseModel):
     target_role: Optional[str] = Field(None, max_length=150)
     language: Optional[str] = Field("en", max_length=16)
+    analysis_focus: Optional[str] = Field("comprehensive", max_length=64)
 
 
 class PlanTaskUpdate(BaseModel):
@@ -106,6 +107,7 @@ def analyze(
             user=current_user,
             target_role=(body.target_role or "").strip() or None,
             language=(body.language or "en").strip().lower(),
+            analysis_focus=(body.analysis_focus or "comprehensive").strip().lower(),
         )
         return {"status": "created", "report": serialize_report_detail(row)}
     except Exception as exc:
@@ -154,6 +156,8 @@ def get_overview(
         "has_reports": bool(latest),
         "latest_report": serialize_report_summary(latest) if latest else None,
         "profile_sync": sync_status,
+        "supported_roles": SUPPORTED_ROLES,
+        "supported_languages": SUPPORTED_LANGUAGES,
     }
 
 

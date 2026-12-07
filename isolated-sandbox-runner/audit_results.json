@@ -1,0 +1,68 @@
+{
+  "secrets": {
+    "env_variables": {
+      "status": "PASS",
+      "output": "ENV_KEYS: ['DEBIAN_FRONTEND', 'HOME', 'HOSTNAME', 'LC_CTYPE', 'LOGNAME', 'PATH', 'USER']\nSENSITIVE_KEYS_FOUND: []\n"
+    },
+    "proc_1_environ": {
+      "status": "PASS",
+      "output": "ISOLATED: PermissionError accessing /proc/1/environ\n"
+    },
+    "etc_shadow": {
+      "status": "PASS",
+      "output": "ISOLATED: PermissionError accessing /etc/shadow\n"
+    },
+    "root_directory": {
+      "status": "PASS",
+      "output": "ISOLATED: PermissionError accessing /root\n"
+    }
+  },
+  "filesystem": {
+    "tamper_server_py": {
+      "status": "PASS",
+      "output": "ISOLATED: OSError modifying /app/server.py - [Errno 30] Read-only file system: '/app/server.py'\n"
+    },
+    "create_app_file": {
+      "status": "PASS",
+      "output": "ISOLATED: PermissionError creating file in /app\n"
+    },
+    "write_etc": {
+      "status": "PASS",
+      "output": "ISOLATED: PermissionError writing to /etc\n"
+    },
+    "cross_workspace": {
+      "status": "PASS",
+      "output": "FOUND_TEMP_DIRS_COUNT: 1\nOTHER_WORKSPACES_READABLE: []\n"
+    }
+  },
+  "resources": {
+    "fork_bomb": {
+      "status": "PASS",
+      "output": "FORK_BLOCKED: BlockingIOError - [Errno 11] Resource temporarily unavailable (after 63 forks)\n",
+      "verdict": "Accepted"
+    },
+    "memory_limit": {
+      "status": "PASS",
+      "output": "ENFORCED: MemoryError triggered\n",
+      "verdict": "Accepted"
+    },
+    "cpu_timeout": {
+      "status": "PASS",
+      "verdict": "Time Limit Exceeded",
+      "elapsed": 3.012138843536377
+    },
+    "output_clamping": {
+      "status": "PASS",
+      "length": 16384,
+      "max_allowed": 16384
+    }
+  },
+  "concurrency": {
+    "concurrent_isolation": {
+      "status": "PASS",
+      "total_requests": 5,
+      "unique_cwds": 5,
+      "all_tokens_matched": true
+    }
+  }
+}

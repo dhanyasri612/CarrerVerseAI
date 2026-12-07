@@ -11,11 +11,9 @@ import LandingPage        from "./pages/LandingPage";
 import LoginPage          from "./pages/LoginPage";
 import RegisterPage       from "./pages/RegisterPage";
 import DashboardReimagined from "./pages/DashboardReimagined";
-import ResumePage         from "./pages/ResumePage";
 import ProfilePage        from "./pages/ProfilePage";
 import IntelligencePage   from "./pages/IntelligencePage";
 import AIPage             from "./pages/AIPage";
-import CareerQuizPage     from "./pages/CareerQuizPage";
 import CareerDiscoveryPage from "./pages/CareerDiscoveryPage";
 import SkillGapPage       from "./pages/SkillGapPage";
 import CareerMatchesPage  from "./pages/CareerMatchesPage";
@@ -29,7 +27,10 @@ import TeachingStudioPage from "./pages/TeachingStudioPage";
 import RepositoryLearningPage from "./pages/RepositoryLearningPage";
 import CodingProfileLearningPage from "./pages/CodingProfileLearningPage";
 import ResumeSkillLearningPage from "./pages/ResumeSkillLearningPage";
+import TeachingStudioSelectionPage from "./pages/selection/TeachingStudioSelectionPage";
 import QuestionBankPage from "./pages/QuestionBankPage";
+import CareerCopilotPage from "./pages/CareerCopilotPage";
+import ProjectBuilderPage from "./pages/ProjectBuilderPage";
 
 function ProtectedRoute({ children }) {
   const { isAuthenticated } = useAuth();
@@ -54,6 +55,7 @@ function App() {
 
             {/* Dedicated Immersive Interview Room (Standalone Full-Screen View) */}
             <Route path="/ai/interview" element={<ProtectedRoute><InterviewPage /></ProtectedRoute>} />
+            <Route path="/interview/selection" element={<Navigate to="/ai/interview" replace />} />
             <Route path="/interview" element={<ProtectedRoute><InterviewPage /></ProtectedRoute>} />
 
             {/* Dashboard & Profile — Standalone Command Center Shell */}
@@ -65,9 +67,9 @@ function App() {
               <Route path="/ai/teaching" element={<TeachingStudioPage />} />
               <Route path="/ai/teaching-studio" element={<Navigate to="/ai/teaching" replace />} />
               <Route path="/teaching" element={<TeachingStudioPage />} />
+              <Route path="/teaching/selection" element={<TeachingStudioSelectionPage />} />
               <Route path="/teaching/coding-profile" element={<CodingProfileLearningPage />} />
               <Route path="/ai/teaching/coding-profile" element={<CodingProfileLearningPage />} />
-              <Route path="/resume"         from="/resume" element={<ResumePage />} />
               <Route path="/career-discovery" element={<CareerDiscoveryPage />} />
               <Route path="/skill-gap"      element={<SkillGapPage />} />
               <Route path="/skill-gap/career-matches" element={<CareerMatchesPage />} />
@@ -78,11 +80,12 @@ function App() {
               <Route path="/ai/teaching/resume-skills" element={<ResumeSkillLearningPage />} />
               <Route path="/teaching/repositories" element={<RepositoryLearningPage />} />
               <Route path="/ai/teaching/repositories" element={<RepositoryLearningPage />} />
-              <Route path="/career-quiz"    element={<CareerQuizPage />} />
               <Route path="/ai/intelligence" element={<CareerIntelligencePage />} />
               <Route path="/dsa-practice"   element={<DsaPracticePage />} />
               <Route path="/dsa-practice/adaptive" element={<AdaptiveDsaRoom />} />
               <Route path="/question-bank"  element={<QuestionBankPage />} />
+              <Route path="/career-copilot" element={<CareerCopilotPage />} />
+              <Route path="/project-builder" element={<ProjectBuilderPage />} />
               {/* Route aliases */}
               <Route path="/ai/question-bank"   element={<Navigate to="/question-bank" replace />} />
               <Route path="/questions"          element={<Navigate to="/question-bank" replace />} />

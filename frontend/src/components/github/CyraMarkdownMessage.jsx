@@ -1,11 +1,49 @@
 import React, { useMemo } from "react";
 import { marked } from "marked";
 import { FileCode2 } from "lucide-react";
+import { useTheme } from "../../context/ThemeContext";
 
 function sanitizeHtml(html) {
   return String(html || "")
     .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
     .replace(/\son\w+=(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+}
+
+/**
+ * Converts accidental raw LaTeX math sequences into clean readable Unicode/plain expressions
+ * while leaving fenced code blocks untouched.
+ */
+function formatReadableMath(text) {
+  const src = String(text || "");
+  const parts = src.split(/(```[\s\S]*?```)/g);
+  return parts
+    .map((part) => {
+      if (part.startsWith("```")) return part;
+      let out = part
+        .replace(/\\\[([\s\S]*?)\\\]/g, (_, inner) => `\n\n\`${inner.trim()}\`\n\n`)
+        .replace(/\\\(([\s\S]*?)\\\)/g, (_, inner) => `\`${inner.trim()}\``)
+        .replace(/\$\$([\s\S]*?)\$\$/g, (_, inner) => `\n\n\`${inner.trim()}\`\n\n`)
+        .replace(/\\underbrace\{([^{}]*)\}_\{([^{}]*)\}/g, "$1 ($2)")
+        .replace(/\\(?:text|mathrm|mathbf|mathit)\{([^{}]*)\}/g, "$1")
+        .replace(/\\Longleftrightarrow|\\iff/g, " <=> ")
+        .replace(/\\Longrightarrow|\\Rightarrow/g, " => ")
+        .replace(/\\longrightarrow|\\rightarrow|\\to(?![a-zA-Z])/g, " -> ")
+        .replace(/\\leq|\\le(?![a-zA-Z])/g, " ≤ ")
+        .replace(/\\geq|\\ge(?![a-zA-Z])/g, " ≥ ")
+        .replace(/\\neq|\\ne(?![a-zA-Z])/g, " != ")
+        .replace(/\\times(?![a-zA-Z])/g, " * ")
+        .replace(/\\cdot(?![a-zA-Z])/g, " * ")
+        .replace(/\\quad|\\qquad/g, "  ")
+        .replace(/\\sum/g, "sum")
+        .replace(/\\infty/g, "infinity")
+        .replace(/\\ldots|\\dots/g, "...")
+        .replace(/\\left|\\right/g, "")
+        .replace(/\\\{/g, "{")
+        .replace(/\\\}/g, "}")
+        .replace(/_\{([^{}]+)\}/g, "_$1");
+      return out;
+    })
+    .join("");
 }
 
 /**
@@ -41,13 +79,21 @@ function extractFileReferences(text = "", knownFiles = []) {
 
 export default function CyraMarkdownMessage({
   content = "",
-  isDark = true,
+  isDark = undefined,
   palette = {},
   knownFiles = [],
   onOpenFileReference,
 }) {
+  const { theme } = useTheme();
+  const effectiveDark =
+    typeof isDark === "boolean"
+      ? isDark
+      : theme === "dark" ||
+        (typeof document !== "undefined" && document.documentElement.getAttribute("data-theme") === "dark");
+
   const html = useMemo(() => {
-    const raw = marked.parse(String(content || ""), {
+    const cleaned = formatReadableMath(content);
+    const raw = marked.parse(String(cleaned || ""), {
       gfm: true,
       breaks: true,
     });
@@ -59,14 +105,19 @@ export default function CyraMarkdownMessage({
     [content, knownFiles]
   );
 
-  const borderCol = palette.border || (isDark ? "#252938" : "#e2e8f0");
+  const borderCol = palette.border || (effectiveDark ? "#252938" : "#cbd5e1");
+  const textPrimary = effectiveDark ? "#e2e8f0" : "#0f172a";
+  const headingPrimary = effectiveDark ? "#f8fafc" : "#0f172a";
+  const codeBg = effectiveDark ? "#0b0d13" : "#f1f5f9";
+  const codeText = effectiveDark ? "#e2e8f0" : "#0f172a";
 
   return (
     <div className="space-y-2">
       <div
         className={`cyra-md text-[12.5px] leading-relaxed break-words ${
-          isDark ? "text-slate-200" : "text-slate-800"
+          effectiveDark ? "text-slate-200" : "text-slate-800"
         }`}
+        style={{ color: textPrimary }}
         dangerouslySetInnerHTML={{ __html: html }}
       />
 
@@ -79,9 +130,9 @@ export default function CyraMarkdownMessage({
               onClick={() => onOpenFileReference(ref.file, ref.line)}
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono transition-colors hover:opacity-90"
               style={{
-                backgroundColor: isDark ? "rgba(139,92,246,0.14)" : "rgba(139,92,246,0.1)",
-                border: `1px solid ${isDark ? "rgba(139,92,246,0.35)" : "rgba(139,92,246,0.28)"}`,
-                color: isDark ? "#c4b5fd" : "#6d28d9",
+                backgroundColor: effectiveDark ? "rgba(139,92,246,0.14)" : "rgba(139,92,246,0.1)",
+                border: `1px solid ${effectiveDark ? "rgba(139,92,246,0.35)" : "rgba(139,92,246,0.28)"}`,
+                color: effectiveDark ? "#c4b5fd" : "#6d28d9",
               }}
               title={`Open ${ref.filePath}${ref.line > 1 ? ` at line ${ref.line}` : ""}`}
             >
@@ -93,42 +144,47 @@ export default function CyraMarkdownMessage({
       )}
 
       <style>{`
+        .cyra-md { color: ${textPrimary}; }
         .cyra-md h1, .cyra-md h2, .cyra-md h3, .cyra-md h4 {
-          font-weight: 600;
-          margin: 0.55rem 0 0.25rem;
-          color: ${isDark ? "#f8fafc" : "#0f172a"};
+          font-weight: 700;
+          margin: 0.65rem 0 0.3rem;
+          color: ${headingPrimary} !important;
         }
         .cyra-md h1 { font-size: 0.98rem; }
         .cyra-md h2 { font-size: 0.92rem; }
         .cyra-md h3 { font-size: 0.86rem; }
-        .cyra-md p { margin: 0.25rem 0; }
-        .cyra-md ul, .cyra-md ol { margin: 0.3rem 0 0.4rem 1.1rem; list-style: disc; }
+        .cyra-md p { margin: 0.3rem 0; color: ${textPrimary}; }
+        .cyra-md ul, .cyra-md ol { margin: 0.35rem 0 0.45rem 1.2rem; list-style: disc; color: ${textPrimary}; }
         .cyra-md ol { list-style: decimal; }
-        .cyra-md li { margin: 0.12rem 0; }
-        .cyra-md strong { font-weight: 600; color: inherit !important; opacity: 1 !important; }
+        .cyra-md li { margin: 0.16rem 0; }
+        .cyra-md strong { font-weight: 700; color: ${headingPrimary} !important; opacity: 1 !important; }
         .cyra-md code {
           font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
           font-size: 0.88em;
-          padding: 0.08rem 0.3rem;
+          padding: 0.1rem 0.35rem;
           border-radius: 4px;
-          background: ${isDark ? "rgba(148,163,184,0.16)" : "rgba(15,23,42,0.07)"};
+          color: ${codeText};
+          background: ${effectiveDark ? "rgba(148,163,184,0.18)" : "rgba(15,23,42,0.08)"};
         }
         .cyra-md pre {
-          margin: 0.45rem 0;
-          padding: 0.55rem 0.7rem;
-          border-radius: 6px;
+          margin: 0.5rem 0;
+          padding: 0.65rem 0.8rem;
+          border-radius: 8px;
           overflow-x: auto;
-          background: ${isDark ? "#0b0d13" : "#f8fafc"};
+          background: ${codeBg};
+          color: ${codeText};
           border: 1px solid ${borderCol};
         }
-        .cyra-md pre code { background: transparent; padding: 0; font-size: 11.5px; }
-        .cyra-md table { width: 100%; border-collapse: collapse; margin: 0.45rem 0; font-size: 11.5px; }
-        .cyra-md th, .cyra-md td { border: 1px solid ${borderCol}; padding: 0.28rem 0.45rem; text-align: left; }
+        .cyra-md pre code { background: transparent; padding: 0; font-size: 12px; color: ${codeText}; }
+        .cyra-md table { width: 100%; border-collapse: collapse; margin: 0.5rem 0; font-size: 12px; color: ${textPrimary}; }
+        .cyra-md th, .cyra-md td { border: 1px solid ${borderCol}; padding: 0.35rem 0.5rem; text-align: left; }
+        .cyra-md th { background: ${effectiveDark ? "rgba(255,255,255,0.04)" : "rgba(15,23,42,0.04)"}; font-weight: 700; }
         .cyra-md blockquote {
-          border-left: 2px solid #8b5cf6;
-          padding-left: 0.6rem;
-          margin: 0.35rem 0;
-          opacity: 0.9;
+          border-left: 3px solid #8b5cf6;
+          padding-left: 0.65rem;
+          margin: 0.4rem 0;
+          color: ${textPrimary};
+          opacity: 0.92;
         }
       `}</style>
     </div>

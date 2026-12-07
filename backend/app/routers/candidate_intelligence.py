@@ -7,7 +7,7 @@ from app.core.dependencies import get_current_user
 from app.models.user import User
 from app.schemas.candidate_intelligence import UnifiedProfileResponse
 from app.services.unified_profile_service import build_unified_candidate_profile
-from app.ai.knowledge_graph.neo4j_client import neo4j_client
+from app.ai.knowledge_graph.neo4j_client import _normalize_neo4j_value, neo4j_client
 from app.ai.knowledge_graph.graph_queries import candidate_graph_queries
 from app.services.skill_intelligence_service import _norm_key, canonicalize_skill_name, classify_skill_category, get_skill_intelligence
 
@@ -156,7 +156,7 @@ def _build_neo4j_graph_payload(candidate_id: int, fallback_name: str) -> Dict[st
         nid = str(raw_id)
         if nid not in nodes_map:
             ntype = _pick_node_type(labels or [])
-            clean_props = dict(props or {})
+            clean_props = _normalize_neo4j_value(dict(props or {}))
             if ntype == "Candidate" and not clean_props.get("name"):
                 clean_props["name"] = fallback_name
             nodes_map[nid] = {
@@ -171,7 +171,7 @@ def _build_neo4j_graph_payload(candidate_id: int, fallback_name: str) -> Dict[st
     def _upsert_edge(src: str | None, tgt: str | None, rel_type: str | None, rel_props: Dict[str, Any]):
         if not src or not tgt or not rel_type:
             return
-        props = dict(rel_props or {})
+        props = _normalize_neo4j_value(dict(rel_props or {}))
         base = _REL_DISPLAY_MAP.get(rel_type, rel_type)
         is_gap = bool(props.get("is_gap"))
         display_rel = f"{base} (gap)" if (rel_type == "HAS_SKILL" and is_gap) else base

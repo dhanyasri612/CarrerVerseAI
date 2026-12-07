@@ -54,6 +54,7 @@ import {
 } from "../services/careerService";
 import { useAuth } from "../context/AuthContext";
 import { speakTextInLanguage } from "../services/speechService";
+import TeachingStudioSelectionView from "../components/TeachingStudioSelectionView";
 import "./TeachingStudioPage.css";
 import "./InterviewPage.css";
 
@@ -157,6 +158,7 @@ export default function TeachingStudioPage() {
 
   // Teaching Hub Telemetry Data State
   const [loadingHubData, setLoadingHubData] = useState(true);
+  const [hubError, setHubError] = useState("");
   const [hubLeetcode, setHubLeetcode] = useState(null);
   const [hubRepos, setHubRepos] = useState([]);
   const [hubResumes, setHubResumes] = useState([]);
@@ -168,6 +170,7 @@ export default function TeachingStudioPage() {
     async function loadHubTelemetry() {
       try {
         setLoadingHubData(true);
+        setHubError("");
         const [lcRes, repoRes, snapRes, resumeRes, progRes] = await Promise.allSettled([
           typeof getLeetCodeProfile === "function" ? getLeetCodeProfile() : Promise.resolve(null),
           typeof getGithubRepositories === "function"
@@ -179,6 +182,13 @@ export default function TeachingStudioPage() {
         ]);
 
         if (!isMounted) return;
+
+        const allFailed = [lcRes, repoRes, snapRes, resumeRes, progRes].every(
+          (r) => r.status === "rejected"
+        );
+        if (allFailed) {
+          setHubError("Unable to load your connected learning profile data.");
+        }
 
         if (lcRes.status === "fulfilled" && lcRes.value) {
           setHubLeetcode(lcRes.value);
@@ -204,6 +214,7 @@ export default function TeachingStudioPage() {
         }
       } catch (err) {
         console.warn("Could not load hub telemetry:", err);
+        if (isMounted) setHubError("Unable to load your connected learning profile data.");
       } finally {
         if (isMounted) setLoadingHubData(false);
       }
@@ -574,415 +585,17 @@ export default function TeachingStudioPage() {
     }
   };
 
-  // Derived user details for compact header
-  const hubDisplayName =
-    user?.full_name ||
-    user?.username ||
-    hubSnapshotData?.basic?.full_name ||
-    hubSnapshotData?.unified?.full_name ||
-    "Learner";
-
-  const hubTargetRole =
-    hubSnapshotData?.basic?.target_role ||
-    hubSnapshotData?.unified?.target_role ||
-    "Software Engineer";
-
-  const hubInitials = (hubDisplayName || "L")
-    .split(" ")
-    .filter(Boolean)
-    .map((p) => p[0])
-    .slice(0, 2)
-    .join("")
-    .toUpperCase();
-
-  // Card 1: LeetCode Learning telemetry
-  const isLeetCodeConnected = Boolean(
-    hubLeetcode &&
-      (hubLeetcode.total_solved != null ||
-        hubLeetcode.username ||
-        hubLeetcode.ranking != null)
-  );
-  const lcSolvedCount = hubLeetcode?.total_solved ?? 0;
-  const lcEasyCount = hubLeetcode?.easy_solved ?? 0;
-  const lcMediumCount = hubLeetcode?.medium_solved ?? 0;
-  const lcHardCount = hubLeetcode?.hard_solved ?? 0;
-  const lcWeakTopics = Array.isArray(hubLeetcode?.weak_topics)
-    ? hubLeetcode.weak_topics
-    : [];
-  const lcRecommendedTopic =
-    hubLeetcode?.recommended_topic ||
-    (lcWeakTopics.length > 0 ? lcWeakTopics[0] : "Dynamic Programming & Trees");
-
-  // Card 2: GitHub Learning telemetry
-  const isGithubConnected = Boolean(hubRepos && hubRepos.length > 0);
-  const ghRepoCount = hubRepos.length;
-  const ghLanguages = useMemo(() => {
-    const langSet = new Set();
-    hubRepos.forEach((r) => {
-      if (r?.language) langSet.add(r.language);
-      if (Array.isArray(r?.languages)) {
-        r.languages.forEach((l) => langSet.add(l));
-      }
-    });
-    return Array.from(langSet).slice(0, 4);
-  }, [hubRepos]);
-  const ghRecommendedRepo = hubRepos[0]?.name || hubRepos[0]?.full_name || null;
-  const ghImprovementArea =
-    hubRepos[0]?.improvement_area ||
-    "Architecture modularity, error boundaries & test coverage";
-
-  // Card 3: Resume Skill Learning telemetry
-  const rawSkills =
-    hubSnapshotData?.unified?.skills ||
-    hubSnapshotData?.basic?.skills ||
-    [];
-  const resumeSkillsList = useMemo(() => {
-    if (!Array.isArray(rawSkills)) return [];
-    return rawSkills
-      .map((s) => (typeof s === "string" ? s : s?.name))
-      .filter(Boolean);
-  }, [rawSkills]);
-  const hasResume = Boolean(
-    (hubResumes && hubResumes.length > 0) || resumeSkillsList.length > 0
-  );
-  const resumeSkillsCount = resumeSkillsList.length;
-  const topResumeSkills = resumeSkillsList.slice(0, 4);
-  const resumeWeakSkill =
-    hubSnapshotData?.unified?.skill_gaps?.[0] ||
-    hubSnapshotData?.unified?.weak_skills?.[0] ||
-    "System Design & Distributed Patterns";
-  const resumeRecommendedLesson = resumeSkillsList[0]
-    ? `${resumeSkillsList[0]} Core Patterns & Production Invariants`
-    : "Object-Oriented Design & Invariants";
-  const resumeLessonsCompleted = hubProgressData?.completed_lessons?.length || 0;
-  const resumeLessonsMastered = hubProgressData?.mastered_lessons?.length || 0;
-
   if (!isStudioWorkbench) {
     return (
-      <div className="teaching-hub-landing-page">
-        {/* Compact Header */}
-        <header className="teaching-hub-header">
-          <div className="teaching-hub-header-left">
-            <Link to="/dashboard" className="teaching-hub-brand-logo-link" title="CareerVerse AI Home">
-              <div className="teaching-hub-logo-mark">
-                <Sparkles size={16} />
-              </div>
-              <div className="teaching-hub-brand-text">
-                <span className="teaching-hub-brand-title">CareerVerse AI</span>
-                <span className="teaching-hub-brand-badge">
-                  <Bot size={11} /> AI Teaching &amp; Socratic Studio
-                </span>
-              </div>
-            </Link>
-
-            <div className="teaching-hub-header-divider" />
-
-            <div className="teaching-hub-header-titles">
-              <h1 className="teaching-hub-page-title">Teaching Hub</h1>
-              <p className="teaching-hub-page-subtitle">Choose your personalized learning path.</p>
-            </div>
-          </div>
-
-          <div className="teaching-hub-header-right">
-            <div className="teaching-hub-user-pill" title={hubDisplayName}>
-              <div className="teaching-hub-avatar-circle">{hubInitials}</div>
-              <div className="teaching-hub-user-info">
-                <span className="teaching-hub-user-name">{hubDisplayName}</span>
-                <span className="teaching-hub-user-role">{hubTargetRole}</span>
-              </div>
-            </div>
-          </div>
-        </header>
-
-        {/* Hub Main Body */}
-        <main className="teaching-hub-content-container">
-          <div className="teaching-hub-hero-section">
-            <div className="teaching-hub-eyebrow">TEACHING HUB</div>
-            <h2 className="teaching-hub-hero-title">Your skills. Your projects. Your learning path.</h2>
-            <p className="teaching-hub-hero-sub">
-              Personalized, Socratic learning grounded in your real-world problem solving history, GitHub repositories, and verified resume profile.
-            </p>
-          </div>
-
-          {loadingHubData ? (
-            <div className="teaching-hub-cards-grid" aria-busy="true">
-              {[1, 2, 3].map((idx) => (
-                <div key={idx} className="teaching-hub-card teaching-hub-card-skeleton">
-                  <div className="skeleton-icon-shimmer" />
-                  <div className="skeleton-line-shimmer title" />
-                  <div className="skeleton-line-shimmer desc" />
-                  <div className="skeleton-line-shimmer desc short" />
-                  <div className="skeleton-box-shimmer stats" />
-                  <div className="skeleton-btn-shimmer" />
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="teaching-hub-cards-grid" role="region" aria-label="Learning Paths">
-              {/* CARD 1: LeetCode Learning */}
-              <div
-                className="teaching-hub-card"
-                data-testid="hub-card-leetcode"
-                onClick={() => navigate("/ai/teaching/coding-profile")}
-              >
-                <div className="teaching-hub-card-top">
-                  <div className="teaching-hub-icon-wrapper leetcode">
-                    <Code2 size={24} />
-                  </div>
-                  <span className={`teaching-hub-connection-badge ${isLeetCodeConnected ? "connected" : "not-connected"}`}>
-                    <span className="badge-dot" />
-                    {isLeetCodeConnected ? "Connected" : "Not Connected"}
-                  </span>
-                </div>
-
-                <div className="teaching-hub-card-body">
-                  <h3 className="teaching-hub-card-title">LeetCode Learning</h3>
-                  <p className="teaching-hub-card-desc">
-                    Master data structures, algorithms, problem-solving patterns, and coding interview techniques using your actual problem-solving history.
-                  </p>
-
-                  <div className="teaching-hub-card-metrics">
-                    {isLeetCodeConnected ? (
-                      <>
-                        <div className="hub-metric-row primary">
-                          <span className="hub-metric-value">{lcSolvedCount}</span>
-                          <span className="hub-metric-label">Problems Solved</span>
-                        </div>
-
-                        <div className="hub-diff-pills-row">
-                          <span className="hub-diff-pill easy">
-                            <span className="diff-dot easy" /> Easy {lcEasyCount}
-                          </span>
-                          <span className="hub-diff-pill medium">
-                            <span className="diff-dot medium" /> Med {lcMediumCount}
-                          </span>
-                          <span className="hub-diff-pill hard">
-                            <span className="diff-dot hard" /> Hard {lcHardCount}
-                          </span>
-                        </div>
-
-                        {lcWeakTopics.length > 0 && (
-                          <div className="hub-metric-field">
-                            <span className="hub-field-label">Identified Weak Topics:</span>
-                            <div className="hub-pill-tags">
-                              {lcWeakTopics.slice(0, 3).map((topic) => (
-                                <span key={topic} className="hub-pill-tag">
-                                  {topic}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
-                        <div className="hub-metric-field">
-                          <span className="hub-field-label">Recommended Next:</span>
-                          <span className="hub-field-value accent">{lcRecommendedTopic}</span>
-                        </div>
-                      </>
-                    ) : (
-                      <div className="hub-empty-state">
-                        <AlertCircle size={18} className="hub-empty-icon" />
-                        <p className="hub-empty-text">
-                          Connect your LeetCode account to analyze problem-solving history, identify weak algorithmic patterns, and generate targeted practice.
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="teaching-hub-card-footer">
-                  <button
-                    type="button"
-                    className={`teaching-hub-action-btn ${isLeetCodeConnected ? "primary" : "secondary"}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      navigate("/ai/teaching/coding-profile");
-                    }}
-                  >
-                    <span>{isLeetCodeConnected ? "Continue Learning" : "Connect LeetCode"}</span>
-                    <ArrowRight size={15} />
-                  </button>
-                </div>
-              </div>
-
-              {/* CARD 2: GitHub Learning */}
-              <div
-                className="teaching-hub-card"
-                data-testid="hub-card-github"
-                onClick={() => navigate("/ai/teaching/repositories")}
-              >
-                <div className="teaching-hub-card-top">
-                  <div className="teaching-hub-icon-wrapper github">
-                    <FolderGit2 size={24} />
-                  </div>
-                  <span className={`teaching-hub-connection-badge ${isGithubConnected ? "connected" : "not-connected"}`}>
-                    <span className="badge-dot" />
-                    {isGithubConnected ? "Connected" : "Not Connected"}
-                  </span>
-                </div>
-
-                <div className="teaching-hub-card-body">
-                  <h3 className="teaching-hub-card-title">GitHub Learning</h3>
-                  <p className="teaching-hub-card-desc">
-                    Learn from your own repositories. Understand your code, explore architecture, improve code quality, and strengthen real-world engineering skills.
-                  </p>
-
-                  <div className="teaching-hub-card-metrics">
-                    {isGithubConnected ? (
-                      <>
-                        <div className="hub-metric-row primary">
-                          <span className="hub-metric-value">{ghRepoCount}</span>
-                          <span className="hub-metric-label">Connected {ghRepoCount === 1 ? "Repository" : "Repositories"}</span>
-                        </div>
-
-                        {ghLanguages.length > 0 && (
-                          <div className="hub-metric-field">
-                            <span className="hub-field-label">Languages &amp; Tech Detected:</span>
-                            <div className="hub-pill-tags">
-                              {ghLanguages.map((lang) => (
-                                <span key={lang} className="hub-pill-tag">
-                                  {lang}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
-                        {ghRecommendedRepo && (
-                          <div className="hub-metric-field">
-                            <span className="hub-field-label">Recommended Repository:</span>
-                            <span className="hub-field-value accent">{ghRecommendedRepo}</span>
-                          </div>
-                        )}
-
-                        <div className="hub-metric-field">
-                          <span className="hub-field-label">Areas for Improvement:</span>
-                          <span className="hub-field-value muted">{ghImprovementArea}</span>
-                        </div>
-                      </>
-                    ) : (
-                      <div className="hub-empty-state">
-                        <AlertCircle size={18} className="hub-empty-icon" />
-                        <p className="hub-empty-text">
-                          Connect your GitHub profile to index real codebases, explore architectural patterns, and receive Socratic codebase critique.
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="teaching-hub-card-footer">
-                  <button
-                    type="button"
-                    className={`teaching-hub-action-btn ${isGithubConnected ? "primary" : "secondary"}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      navigate("/ai/teaching/repositories");
-                    }}
-                  >
-                    <span>{isGithubConnected ? "Explore My Repositories" : "Connect GitHub"}</span>
-                    <ArrowRight size={15} />
-                  </button>
-                </div>
-              </div>
-
-              {/* CARD 3: Resume Skill Learning */}
-              <div
-                className="teaching-hub-card"
-                data-testid="hub-card-resume"
-                onClick={() => navigate("/ai/teaching/resume-skills")}
-              >
-                <div className="teaching-hub-card-top">
-                  <div className="teaching-hub-icon-wrapper resume">
-                    <GraduationCap size={24} />
-                  </div>
-                  <span className={`teaching-hub-connection-badge ${hasResume ? "connected" : "not-connected"}`}>
-                    <span className="badge-dot" />
-                    {hasResume ? "Connected" : "Upload Required"}
-                  </span>
-                </div>
-
-                <div className="teaching-hub-card-body">
-                  <h3 className="teaching-hub-card-title">Resume Skill Learning</h3>
-                  <p className="teaching-hub-card-desc">
-                    Turn your resume into a personalized learning roadmap. Study the skills you already have, strengthen weak areas, and learn technologies relevant to your projects and career goals.
-                  </p>
-
-                  <div className="teaching-hub-card-metrics">
-                    {hasResume ? (
-                      <>
-                        <div className="hub-metric-row primary">
-                          <span className="hub-metric-value">{resumeSkillsCount}</span>
-                          <span className="hub-metric-label">Verified Skills Extracted</span>
-                        </div>
-
-                        {topResumeSkills.length > 0 && (
-                          <div className="hub-metric-field">
-                            <span className="hub-field-label">Verified Resume Skills:</span>
-                            <div className="hub-pill-tags">
-                              {topResumeSkills.map((skill) => (
-                                <span key={skill} className="hub-pill-tag">
-                                  {skill}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
-                        <div className="hub-metric-field">
-                          <span className="hub-field-label">Skills Requiring Improvement:</span>
-                          <span className="hub-field-value muted">{resumeWeakSkill}</span>
-                        </div>
-
-                        <div className="hub-metric-field">
-                          <span className="hub-field-label">Recommended First Lesson:</span>
-                          <span className="hub-field-value accent">{resumeRecommendedLesson}</span>
-                        </div>
-
-                        {(resumeLessonsCompleted > 0 || resumeLessonsMastered > 0) && (
-                          <div className="hub-metric-field">
-                            <span className="hub-field-label">Learning Progress:</span>
-                            <span className="hub-field-value">
-                              {resumeLessonsMastered > 0
-                                ? `${resumeLessonsMastered} mastered, ${resumeLessonsCompleted} completed`
-                                : `${resumeLessonsCompleted} lessons completed`}
-                            </span>
-                          </div>
-                        )}
-                      </>
-                    ) : (
-                      <div className="hub-empty-state">
-                        <AlertCircle size={18} className="hub-empty-icon" />
-                        <p className="hub-empty-text">
-                          Upload your resume to extract verified skills, detect target role gaps, and generate customized multi-stage learning roadmaps.
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="teaching-hub-card-footer">
-                  <button
-                    type="button"
-                    className={`teaching-hub-action-btn ${hasResume ? "primary" : "secondary"}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      navigate(hasResume ? "/ai/teaching/resume-skills" : "/resumes");
-                    }}
-                  >
-                    <span>{hasResume ? "Start Learning" : "Upload Resume"}</span>
-                    <ArrowRight size={15} />
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          <div className="teaching-hub-footer-hint">
-            <span>Select a path to continue learning.</span>
-          </div>
-        </main>
-      </div>
+      <TeachingStudioSelectionView
+        loading={loadingHubData}
+        error={hubError}
+        hubLeetcode={hubLeetcode}
+        hubRepos={hubRepos}
+        hubResumes={hubResumes}
+        hubSnapshotData={hubSnapshotData}
+        hubProgressData={hubProgressData}
+      />
     );
   }
 

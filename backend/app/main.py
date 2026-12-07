@@ -36,8 +36,28 @@ from app.models.interview_session import InterviewSession
 from app.models.teaching_progress import TeachingProgress
 from app.models.profile_quiz_session import ProfileQuizSession
 from app.models.course_document import CourseDocument
-from app.models.proctoring_event import ProctoringEvent
+from app.models.proctoring_event import ProctoringEvent, ProctoringSession
 from app.models.skill_intelligence_cache import SkillIntelligenceCache
+from app.models.career_intelligence import CareerIntelligenceReport
+from app.models.adaptive_dsa import (
+    AdaptiveDsaProblem,
+    AdaptiveDsaAttempt,
+    StudentTopicMastery,
+    AdaptiveDsaTutorMessage,
+)
+from app.models.career_copilot import (
+    CopilotConversation,
+    CopilotMessage,
+)
+from app.models.project_builder import (
+    ProjectWorkspace,
+    ProjectPlan,
+    ProjectMilestone,
+    ProjectTask,
+    ProjectMentorConversation,
+    ProjectMentorMessage,
+    ProjectGithubReview,
+)
 
 from app.routers import (
     auth,
@@ -56,8 +76,12 @@ from app.routers import (
     linkedin,
     certification,
     candidate_intelligence,
+    career_intelligence,
     ai,
+    adaptive_dsa,
     course_document,
+    career_copilot,
+    project_builder,
 )
 
 Base.metadata.create_all(bind=engine)
@@ -91,9 +115,13 @@ app.include_router(hackerrank.router)
 app.include_router(linkedin.router)
 app.include_router(certification.router)
 app.include_router(candidate_intelligence.router)
+app.include_router(career_intelligence.router)
 app.include_router(ai.router)
+app.include_router(adaptive_dsa.router)
 app.include_router(course_document.router)
 app.include_router(course_document.router, prefix="/api/v1")
+app.include_router(career_copilot.router)
+app.include_router(project_builder.router)
 
 
 @app.get("/", tags=["Health Check"])

@@ -5,6 +5,7 @@ import {
   Code2,
   Compass,
   FileText,
+  FolderGit2,
   GraduationCap,
   History,
   Layers,
@@ -21,6 +22,8 @@ export const NAV_GROUPS = [
     label: "Overview",
     items: [
       { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
+      { label: "Career Copilot", href: "/career-copilot", icon: Sparkles },
+      { label: "Project Builder", href: "/project-builder", icon: FolderGit2 },
     ],
   },
   {
@@ -30,7 +33,6 @@ export const NAV_GROUPS = [
       { label: "Skill Gap Analysis", href: "/skill-gap", icon: Target },
       { label: "Career Discovery", href: "/career-discovery", icon: Compass },
       { label: "Learning Roadmap", href: "/career-roadmap", icon: Map },
-      { label: "Career Compass", href: "/career-quiz", icon: Sparkles },
     ],
   },
   {
@@ -48,7 +50,6 @@ export const NAV_GROUPS = [
     label: "Account",
     items: [
       { label: "Profile", href: "/profile", icon: User },
-      { label: "Resume & Evidence", href: "/resume", icon: FileText },
     ],
   },
 ];

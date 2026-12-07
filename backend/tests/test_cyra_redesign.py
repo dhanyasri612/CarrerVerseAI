@@ -295,3 +295,87 @@ def test_empty_or_whitespace_answer_handling():
     assert eval_spaces.score <= 1
     assert eval_spaces.evaluation_status == "failed"
 
+
+def test_cyra_chat_persistence_isolation_and_separation(db, candidate):
+    """
+    Cyra chat persists session-linked conversation history inside adaptive_state['cyra_chat_history']
+    with ownership checks, WITHOUT modifying official transcript, question_number, status, or final_report.
+    """
+    from unittest.mock import patch, MagicMock
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.core.dependencies import get_current_user
+    from app.models.user import User
+
+    sess_id = f"test-chat-sep-{uuid.uuid4().hex[:8]}"
+    session = InterviewSession(
+        session_id=sess_id,
+        candidate_id=candidate.id,
+        interview_mode="dsa",
+        language="ta",
+        status="active",
+        question_number=2,
+        transcript=[{"question": "Initial Q", "answer": "My draft", "evaluation": None}],
+        adaptive_state={"proficiency_tier": "mid"},
+    )
+    db.add(session)
+    db.commit()
+
+    other_user = db.query(User).filter(User.id != candidate.id).first()
+    if not other_user:
+        other_user = User(email=f"other_chat_{uuid.uuid4().hex[:6]}@example.com", name="Other", hashed_password="x", role_id=1)
+        db.add(other_user)
+        db.commit()
+        db.refresh(other_user)
+
+    mock_provider = MagicMock()
+    mock_provider.generate_text.return_value = MagicMock(content="Hint 1: Think about monotonic stacks.")
+
+    client = TestClient(app)
+    app.dependency_overrides[get_current_user] = lambda: candidate
+    try:
+        with patch("app.ai.providers.factory.get_model_provider", return_value=mock_provider):
+            res = client.post(
+                "/ai/career/interview/cyra-chat",
+                json={
+                    "message": "Give me a hint",
+                    "action_type": "hint",
+                    "interview_mode": "dsa",
+                    "interview_stage": "DSA & Coding · Question 2 of 5",
+                    "programming_language": "Python 3",
+                    "session_id": sess_id,
+                    "language": "ta",
+                },
+            )
+        assert res.status_code == 200
+        assert "Hint 1" in res.json()["reply"]
+
+        # History is persisted cleanly
+        hist_res = client.get(f"/ai/career/interview/session/{sess_id}/cyra-chat")
+        assert hist_res.status_code == 200
+        msgs = hist_res.json()["messages"]
+        assert len(msgs) == 2
+        assert msgs[0]["sender"] == "user"
+        assert msgs[1]["sender"] == "cyra"
+
+        # Official interview transcript, question_number, status unchanged
+        db.refresh(session)
+        assert session.question_number == 2
+        assert session.status == "active"
+        assert len(session.transcript) == 1
+        assert session.final_report is None
+
+        # Other user cannot read or post into candidate's Cyra chat session
+        app.dependency_overrides[get_current_user] = lambda: other_user
+        assert client.get(f"/ai/career/interview/session/{sess_id}/cyra-chat").status_code == 404
+        assert (
+            client.post(
+                "/ai/career/interview/cyra-chat",
+                json={"message": "Peek", "session_id": sess_id},
+            ).status_code
+            == 404
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+

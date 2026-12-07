@@ -1075,13 +1075,19 @@ def ask_adaptive_dsa_tutor(
                 f"Student code ({language}):\n{code[:1200]}\n\n"
                 "Respond concisely in clean Markdown. Never reveal the full solution unless action_type is 'optimal_solution'."
             )
-            ai_resp = provider.generate(
-                system_prompt="You are Cyra, an expert DSA tutor. Be concise, Socratic, and practical.",
+            ai_resp = provider.generate_text(
+                system_prompt=(
+                    "You are Cyra, an expert DSA tutor. Explain concepts simply, clearly, and practically in short Markdown paragraphs and bullet points. "
+                    "NEVER output raw LaTeX delimiters (\\[...\\], \\(...\\), $$...$$) or TeX macros (\\text{}, \\underbrace{}, \\Longleftrightarrow). "
+                    "Instead, write formulas clearly using inline code backticks (e.g. `prefix[r] - prefix[l - 1] == k`), plain English, and Unicode symbols (≤, ≥, ->, <=>). "
+                    "Never reveal the full solution unless action_type is 'optimal_solution'."
+                ),
                 user_message=prompt,
-                response_schema={},
                 max_completion_tokens=700,
             )
             reply = (ai_resp.content or "").strip()
+            if not reply:
+                raise ValueError("Empty tutor reply")
         except Exception:
             if action_type == "explain_concept":
                 reply = f"**Core Pattern ({problem.pattern}):** Focus on {', '.join(problem.prerequisite_concepts_json or [problem.topic])}."

@@ -15,7 +15,7 @@ from app.models.job import Job
 from app.models.interview_session import InterviewSession
 from app.models.teaching_progress import TeachingProgress
 from app.models.course_document import CourseDocument
-from app.models.proctoring_event import ProctoringEvent
+from app.models.proctoring_event import ProctoringEvent, ProctoringSession
 from app.models.career_roadmap import (
     CareerRoadmap,
     RoadmapVersion,
@@ -29,6 +29,26 @@ from app.models.dsa_studio import (
     PlatformSyncLog,
 )
 from app.models.question_bank import SavedQuestion
+from app.models.adaptive_dsa import (
+    AdaptiveDsaProblem,
+    AdaptiveDsaAttempt,
+    StudentTopicMastery,
+    AdaptiveDsaTutorMessage,
+)
+from app.models.career_copilot import (
+    CopilotConversation,
+    CopilotMessage,
+)
+from app.models.project_builder import (
+    ProjectWorkspace,
+    ProjectPlan,
+    ProjectMilestone,
+    ProjectTask,
+    ProjectMentorConversation,
+    ProjectMentorMessage,
+    ProjectGithubReview,
+    ProjectRecommendationRecord,
+)
 
 __all__ = [
     "Role",
@@ -49,6 +69,7 @@ __all__ = [
     "TeachingProgress",
     "CourseDocument",
     "ProctoringEvent",
+    "ProctoringSession",
     "CareerRoadmap",
     "RoadmapVersion",
     "RoadmapMilestone",
@@ -58,4 +79,18 @@ __all__ = [
     "CandidateProblemStatus",
     "PlatformSyncLog",
     "SavedQuestion",
+    "AdaptiveDsaProblem",
+    "AdaptiveDsaAttempt",
+    "StudentTopicMastery",
+    "AdaptiveDsaTutorMessage",
+    "CopilotConversation",
+    "CopilotMessage",
+    "ProjectWorkspace",
+    "ProjectPlan",
+    "ProjectMilestone",
+    "ProjectTask",
+    "ProjectMentorConversation",
+    "ProjectMentorMessage",
+    "ProjectGithubReview",
+    "ProjectRecommendationRecord",
 ]

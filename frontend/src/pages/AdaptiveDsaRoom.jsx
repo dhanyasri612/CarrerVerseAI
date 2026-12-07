@@ -736,7 +736,7 @@ function SubmitResultPanel({ result }) {
 
 /* ─────────────────────────── Cyra Tutor Panel ─────────────────────────── */
 
-function CyraTutorPanel({ problemId, language, currentCode, hasSubmitted }) {
+function CyraTutorPanel({ problemId, language, currentCode, hasSubmitted, isDark }) {
   const [open, setOpen] = useState(true);
   const [messages, setMessages] = useState([
     {
@@ -750,7 +750,7 @@ function CyraTutorPanel({ problemId, language, currentCode, hasSubmitted }) {
   const bottomRef = useRef(null);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    bottomRef.current?.scrollIntoView?.({ behavior: "smooth" });
   }, [messages]);
 
   const callTutor = async (actionType, msg = "") => {
@@ -770,10 +770,11 @@ function CyraTutorPanel({ problemId, language, currentCode, hasSubmitted }) {
         code: currentCode,
         language,
       });
+      const replyText = res?.reply || res?.response || res?.message || "Done!";
       setMessages((prev) => [
         ...prev,
         { role: "student", content: msg || actionType.replace(/_/g, " ") },
-        { role: "cyra", content: res.response || res.message || "Done!" },
+        { role: "cyra", content: replyText },
       ]);
     } catch (err) {
       setMessages((prev) => [
@@ -798,9 +799,10 @@ function CyraTutorPanel({ problemId, language, currentCode, hasSubmitted }) {
         code: currentCode,
         language,
       });
+      const replyText = res?.reply || res?.response || res?.message || "Let me help!";
       setMessages((prev) => [
         ...prev,
-        { role: "cyra", content: res.response || res.message || "Let me help!" },
+        { role: "cyra", content: replyText },
       ]);
     } catch (err) {
       setMessages((prev) => [...prev, { role: "cyra", content: `⚠️ ${getApiError(err)}` }]);
@@ -848,7 +850,7 @@ function CyraTutorPanel({ problemId, language, currentCode, hasSubmitted }) {
             {messages.map((m, i) => (
               <div key={i} className={`adr-tutor-msg adr-tutor-msg-${m.role}`}>
                 {m.role === "cyra" ? (
-                  <CyraMarkdownMessage content={m.content} />
+                  <CyraMarkdownMessage content={m.content} isDark={isDark} />
                 ) : (
                   <span className="adr-student-bubble">{m.content}</span>
                 )}
@@ -1155,6 +1157,7 @@ export default function AdaptiveDsaRoom() {
                   language={language}
                   currentCode={currentCode}
                   hasSubmitted={hasSubmitted}
+                  isDark={theme === "dark"}
                 />
               </>
             ) : (

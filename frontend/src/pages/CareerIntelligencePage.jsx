@@ -1,915 +1,1144 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowLeft,
   ArrowRight,
-  BookOpen,
-  Brain,
+  Award,
+  BarChart3,
+  Calendar,
   Check,
   CheckCircle2,
-  Copy,
-  ExternalLink,
+  ChevronDown,
+  Code2,
+  Database,
+  Download,
   FileText,
+  FolderGit2,
   GitBranch,
-  Layers3,
-  Printer,
+  GitCompareArrows,
+  Globe,
+  GraduationCap,
+  Home,
+  Info,
+  Layers,
+  Map,
+  Mic,
+  MoreVertical,
   RefreshCw,
-  RotateCcw,
-  ShieldCheck,
+  Server,
+  Share2,
   Sparkles,
   Target,
+  Terminal,
+  TrendingUp,
   UserRound,
+  Users,
   Zap,
 } from "lucide-react";
-import { EmptyState, ErrorState } from "../components/AsyncState";
 import { getApiError } from "../services/api";
-import { aiIntelligence, getProfileSnapshot } from "../services/careerService";
+import {
+  downloadCareerIntelligenceReportPdf,
+  generateCareerIntelligenceReport,
+  getCareerIntelligenceOverview,
+  getCareerIntelligenceProfileEvidence,
+  getCareerIntelligenceReport,
+  listCareerIntelligenceReports,
+  toggleCareerIntelligenceReportShare,
+  updateCareerIntelligencePlanTask,
+} from "../services/careerService";
 import { useAIActivity } from "../context/AIActivityContext";
-import { marked } from "marked";
+import {
+  CompareReportsModal,
+  REPORT_SECTIONS,
+  SectionContent,
+  badgeTone,
+  normalizeAssessmentLabel,
+} from "../components/career/CareerIntelligenceSections";
 import "../careerIntelligence.css";
 
-function formatMarkdownReport(input) {
-  if (!input) return "";
-  let text = String(input).replace(/\\n/g, "\n");
-
-  // 1. Separate headings followed immediately by table or text:
-  // e.g. "## Verified Facts (from the retrieved context) | Item | Detail | Confidence |"
-  text = text.replace(/(#{1,4}[^\n\|]+?)\s*\|\s*([A-Za-z])/g, "$1\n\n| $2");
-
-  // 2. If a heading is preceded by non-newline characters:
-  text = text.replace(/([^\n\s])\s+(#{1,4}\s+)/g, "$1\n\n$2");
-
-  // 3. Separate blockquotes (e.g. "| > *Note:*" or "text > *Note:*")
-  text = text.replace(/\|\s*>\s*/g, "|\n\n> ");
-  text = text.replace(/([^\n\s])\s+(>\s*\*?Note\*?:?)/g, "$1\n\n$2");
-
-  // 4. Separate horizontal rules (e.g. "text --- ## Heading" or "| --- ## Heading")
-  text = text.replace(/\|\s+---\s+(#{1,4}|[A-Za-z])/g, "|\n\n---\n\n$1");
-  text = text.replace(/([A-Za-z0-9\.\>])\s+---\s+(#{1,4}|[A-Za-z])/g, "$1\n\n---\n\n$2");
-
-  // 5. In tables: insert newline between rows (| |)
-  text = text.replace(/\|\s*\|\s*/g, "|\n| ");
-
-  // 6. Separate list items after headings or text (e.g. "### Caveats - The current profile...")
-  text = text.replace(/(#{1,4}[^\n]+?)\s*-\s+([A-Za-z])/g, "$1\n\n- $2");
-  text = text.replace(/([^\n])\s+-\s+([A-Za-z])/g, "$1\n- $2");
-
-  return text.trim();
-}
-
-function MarkdownReport({ content, className = "" }) {
-  const cleaned = content ? formatMarkdownReport(content) : "";
-  const html = useMemo(() => {
-    if (!cleaned) return "";
-    try {
-      return marked.parse(cleaned, { gfm: true, breaks: true });
-    } catch {
-      return cleaned;
-    }
-  }, [cleaned]);
-
-  if (!content) return null;
-
-  return (
-    <div
-      className={`cv-markdown-content ${className}`}
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
-  );
-}
-
-const DEFAULT_QUERY =
-  "Based on everything CareerVerse knows about me, what should I focus on next in my career?";
-
-const PRESET_QUERIES = [
-  {
-    label: "360° Career Dossier",
-    query: "Based on everything CareerVerse knows about me, what should I focus on next in my career?",
-    icon: Sparkles,
-  },
-  {
-    label: "SDE-1 to SDE-2 Promotion",
-    query: "Evaluate my profile against senior software engineering benchmarks and outline priority gaps to reach the next level.",
-    icon: Target,
-  },
-  {
-    label: "Backend & Systems Pivot",
-    query: "Recommend high-throughput backend infrastructure roles, evaluate my skill gaps, and prepare technical interview focus areas.",
-    icon: Layers3,
-  },
-  {
-    label: "Interview Readiness Audit",
-    query: "Analyze my technical and behavioral interview readiness, generate target questions, and outline a 30-day prep roadmap.",
-    icon: Brain,
-  },
+const DEFAULT_ROLES = [
+  "Backend Developer",
+  "Full-Stack Developer",
+  "Software Engineer",
+  "Frontend Developer",
+  "Data Engineer",
+  "AI/ML Engineer",
+  "DevOps Engineer",
 ];
 
-const TEAM = [
-  ["profile", "Career Profile Analyst", UserRound, "Resume & GitHub Signals"],
-  ["recommendation", "Career Navigator", Target, "Direction Matching"],
-  ["evaluation", "Skill Gap Analyst", Layers3, "Competency Delta"],
-  ["roadmap", "Career Pathfinder", BookOpen, "Milestone Architecture"],
-  ["interview", "Interview Strategist", FileText, "Interview Blueprint"],
-  ["virtual_interview", "Virtual AI Interviewer", Brain, "Live Interactive Drill"],
-  ["interview_evaluator", "Interview Evaluator", CheckCircle2, "Response Assessment"],
-  ["synthesis", "Career Intelligence Synthesizer", Sparkles, "Executive Dossier"],
+const ANALYSIS_FOCUS_OPTIONS = [
+  { value: "comprehensive", label: "Comprehensive (15 Sections)" },
+  { value: "technical_dsa", label: "Technical & DSA Deep-Dive" },
+  { value: "role_skill_gaps", label: "Role & Skill Gap Audit" },
+  { value: "interview_roadmap", label: "Interview & Roadmap Focus" },
 ];
 
-function friendlyError(error) {
-  const status = error?.response?.status;
-  if (status === 401) return "Your session has expired. Please sign in again.";
-  if ([429, 502, 503, 504].includes(status)) {
-    return "Career Intelligence is temporarily unavailable. Please try again shortly.";
+const LANGUAGE_OPTIONS = [
+  { value: "en", label: "English (Global)" },
+  { value: "ta", label: "தமிழ் (Tamil)" },
+  { value: "hi", label: "हिन्दी (Hindi)" },
+  { value: "te", label: "తెలుగు (Telugu)" },
+  { value: "mr", label: "मराठी (Marathi)" },
+  { value: "kn", label: "ಕನ್ನಡ (Kannada)" },
+];
+
+const TOP_TABS = [
+  { key: "overview", label: "Overview", icon: Home, sectionId: null },
+  { key: "skills", label: "Skills", icon: GraduationCap, sectionId: 3 },
+  { key: "dsa", label: "DSA", icon: Code2, sectionId: 4 },
+  { key: "projects", label: "Projects", icon: FolderGit2, sectionId: 5 },
+  { key: "interviews", label: "Interviews", icon: Mic, sectionId: 6 },
+  { key: "roles", label: "Roles", icon: Users, sectionId: 8 },
+  { key: "gaps", label: "Gaps", icon: AlertTriangle, sectionId: 9 },
+  { key: "roadmap", label: "Roadmap", icon: Map, sectionId: 11 },
+];
+
+const MORE_SECTIONS = REPORT_SECTIONS.filter((s) => s.tab === "more");
+
+function formatShortDate(iso) {
+  if (!iso) return "Not generated yet";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso).slice(0, 10);
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+}
+
+function getInitials(name) {
+  const parts = String(name || "CV").trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "CV";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function roleIcon(roleName) {
+  const r = String(roleName || "").toLowerCase();
+  if (r.includes("backend")) return Code2;
+  if (r.includes("full")) return Layers;
+  if (r.includes("data")) return Database;
+  if (r.includes("ai") || r.includes("ml")) return Sparkles;
+  if (r.includes("devops")) return Server;
+  return Terminal;
+}
+
+function sourceIcon(key) {
+  switch (key) {
+    case "resume":
+      return FileText;
+    case "github":
+      return GitBranch;
+    case "leetcode":
+      return Code2;
+    case "hackerrank":
+      return Award;
+    case "mock_interviews":
+      return Mic;
+    default:
+      return Map;
   }
-  if (status === 400 || status === 422) {
-    return "The career question could not be processed. Please try a more specific question.";
-  }
-  return getApiError(error, "Career Intelligence could not complete this report.");
-}
-
-function listFrom(value) {
-  if (!Array.isArray(value)) return [];
-  return value.filter((item) => typeof item === "string" && item.trim());
-}
-
-function valueList(value) {
-  return Array.isArray(value) ? value : [];
-}
-
-function hasProfileSignals(profile) {
-  return [
-    profile?.unified_skills?.length,
-    profile?.projects?.length,
-    profile?.experience?.length,
-    profile?.certifications_summary?.total_certifications,
-    profile?.resume_summary?.uploaded,
-    profile?.github_summary?.connected,
-    profile?.leetcode_summary?.connected,
-    profile?.hackerrank_summary?.connected,
-  ].some(Boolean);
 }
 
 export default function CareerIntelligencePage() {
   const [searchParams] = useSearchParams();
   const { startActivity, endActivity } = useAIActivity();
-  const [query, setQuery] = useState(DEFAULT_QUERY);
-  const [role, setRole] = useState(searchParams.get("role") || "");
-  const [language, setLanguage] = useState("en");
-  const [result, setResult] = useState(null);
+
+  const [overview, setOverview] = useState(null);
+  const [evidence, setEvidence] = useState(null);
+  const [reports, setReports] = useState([]);
+  const [activeReport, setActiveReport] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [generating, setGenerating] = useState(false);
+  const [downloadingId, setDownloadingId] = useState(null);
+  const [sharing, setSharing] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [profile, setProfile] = useState(null);
-  const [profileLoading, setProfileLoading] = useState(true);
-  const [copiedBrief, setCopiedBrief] = useState(false);
+  const [taskBusyId, setTaskBusyId] = useState(null);
+
+  const [targetRole, setTargetRole] = useState(searchParams.get("role") || "Backend Developer");
+  const [analysisFocus, setAnalysisFocus] = useState("comprehensive");
+  const [language, setLanguage] = useState("en");
+
+  const [activeTab, setActiveTab] = useState("overview");
+  const [activeSectionId, setActiveSectionId] = useState(1);
+  const [fullReportMode, setFullReportMode] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [showAllHistory, setShowAllHistory] = useState(false);
+  const [openMenuId, setOpenMenuId] = useState(null);
+  const [compareIds, setCompareIds] = useState([]);
+  const [compareReports, setCompareReports] = useState(null);
+  const [selectedRoleCard, setSelectedRoleCard] = useState(null);
+
+  const sectionPanelRef = useRef(null);
+  const moreMenuRef = useRef(null);
+
+  const loadWorkspace = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const [ovRes, evRes, listRes] = await Promise.all([
+        getCareerIntelligenceOverview(),
+        getCareerIntelligenceProfileEvidence(),
+        listCareerIntelligenceReports(25),
+      ]);
+      setOverview(ovRes || null);
+      setEvidence(evRes?.evidence || null);
+      const reportList = Array.isArray(listRes?.reports) ? listRes.reports : [];
+      setReports(reportList);
+
+      const urlRole = searchParams.get("role");
+      if (urlRole) {
+        setTargetRole(urlRole);
+      } else if (ovRes?.latest_report?.target_role) {
+        setTargetRole(ovRes.latest_report.target_role);
+      } else if (evRes?.evidence?.roadmap_summary?.target_role) {
+        setTargetRole(evRes.evidence.roadmap_summary.target_role);
+      }
+
+      if (reportList.length > 0) {
+        const detailRes = await getCareerIntelligenceReport(reportList[0].id);
+        setActiveReport(detailRes?.report || null);
+      } else {
+        setActiveReport(null);
+      }
+    } catch (err) {
+      setError(getApiError(err, "Unable to load Career Intelligence data."));
+    } finally {
+      setLoading(false);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
-    let cancelled = false;
-    getProfileSnapshot()
-      .then((snapshot) => {
-        if (!cancelled) setProfile(snapshot?.unified || null);
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setProfileLoading(false);
-      });
-    return () => {
-      cancelled = true;
+    loadWorkspace();
+  }, [loadWorkspace]);
+
+  useEffect(() => {
+    const onDocClick = (e) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target)) {
+        setMoreOpen(false);
+      }
+      if (!e.target.closest?.(".ci-history-menu-wrap")) {
+        setOpenMenuId(null);
+      }
     };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
   }, []);
 
-  const runReport = async (event, customQuery) => {
-    event?.preventDefault();
-    const activeQuery = (customQuery || query).trim();
-    if (!activeQuery) {
-      setError("Tell Career Intelligence what you want to understand next.");
-      return;
-    }
-    setBusy(true);
+  const handleGenerateReport = async (e) => {
+    e?.preventDefault();
+    setGenerating(true);
     setError("");
-    setResult(null);
-    startActivity("intelligence", "Career Intelligence Core", "Synthesizing multi-agent career dossier...");
-
+    startActivity("intelligence", "Career Intelligence", `Generating ${targetRole} Career Intelligence Report...`);
     try {
-      const data = await aiIntelligence(activeQuery, role.trim() || null, language || null);
-      setResult(data);
+      const res = await generateCareerIntelligenceReport({
+        targetRole,
+        language,
+        analysisFocus,
+      });
+      const created = res?.report || null;
+      if (created) {
+        setActiveReport(created);
+        setActiveTab("overview");
+        setActiveSectionId(1);
+        setFullReportMode(false);
+        const [listRes, ovRes] = await Promise.all([
+          listCareerIntelligenceReports(25),
+          getCareerIntelligenceOverview(),
+        ]);
+        setReports(Array.isArray(listRes?.reports) ? listRes.reports : [created]);
+        setOverview(ovRes || null);
+      }
       endActivity("completed", "Career Intelligence report generated");
     } catch (err) {
-      setError(friendlyError(err));
-      endActivity("error", "Intelligence synthesis failed");
+      setError(getApiError(err, "Report generation failed. Please try again."));
+      endActivity("error", "Report generation failed");
     } finally {
-      setBusy(false);
+      setGenerating(false);
     }
   };
 
-  const handleCopyBrief = () => {
-    if (!result) return;
-    const textToCopy = `Career Intelligence Report\nTarget Role: ${result.target_role || "Engineering Focus"}\n\nSummary:\n${result.summary || ""}\n\nKey Strategic Guidance:\n${result.final_guidance || ""}`;
-    navigator.clipboard?.writeText(textToCopy);
-    setCopiedBrief(true);
-    setTimeout(() => setCopiedBrief(false), 2000);
+  const handleOpenReport = async (reportId) => {
+    setError("");
+    setOpenMenuId(null);
+    try {
+      const res = await getCareerIntelligenceReport(reportId);
+      if (res?.report) {
+        setActiveReport(res.report);
+        if (res.report.target_role) setTargetRole(res.report.target_role);
+        setActiveTab("overview");
+        setActiveSectionId(1);
+        setFullReportMode(false);
+      }
+    } catch (err) {
+      setError(getApiError(err, "Unable to open the selected report."));
+    }
   };
 
-  const reportHasContent = useMemo(() => {
-    if (!result) return false;
-    return Boolean(
-      result.summary ||
-        result.final_guidance ||
-        result.recommendations?.length ||
-        result.skill_gaps?.length ||
-        result.interview_preparation?.length ||
-        result.interview_details
+  const handleDownloadPdf = async (reportId) => {
+    const idToDownload = reportId || activeReport?.id;
+    if (!idToDownload) return;
+    setDownloadingId(idToDownload);
+    setOpenMenuId(null);
+    setError("");
+    try {
+      const blob = await downloadCareerIntelligenceReportPdf(idToDownload);
+      const url = window.URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
+      const a = document.createElement("a");
+      a.href = url;
+      const roleSlug = (activeReport?.target_role || "career").replace(/[^a-z0-9]+/gi, "_");
+      a.download = `careerverse_${roleSlug}_report.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(getApiError(err, "Unable to download PDF report."));
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
+  const handleShareReport = async () => {
+    if (!activeReport?.id) return;
+    setSharing(true);
+    setError("");
+    try {
+      const res = await toggleCareerIntelligenceReportShare(activeReport.id, true);
+      const token = res?.share_token;
+      setActiveReport((prev) => (prev ? { ...prev, is_shared: true, share_token: token } : prev));
+      if (token) {
+        const apiBase = import.meta.env.VITE_API_BASE_URL || window.location.origin;
+        const shareUrl = `${apiBase}/career-intelligence/shared/${token}`;
+        await navigator.clipboard?.writeText(shareUrl);
+        setShareCopied(true);
+        setTimeout(() => setShareCopied(false), 2600);
+      }
+    } catch (err) {
+      setError(getApiError(err, "Unable to enable report sharing."));
+    } finally {
+      setSharing(false);
+    }
+  };
+
+  const handleTogglePlanTask = async (taskId, completed) => {
+    if (!activeReport?.id) return;
+    setTaskBusyId(taskId);
+    try {
+      const res = await updateCareerIntelligencePlanTask(activeReport.id, taskId, completed);
+      setActiveReport((prev) =>
+        prev ? { ...prev, plan_progress: res?.plan_progress || { ...(prev.plan_progress || {}), [taskId]: completed } } : prev
+      );
+    } catch (err) {
+      setError(getApiError(err, "Failed to update task progress."));
+    } finally {
+      setTaskBusyId(null);
+    }
+  };
+
+  const handleToggleCompare = async (reportId) => {
+    setOpenMenuId(null);
+    setCompareIds((prev) => {
+      const exists = prev.includes(reportId);
+      const next = exists ? prev.filter((id) => id !== reportId) : [...prev.slice(-1), reportId];
+      if (next.length === 2) {
+        Promise.all([getCareerIntelligenceReport(next[0]), getCareerIntelligenceReport(next[1])])
+          .then(([r1, r2]) => {
+            if (r1?.report && r2?.report) {
+              setCompareReports([r1.report, r2.report]);
+            }
+          })
+          .catch((err) => setError(getApiError(err, "Unable to compare the selected reports.")));
+      }
+      return next;
+    });
+  };
+
+  const navigateToSection = (sectionId, tabKey = null) => {
+    const sec = REPORT_SECTIONS.find((s) => s.id === sectionId);
+    setActiveSectionId(sectionId);
+    setActiveTab(tabKey || sec?.tab || "overview");
+    setFullReportMode(false);
+    setMoreOpen(false);
+    setTimeout(() => {
+      sectionPanelRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    }, 40);
+  };
+
+  const handleTopTabClick = (tab) => {
+    if (tab.key === "overview") {
+      setActiveTab("overview");
+      setActiveSectionId(1);
+      setFullReportMode(false);
+      setMoreOpen(false);
+      return;
+    }
+    navigateToSection(tab.sectionId, tab.key);
+  };
+
+  const rep = activeReport?.report || {};
+  const ev = rep.profile_evidence || evidence || {};
+  const student = rep.student || ev.student || {};
+  const connectedSources = ev.connected_sources || [];
+  const availableSourcesCount = (ev.available_sources || []).length;
+  const totalSourcesCount = connectedSources.length || 6;
+
+  const readinessAssessment = rep.readiness_assessment || {};
+  const roleReadinessList = rep.role_suitability || rep.role_readiness?.roles || [];
+  const targetRoleEntry = roleReadinessList.find((r) => r.is_target_role) || roleReadinessList[0];
+  const readinessLabel =
+    readinessAssessment.overall_category ||
+    targetRoleEntry?.readiness_label ||
+    (availableSourcesCount === 0 ? "Insufficient Evidence" : "Developing");
+  const readinessTone = badgeTone(readinessLabel);
+
+  const evidenceCoveragePct = Math.round(
+    Number(activeReport?.evidence_coverage_pct ?? ev.evidence_coverage_pct ?? overview?.profile_sync?.evidence_coverage_pct ?? 0)
+  );
+  const profileCompletenessPct = Math.round(
+    Number(activeReport?.profile_completeness_pct ?? ev.profile_completeness_pct ?? overview?.profile_sync?.profile_completeness_pct ?? 0)
+  );
+  const recommendedPath =
+    rep.final_recommendations?.primary_recommended_career_path ||
+    activeReport?.target_role ||
+    targetRole ||
+    "Software Engineer";
+
+  const supportedRoles = useMemo(() => {
+    const fromBackend = overview?.supported_roles || [];
+    return [...new Set([...fromBackend, ...DEFAULT_ROLES, targetRole].filter(Boolean))];
+  }, [overview, targetRole]);
+
+  const execSummary = rep.executive_summary || {};
+  const verifiedSkills = ev.verified_skills || [];
+  const techSkills = rep.technical_skill_assessment?.skills?.length
+    ? rep.technical_skill_assessment.skills
+    : verifiedSkills;
+  const skillGaps = rep.skill_gaps || [];
+
+  const proficiencyRows = useMemo(() => {
+    if (techSkills.length > 0) {
+      return techSkills.slice(0, 5).map((s) => ({
+        name: s.name,
+        pct: Math.min(100, Math.max(12, Math.round(Number(s.confidence || 0) * 100))),
+        label: normalizeAssessmentLabel(s.assessment_level),
+      }));
+    }
+    return skillGaps.slice(0, 5).map((g) => ({
+      name: g.domain,
+      pct: Math.min(100, Math.max(8, Number(g.current_level_pct || 0))),
+      label:
+        g.gap_status === "On Track"
+          ? "Strong Evidence"
+          : g.gap_status === "Moderate Gap"
+          ? "Developing"
+          : g.current_level_pct > 0
+          ? "Needs Improvement"
+          : "Insufficient Evidence",
+    }));
+  }, [techSkills, skillGaps]);
+
+  const keyInsightsList = useMemo(() => {
+    const ki = rep.key_insights;
+    if (ki && (ki.demonstrated_strengths?.length || ki.important_weaknesses?.length)) {
+      const items = [];
+      (ki.demonstrated_strengths || []).slice(0, 2).forEach((x) => items.push({ kind: "strength", ...x }));
+      (ki.important_weaknesses || []).slice(0, 1).forEach((x) => items.push({ kind: "weakness", ...x }));
+      (ki.career_opportunities || []).slice(0, 1).forEach((x) => items.push({ kind: "opportunity", ...x }));
+      (ki.priority_recommendations || []).slice(0, 1).forEach((x) => items.push({ kind: "recommendation", ...x }));
+      return items.slice(0, 4);
+    }
+    const fallback = [];
+    (execSummary.key_strengths || []).slice(0, 2).forEach((s) =>
+      fallback.push({ kind: "strength", title: s, evidence: "Observed across connected CareerVerse sources" })
     );
-  }, [result]);
+    (execSummary.major_development_areas || []).slice(0, 1).forEach((w) =>
+      fallback.push({ kind: "weakness", title: w, evidence: "Identified in domain gap evaluation" })
+    );
+    (rep.recommendations || []).slice(0, 1).forEach((r) =>
+      fallback.push({ kind: "recommendation", title: r.title, evidence: r.supporting_evidence || r.why })
+    );
+    return fallback;
+  }, [rep, execSummary]);
+
+  const visibleHistory = showAllHistory ? reports : reports.slice(0, 3);
+  const topRoles = roleReadinessList.slice(0, 3);
+  const activeSectionMeta = REPORT_SECTIONS.find((s) => s.id === activeSectionId) || REPORT_SECTIONS[0];
 
   return (
-    <main className="career-intelligence-page cv-intel-container">
-      {/* ─── HERO HEADER ─────────────────────────────────────────────────── */}
-      <header className="cv-intel-hero">
-        <div>
-          <div className="cv-intel-hero-badge">
-            <Sparkles size={14} /> MULTI-AGENT SYNTHESIS ENGINE
-          </div>
-          <h1 className="cv-intel-hero-title">
-            Career <span className="accent">Intelligence Report</span>
-          </h1>
-          <p className="cv-intel-hero-desc">
-            A grounded, multi-agent strategy dossier that unifies verified resume metrics, GitHub repositories, LeetCode algorithms, competency gap analyses, and live interview insights into an actionable executive roadmap.
-          </p>
+    <main className="career-intelligence-page ci-page">
+      {error && (
+        <div className="ci-error-banner" role="alert">
+          <AlertTriangle size={16} />
+          <span>{error}</span>
+          <button type="button" onClick={() => setError("")} className="ci-dismiss-btn">Dismiss</button>
         </div>
-
-        {result && (
-          <div className="cv-intel-hero-actions">
-            <button
-              type="button"
-              onClick={handleCopyBrief}
-              className="cv-intel-btn-secondary"
-              title="Copy executive brief to clipboard"
-            >
-              {copiedBrief ? <Check size={14} color="#16a34a" /> : <Copy size={14} />}
-              <span>{copiedBrief ? "Copied Brief!" : "Copy Brief"}</span>
-            </button>
-          </div>
-        )}
-      </header>
-
-      {/* ─── LOW PROFILE SIGNAL NOTICE ──────────────────────────────────── */}
-      {!profileLoading && profile && !hasProfileSignals(profile) && (
-        <section className="ci-low-signal cv-intel-warning-banner">
-          <div>
-            <h3>Your career intelligence report needs more profile evidence.</h3>
-            <p>
-              Complete your profile, upload your verified resume, or connect your GitHub/LeetCode accounts before relying on a preliminary report.
-            </p>
-          </div>
-          <div className="cv-intel-warning-actions ci-low-signal-actions">
-            <Link className="primary primary-button" to="/profile">
-              <UserRound size={14} /> Complete Profile
-            </Link>
-            <Link className="ghost ghost-button" to="/resume">
-              <FileText size={14} /> Update Resume
-            </Link>
-            <Link className="ghost ghost-button" to="/github">
-              <GitBranch size={14} /> Connect Sources
-            </Link>
-          </div>
-        </section>
       )}
 
-      {/* ─── STRATEGIC INQUIRY CONTROLLER & FORM ────────────────────────── */}
-      <section className="cv-intel-form-card">
-        <div className="cv-intel-form-header">
-          <div className="cv-intel-form-title">
-            <Brain size={18} color="var(--cv-accent, #4f46e5)" />
-            <span>What strategic career decision should CareerVerse analyze?</span>
-          </div>
-          <div className="cv-intel-presets-bar">
-            {PRESET_QUERIES.map((preset) => {
-              const Icon = preset.icon;
+      <div className="ci-workspace">
+        {/* ═══════════════════ LEFT MAIN REPORT COLUMN ═══════════════════ */}
+        <div className="ci-main-col">
+          {/* 1. Header Card */}
+          <header className="ci-header-card">
+            <div className="ci-header-left">
+              <div className="ci-hero-emblem" aria-hidden="true">
+                <Layers size={26} />
+              </div>
+              <div>
+                <div className="ci-eyebrow-tag">Career Intelligence</div>
+                <h1 className="ci-hero-title">
+                  Career <span className="ci-title-accent">Intelligence Report</span>
+                </h1>
+                <p className="ci-hero-subtitle">
+                  A comprehensive, evidence-driven career analysis that unifies your skills, projects, coding performance, interview insights and learning progress into a personalized career strategy.
+                </p>
+              </div>
+            </div>
+            <div className="ci-header-actions">
+              <button
+                type="button"
+                className="ci-action-btn"
+                onClick={() => handleDownloadPdf(activeReport?.id)}
+                disabled={!activeReport?.id || Boolean(downloadingId)}
+              >
+                {downloadingId ? <RefreshCw size={15} className="ci-spin" /> : <Download size={15} />}
+                <span>{downloadingId ? "Preparing PDF..." : "Download PDF"}</span>
+              </button>
+              <button
+                type="button"
+                className="ci-action-btn"
+                onClick={handleShareReport}
+                disabled={!activeReport?.id || sharing}
+              >
+                {shareCopied ? <Check size={15} /> : <Share2 size={15} />}
+                <span>{shareCopied ? "Link Copied" : "Share"}</span>
+              </button>
+            </div>
+          </header>
+
+          {/* 2. Candidate Overview Strip */}
+          <section className="ci-candidate-strip" aria-label="Candidate overview">
+            <div className="ci-candidate-identity">
+              <div className="ci-avatar-circle">{getInitials(student.name)}</div>
+              <div>
+                <h2>{student.name || "CareerVerse Candidate"}</h2>
+                <p>
+                  {[student.degree, student.college].filter(Boolean).join(" · ") || "Education details not added"}
+                </p>
+                <span className="ci-candidate-sub">
+                  {student.graduation_year ? `Class of ${student.graduation_year}` : ""}
+                  {student.graduation_year && student.location ? " | " : ""}
+                  {student.location || (!student.graduation_year ? "Complete profile to add graduation & location" : "")}
+                </span>
+              </div>
+            </div>
+
+            <div className="ci-overview-meta">
+              <div className="ci-meta-col">
+                <span className="ci-meta-label"><Users size={13} /> Target Role</span>
+                <span className="ci-target-role-pill">{activeReport?.target_role || targetRole}</span>
+              </div>
+              <div className="ci-meta-col">
+                <span className="ci-meta-label"><Calendar size={13} /> Report Date</span>
+                <strong className="ci-meta-val">{formatShortDate(activeReport?.created_at || rep.generated_at)}</strong>
+              </div>
+              <div className="ci-meta-col">
+                <span className="ci-meta-label">
+                  <span className="ci-dot-online" /> Data Sources ({availableSourcesCount}/{totalSourcesCount})
+                </span>
+                <div className="ci-source-icons">
+                  {connectedSources.map((src) => {
+                    const SIcon = sourceIcon(src.key);
+                    return (
+                      <span
+                        key={src.key || src.source}
+                        className={`ci-source-badge ${src.available ? "connected" : "missing"}`}
+                        title={`${src.source}: ${src.status} — ${src.summary}`}
+                      >
+                        <SIcon size={13} />
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* 3. Four Summary Cards */}
+          <section className="ci-summary-cards" aria-label="Career intelligence summary cards">
+            <article className="ci-metric-card">
+              <div className={`ci-metric-icon ${readinessTone}`}>
+                <Target size={19} />
+              </div>
+              <div className="ci-metric-body">
+                <span className="ci-metric-label">Career Readiness</span>
+                <div className="ci-metric-value-row">
+                  <strong className={`ci-metric-value ${readinessTone}`}>{readinessLabel}</strong>
+                  <span
+                    className="ci-info-tip"
+                    title="Rubric-based alignment derived from verified skills, projects, DSA, and mock interview evidence."
+                  >
+                    <Info size={13} />
+                  </span>
+                </div>
+              </div>
+            </article>
+
+            <article className="ci-metric-card">
+              <div className="ci-metric-icon strong">
+                <Layers size={19} />
+              </div>
+              <div className="ci-metric-body">
+                <span className="ci-metric-label">Evidence Coverage</span>
+                <strong className="ci-metric-value">{evidenceCoveragePct}%</strong>
+                <div className="ci-mini-bar">
+                  <div className="ci-mini-fill teal" style={{ width: `${Math.min(100, evidenceCoveragePct)}%` }} />
+                </div>
+              </div>
+            </article>
+
+            <article className="ci-metric-card">
+              <div className="ci-metric-icon developing">
+                <FileText size={19} />
+              </div>
+              <div className="ci-metric-body">
+                <span className="ci-metric-label">Profile Completeness</span>
+                <strong className="ci-metric-value">{profileCompletenessPct}%</strong>
+                <div className="ci-mini-bar">
+                  <div className="ci-mini-fill blue" style={{ width: `${Math.min(100, profileCompletenessPct)}%` }} />
+                </div>
+              </div>
+            </article>
+
+            <article className="ci-metric-card">
+              <div className="ci-metric-icon strong">
+                <TrendingUp size={19} />
+              </div>
+              <div className="ci-metric-body">
+                <span className="ci-metric-label">Recommended Path</span>
+                <strong className="ci-metric-value ci-path-val">{recommendedPath}</strong>
+              </div>
+            </article>
+          </section>
+
+          {/* 4. Horizontal Report Navigation */}
+          <nav className="ci-report-tabs" aria-label="Report navigation">
+            {TOP_TABS.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.key && !fullReportMode;
               return (
                 <button
-                  key={preset.label}
+                  key={tab.key}
                   type="button"
-                  onClick={() => {
-                    setQuery(preset.query);
-                  }}
-                  className="cv-intel-preset-chip"
-                  title={preset.query}
+                  onClick={() => handleTopTabClick(tab)}
+                  className={`ci-tab-btn ${isActive ? "active" : ""}`}
                 >
-                  <Icon size={12} color="var(--cv-accent, #4f46e5)" />
-                  <span>{preset.label}</span>
+                  <Icon size={14} />
+                  <span>{tab.label}</span>
                 </button>
               );
             })}
-          </div>
-        </div>
-
-        <form onSubmit={runReport} style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-          <div className="cv-intel-textarea-wrapper">
-            <textarea
-              id="ci-query"
-              className="cv-intel-textarea"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="e.g. Based on my verified GitHub and resume background, what should I focus on next?"
-              disabled={busy}
-              rows={2}
-            />
-          </div>
-
-          <div className="cv-intel-inputs-row">
-            <div className="cv-intel-field-group">
-              <label htmlFor="ci-role" className="cv-intel-label">
-                <Target size={13} color="var(--cv-accent, #4f46e5)" />
-                Target Role Override (Optional)
-              </label>
-              <input
-                id="ci-role"
-                className="cv-intel-input"
-                type="text"
-                value={role}
-                onChange={(e) => setRole(e.target.value)}
-                placeholder="e.g. Backend Developer, Staff Infrastructure Engineer"
-                disabled={busy}
-              />
-            </div>
-
-            <div className="cv-intel-field-group">
-              <label htmlFor="ci-language" className="cv-intel-label">
-                <Sparkles size={13} color="var(--cv-accent, #4f46e5)" />
-                Report Language
-              </label>
-              <select
-                id="ci-language"
-                className="cv-intel-select"
-                value={language}
-                onChange={(e) => setLanguage(e.target.value)}
-                disabled={busy}
+            <div className="ci-more-wrap" ref={moreMenuRef}>
+              <button
+                type="button"
+                className={`ci-tab-btn ${activeTab === "more" && !fullReportMode ? "active" : ""}`}
+                onClick={() => setMoreOpen((v) => !v)}
+                aria-expanded={moreOpen}
               >
-                <option value="en">English (Global)</option>
-                <option value="ta">தமிழ் (Tamil)</option>
-                <option value="hi">हिन्दी (Hindi)</option>
-              </select>
-            </div>
-          </div>
-
-          {error && (
-            <div className="ci-error" role="alert" style={{ color: "#ef4444", fontSize: "0.88rem", fontWeight: 600 }}>
-              {error}
-            </div>
-          )}
-
-          <div className="cv-intel-submit-row">
-            <span style={{ fontSize: "0.8rem", color: "var(--cv-muted, #64748b)" }}>
-              Multi-agent synthesis automatically coordinates across 8 domain specialists.
-            </span>
-            <button
-              type="submit"
-              className="cv-intel-submit-btn"
-              disabled={busy}
-            >
-              {busy ? (
-                <>
-                  <RefreshCw size={16} className="cv-spin" />
-                  <span>Synthesizing Intelligence Dossier…</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles size={16} />
-                  <span>Generate Career Intelligence</span>
-                </>
+                <span>More</span>
+                <ChevronDown size={14} />
+              </button>
+              {moreOpen && (
+                <div className="ci-more-dropdown" role="menu">
+                  {MORE_SECTIONS.map((sec) => {
+                    const Icon = sec.icon;
+                    return (
+                      <button
+                        key={sec.id}
+                        type="button"
+                        role="menuitem"
+                        className={`ci-more-item ${activeSectionId === sec.id ? "active" : ""}`}
+                        onClick={() => navigateToSection(sec.id, "more")}
+                      >
+                        <Icon size={14} />
+                        <span>{sec.title}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               )}
-            </button>
-          </div>
-        </form>
-      </section>
-
-      {/* ─── LOADING SYNTHESIS CARD ─────────────────────────────────────── */}
-      {busy && (
-        <section className="cv-intel-loading-card">
-          <div className="cv-intel-spinner-pulse">
-            <Sparkles size={28} />
-          </div>
-          <div>
-            <h3 style={{ margin: "0 0 0.35rem 0", fontSize: "1.2rem", fontWeight: 800, color: "var(--cv-text, #0f172a)" }}>
-              Multi-Agent Intelligence in Progress
-            </h3>
-            <p style={{ margin: 0, fontSize: "0.9rem", color: "var(--cv-muted, #64748b)", maxWidth: "520px", lineHeight: 1.5 }}>
-              Coordinating Profile Analyst, Career Navigator, Competency Evaluator, and Interview Strategist to build your grounded career dossier…
-            </p>
-          </div>
-        </section>
-      )}
-
-      {/* ─── REPORT DOSSIER CONTENT ─────────────────────────────────────── */}
-      {!busy && result && reportHasContent && (
-        <div style={{ display: "flex", flexDirection: "column", gap: "2rem" }}>
-          {/* Agent Taskforce Pipeline */}
-          <AgentPipeline result={result} />
-
-          {/* Key Executive Metrics */}
-          <ExecutiveMetrics result={result} />
-
-          {/* Quick Table of Contents Bar */}
-          <nav className="cv-intel-toc-bar" aria-label="Report Table of Contents">
-            <a href="#section-summary" className="cv-intel-toc-pill">01 · Executive Summary</a>
-            {result.recommendations?.length > 0 && <a href="#section-directions" className="cv-intel-toc-pill">02 · Career Directions</a>}
-            <a href="#section-matrix" className="cv-intel-toc-pill">03 & 04 · Strengths & Gaps</a>
-            <a href="#section-journey" className="cv-intel-toc-pill">05 · Action Roadmap</a>
-            <a href="#section-interview" className="cv-intel-toc-pill">06 · Interview Focus</a>
-            <a href="#section-actions" className="cv-intel-toc-pill">07 · Launchpad</a>
-            <a href="#section-evidence" className="cv-intel-toc-pill">08 · Verified Evidence</a>
+            </div>
           </nav>
 
-          {/* Editorial Report Dossier */}
-          <EditorialReportDossier result={result} />
-        </div>
-      )}
-
-      {/* ─── EMPTY STATE (WITHOUT INVENTING SECTIONS) ────────────────────── */}
-      {!busy && result && !reportHasContent && (
-        <EmptyState title="Career intelligence is not available yet.">
-          {result.summary || "The intelligence service did not return enough structured information for a report. Add profile evidence or try again."}
-        </EmptyState>
-      )}
-    </main>
-  );
-}
-
-/* ─── MULTI-AGENT PIPELINE COMPONENT ─────────────────────────────────────── */
-function AgentPipeline({ result }) {
-  const actual = result.agent_results || {};
-  const used = new Set(result.agents_used || []);
-
-  return (
-    <section className="cv-intel-agents-card ci-team-section">
-      <div className="cv-intel-agents-header">
-        <div className="cv-intel-agents-title">
-          <Brain size={18} color="var(--cv-accent, #4f46e5)" />
-          <span id="ci-team-title">AI Career Team Orchestration</span>
-        </div>
-        <span style={{ fontSize: "0.76rem", color: "var(--cv-muted, #64748b)", fontWeight: 500 }}>
-          8 Autonomous Specialized Agents Activated
-        </span>
-      </div>
-
-      <div className="cv-intel-agents-grid ci-team-grid">
-        {TEAM.map(([key, label, Icon, roleDescription]) => {
-          const detail = actual[key];
-          const isUsed = Boolean(detail) || used.has(key);
-          const statusText = detail ? detail.status : isUsed ? "Participated" : "Architecture context";
-          const isSuccess = detail?.status === "success" || statusText === "success";
-
-          return (
-            <div
-              key={key}
-              className={`cv-intel-agent-item ci-team-item ${isUsed || detail ? "used" : ""}`}
-            >
-              <div className="cv-intel-agent-icon-box">
-                <Icon size={18} />
+          {/* 5. Loading / Empty / Main Report Views */}
+          {loading ? (
+            <section className="ci-panel-card ci-loading-box">
+              <RefreshCw size={22} className="ci-spin" />
+              <div>
+                <h3>Loading Career Intelligence Dashboard…</h3>
+                <p>Fetching your saved Career Intelligence reports and live multi-source evidence.</p>
               </div>
-              <div className="cv-intel-agent-details">
-                <div className="cv-intel-agent-name">{label}</div>
-                <div className={`cv-intel-agent-status ${isSuccess ? "success" : ""}`}>
-                  <span>{statusText}</span>
+            </section>
+          ) : generating ? (
+            <section className="ci-panel-card ci-loading-box">
+              <Sparkles size={24} className="ci-pulse" />
+              <div>
+                <h3>Generating Evidence-Based Career Intelligence Report…</h3>
+                <p>Evaluating verified skills, role benchmarks, DSA mastery, GitHub projects, Knowledge Graph links, and mock interviews.</p>
+              </div>
+            </section>
+          ) : !activeReport ? (
+            <section className="ci-panel-card ci-empty-hero">
+              <div>
+                <h3>No Career Intelligence report generated yet</h3>
+                <p>
+                  {availableSourcesCount > 0
+                    ? `You have ${availableSourcesCount} of ${totalSourcesCount} data sources connected (${(ev.available_sources || []).join(", ")}). Click "Generate New Report" on the right to create your full 15-section Career Intelligence Report.`
+                    : "Connect your resume, GitHub, or coding profiles and generate your first evidence-based Career Intelligence Report."}
+                </p>
+              </div>
+              <div className="ci-empty-actions">
+                <button type="button" className="ci-generate-btn-inline" onClick={handleGenerateReport}>
+                  <Sparkles size={15} /> Generate First Report
+                </button>
+                {availableSourcesCount < totalSourcesCount && (
+                  <Link to="/profile" className="ci-action-btn">
+                    <UserRound size={15} /> Connect Data Sources
+                  </Link>
+                )}
+              </div>
+            </section>
+          ) : (
+            <>
+              {(ev.unavailable_sources || []).length > 0 && (
+                <div className="ci-missing-sources-bar">
+                  <AlertTriangle size={15} />
+                  <span>
+                    Missing evidence from: <strong>{ev.unavailable_sources.join(", ")}</strong>. Connect them in your{" "}
+                    <Link to="/profile">Profile</Link> for higher confidence.
+                  </span>
                 </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </section>
-  );
-}
+              )}
 
-/* ─── EXECUTIVE METRICS SNAPSHOT ─────────────────────────────────────────── */
-function ExecutiveMetrics({ result }) {
-  const gaps = (result.skill_gaps || []).filter((item) => item.gap_level !== "none");
-  const strengths = listFrom(result.evaluation_details?.strengths);
-  const targetRole = result.target_role || result.recommendations?.[0]?.title || "Full-Stack Software Engineer";
-  const interviewQuestions = valueList(result.interview_preparation).length
-    ? result.interview_preparation
-    : valueList(result.interview_details?.questions);
+              {activeTab === "overview" && !fullReportMode && (
+                <div className="ci-overview-grid">
+                  {/* Executive Summary */}
+                  <section className="ci-panel-card">
+                    <div className="ci-card-head">
+                      <div className="ci-card-title">
+                        <FileText size={16} className="ci-ico-blue" />
+                        <h3>Executive Summary</h3>
+                      </div>
+                      {rep.llm_enriched && <span className="ci-ai-pill">AI Synthesized</span>}
+                    </div>
+                    <p className="ci-exec-copy">
+                      {execSummary.overview || "Executive summary unavailable for this report."}
+                    </p>
+                    <div className="ci-chips-wrap">
+                      {verifiedSkills.slice(0, 3).map((sk) => (
+                        <span key={sk.name} className="ci-verified-chip">
+                          <CheckCircle2 size={12} /> {sk.name}
+                        </span>
+                      ))}
+                      {verifiedSkills.length > 3 && (
+                        <button
+                          type="button"
+                          className="ci-more-skills-chip"
+                          onClick={() => navigateToSection(3, "skills")}
+                        >
+                          +{verifiedSkills.length - 3} more
+                        </button>
+                      )}
+                    </div>
+                  </section>
 
-  return (
-    <section className="cv-intel-kpi-grid">
-      <div className="cv-intel-kpi-card" style={{ "--kpi-color": "#4f46e5" }}>
-        <div className="cv-intel-kpi-label">
-          <span>Primary Target Direction</span>
-          <Target size={14} color="#4f46e5" />
-        </div>
-        <div className="cv-intel-kpi-value" style={{ fontSize: "1.15rem" }}>
-          {targetRole}
-        </div>
-        <p className="cv-intel-kpi-subtext">Optimal career path alignment</p>
-      </div>
+                  {/* Key Insights */}
+                  <section className="ci-panel-card">
+                    <div className="ci-card-head">
+                      <div className="ci-card-title">
+                        <Zap size={16} className="ci-ico-purple" />
+                        <h3>Key Insights</h3>
+                      </div>
+                    </div>
+                    <ul className="ci-insights-list">
+                      {keyInsightsList.map((item, idx) => (
+                        <li key={idx} className="ci-insight-item">
+                          <span className={`ci-insight-dot ${item.kind}`}>
+                            {item.kind === "strength" || item.kind === "opportunity" ? (
+                              <CheckCircle2 size={15} />
+                            ) : (
+                              <Target size={15} />
+                            )}
+                          </span>
+                          <div>
+                            <strong>{item.title}</strong>
+                            {item.evidence && <small>Evidence: {item.evidence}</small>}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
 
-      <div className="cv-intel-kpi-card" style={{ "--kpi-color": "#16a34a" }}>
-        <div className="cv-intel-kpi-label">
-          <span>Verified Strengths</span>
-          <CheckCircle2 size={14} color="#16a34a" />
-        </div>
-        <div className="cv-intel-kpi-value">
-          {strengths.length > 0 ? `${strengths.length} Core Areas` : "Established"}
-        </div>
-        <p className="cv-intel-kpi-subtext">Backed by profile & project evidence</p>
-      </div>
+                  {/* Skill Proficiency */}
+                  <section className="ci-panel-card">
+                    <div className="ci-card-head">
+                      <div className="ci-card-title">
+                        <BarChart3 size={16} className="ci-ico-teal" />
+                        <h3>Skill Proficiency</h3>
+                      </div>
+                      <button
+                        type="button"
+                        className="ci-link-btn"
+                        onClick={() => navigateToSection(3, "skills")}
+                      >
+                        View Full Analysis <ArrowRight size={13} />
+                      </button>
+                    </div>
+                    <div className="ci-proficiency-rows">
+                      {proficiencyRows.length > 0 ? (
+                        proficiencyRows.map((row) => {
+                          const tone = badgeTone(row.label);
+                          return (
+                            <div key={row.name} className="ci-prof-row">
+                              <span className="ci-prof-name" title={row.name}>{row.name}</span>
+                              <div className="ci-progress-track">
+                                <div className={`ci-progress-fill ${tone}`} style={{ width: `${row.pct}%` }} />
+                              </div>
+                              <span className={`ci-level-text ${tone}`}>{row.label}</span>
+                            </div>
+                          );
+                        })
+                      ) : (
+                        <p className="ci-muted">No verified skills recorded yet.</p>
+                      )}
+                    </div>
+                  </section>
 
-      <div className="cv-intel-kpi-card" style={{ "--kpi-color": "#f59e0b" }}>
-        <div className="cv-intel-kpi-label">
-          <span>Priority Growth Deltas</span>
-          <Layers3 size={14} color="#f59e0b" />
-        </div>
-        <div className="cv-intel-kpi-value">
-          {gaps.length > 0 ? `${gaps.length} Target Areas` : "None Critical"}
-        </div>
-        <p className="cv-intel-kpi-subtext">Key competencies for promotion / hire</p>
-      </div>
+                  {/* Career Role Suitability */}
+                  <section className="ci-panel-card">
+                    <div className="ci-card-head">
+                      <div className="ci-card-title">
+                        <Target size={16} className="ci-ico-purple" />
+                        <h3>Career Role Suitability</h3>
+                      </div>
+                      <button
+                        type="button"
+                        className="ci-link-btn"
+                        onClick={() => navigateToSection(8, "roles")}
+                      >
+                        View All Roles <ArrowRight size={13} />
+                      </button>
+                    </div>
+                    <div className="ci-role-cards-row">
+                      {topRoles.map((r) => {
+                        const RIcon = roleIcon(r.role);
+                        const tone = badgeTone(r.readiness_label);
+                        const isSelected = selectedRoleCard === r.role;
+                        return (
+                          <button
+                            key={r.role}
+                            type="button"
+                            onClick={() => setSelectedRoleCard(isSelected ? null : r.role)}
+                            className={`ci-role-mini-card ${r.is_target_role ? "is-target" : ""} ${isSelected ? "selected" : ""}`}
+                          >
+                            <div className="ci-role-mini-icon">
+                              <RIcon size={17} />
+                            </div>
+                            <strong>{r.role}</strong>
+                            <span className={`ci-pill ${tone}`}>{r.readiness_label}</span>
+                            <small>≈ {r.evidence_coverage_pct ?? 0}% coverage</small>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {selectedRoleCard && (() => {
+                      const chosen = topRoles.find((r) => r.role === selectedRoleCard);
+                      if (!chosen) return null;
+                      return (
+                        <div className="ci-role-inline-detail">
+                          <div><strong>Strengths:</strong> {(chosen.matching_skills || []).slice(0, 5).join(", ") || "None verified"}</div>
+                          <div><strong>Missing:</strong> {(chosen.missing_skills || []).slice(0, 4).join(", ") || "Core skills covered"}</div>
+                          <div><strong>Next Step:</strong> {(chosen.recommended_next_steps || [])[0]}</div>
+                        </div>
+                      );
+                    })()}
+                  </section>
+                </div>
+              )}
 
-      <div className="cv-intel-kpi-card" style={{ "--kpi-color": "#06b6d4" }}>
-        <div className="cv-intel-kpi-label">
-          <span>Interview Preparedness</span>
-          <Brain size={14} color="#06b6d4" />
-        </div>
-        <div className="cv-intel-kpi-value">
-          {interviewQuestions.length > 0 ? `${interviewQuestions.length} Questions Ready` : "Drill Ready"}
-        </div>
-        <p className="cv-intel-kpi-subtext">Domain drills in AI Interview Studio</p>
-      </div>
-    </section>
-  );
-}
-
-/* ─── EDITORIAL REPORT DOSSIER (NEAT & STRUCTURED) ───────────────────────── */
-function EditorialReportDossier({ result }) {
-  const gaps = (result.skill_gaps || []).filter((item) => item.gap_level !== "none");
-  const strengths = listFrom(result.evaluation_details?.strengths);
-  const interviewDetails = result.interview_details || {};
-  const interviewQuestions = valueList(result.interview_preparation).length
-    ? result.interview_preparation
-    : valueList(interviewDetails.questions);
-  const evidence = result.evidence || {};
-  const targetRole = result.target_role || result.recommendations?.[0]?.title;
-  const interviewSignals = [
-    interviewDetails.preparation_summary,
-    interviewQuestions.length,
-    interviewDetails.status,
-  ].some(Boolean);
-
-  return (
-    <div id="career-intelligence-report" className="cv-intel-report-container">
-      {/* ── 00 · REPORT DOSSIER HEADER ── */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "flex-start",
-          justifyContent: "space-between",
-          padding: "1.5rem 2rem",
-          background: "var(--cv-paper, #ffffff)",
-          borderRadius: "18px",
-          border: "1px solid var(--cv-rule, #e2e8f0)",
-          boxShadow: "0 2px 12px rgba(0,0,0,0.03)",
-          flexWrap: "wrap",
-          gap: "1rem",
-        }}
-      >
-        <div>
-          <div style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "0.74rem", fontWeight: 800, color: "var(--cv-accent, #4f46e5)", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: "0.25rem" }}>
-            <Sparkles size={13} /> Career Intelligence Synthesizer
-          </div>
-          <h1 style={{ fontSize: "1.75rem", fontWeight: 800, margin: "0.2rem 0 0.35rem 0", color: "var(--cv-text, #0f172a)" }}>
-            Career Intelligence
-          </h1>
-          <p style={{ margin: 0, fontSize: "0.92rem", color: "var(--cv-muted, #64748b)" }}>
-            Your next career focus · {targetRole ? `Synthesized for ${targetRole}.` : "Synthesized from your available CareerVerse profile evidence."}
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => window.print()}
-          className="cv-intel-btn-secondary ci-print-button"
-        >
-          <Printer size={15} /> Print / Save PDF
-        </button>
-      </div>
-
-      {/* ── 01 · EXECUTIVE SUMMARY & STRATEGIC DIRECTION ── */}
-      <section id="section-summary" className="cv-intel-section-card">
-        <div className="cv-intel-section-header">
-          <div className="cv-intel-section-tag">
-            <span className="cv-intel-section-num cv-section-num">01</span>
-            <span className="cv-intel-section-eyebrow cv-eyebrow">
-              EXECUTIVE SUMMARY & CURRENT DIRECTION
-            </span>
-          </div>
-        </div>
-
-        <MarkdownReport
-          content={result.summary || "Your profile supports a backend engineering direction."}
-          className="cv-intel-lead-summary cv-body-lg"
-        />
-
-        {result.final_guidance && (
-          <div className="cv-intel-guidance-box">
-            <div className="cv-intel-guidance-heading">
-              <Sparkles size={14} /> AI Strategic Directive
-            </div>
-            <MarkdownReport
-              content={result.final_guidance}
-              className="cv-intel-guidance-text"
-            />
-          </div>
-        )}
-      </section>
-
-      {/* ── 02 · STRONGEST SIGNALS & RECOMMENDED DIRECTIONS ── */}
-      {result.recommendations?.length > 0 && (
-        <section id="section-directions" className="cv-intel-section-card">
-          <div className="cv-intel-section-header">
-            <div className="cv-intel-section-tag">
-              <span className="cv-intel-section-num cv-section-num">02</span>
-              <span className="cv-intel-section-eyebrow cv-eyebrow">
-                STRONGEST SIGNALS & CAREER DIRECTIONS
-              </span>
-            </div>
-          </div>
-
-          <div className="cv-intel-recs-grid">
-            {result.recommendations.map((rec, i) => (
-              <div key={i} className="cv-intel-rec-card">
-                <div>
-                  <div className="cv-intel-rec-top">
-                    <span className="cv-intel-rec-category">{rec.category || "Role Path"}</span>
-                    <span className="cv-intel-section-num">0{i + 1}</span>
+              {activeTab !== "overview" && !fullReportMode && (
+                <section className="ci-panel-card ci-focused-section" ref={sectionPanelRef}>
+                  <div className="ci-focused-head">
+                    <div>
+                      <button
+                        type="button"
+                        className="ci-back-link"
+                        onClick={() => {
+                          setActiveTab("overview");
+                          setActiveSectionId(1);
+                        }}
+                      >
+                        <ArrowLeft size={14} /> Back to Overview
+                      </button>
+                      <h3>{activeSectionMeta.title}</h3>
+                    </div>
+                    <div className="ci-step-arrows">
+                      <button
+                        type="button"
+                        className="ci-action-btn"
+                        disabled={activeSectionId <= 1}
+                        onClick={() => navigateToSection(Math.max(1, activeSectionId - 1))}
+                      >
+                        Prev
+                      </button>
+                      <button
+                        type="button"
+                        className="ci-action-btn"
+                        disabled={activeSectionId >= 15}
+                        onClick={() => navigateToSection(Math.min(15, activeSectionId + 1))}
+                      >
+                        Next
+                      </button>
+                    </div>
                   </div>
-                  <h3 className="cv-intel-rec-title">{rec.title}</h3>
-                  {rec.rationale && (
-                    <p className="cv-intel-rec-rationale">{rec.rationale}</p>
-                  )}
+                  <SectionContent
+                    sectionId={activeSectionId}
+                    reportDetail={activeReport}
+                    evidence={ev}
+                    planProgress={activeReport?.plan_progress || {}}
+                    onTogglePlanTask={handleTogglePlanTask}
+                    taskBusyId={taskBusyId}
+                  />
+                </section>
+              )}
+
+              {/* 6. 15-Section Stepper Strip */}
+              <section className="ci-panel-card ci-stepper-card" aria-label="15-Section Career Intelligence Report">
+                <div className="ci-stepper-head">
+                  <div className="ci-card-title">
+                    <Layers size={18} className="ci-ico-purple" />
+                    <div>
+                      <h3>15-Section Career Intelligence Report</h3>
+                      <p>A deep, evidence-backed analysis across all career dimensions.</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="ci-explore-btn"
+                    onClick={() => setFullReportMode((v) => !v)}
+                  >
+                    <span>{fullReportMode ? "Collapse Full Report" : "Explore Full Report"}</span>
+                    <ArrowDown size={14} className={fullReportMode ? "ci-rotated" : ""} />
+                  </button>
                 </div>
 
-                <div className="cv-intel-tags-row">
-                  {[
-                    ...(rec.supporting_skills || []),
-                    ...(rec.supporting_projects || []),
-                    ...(rec.supporting_technologies || []),
-                  ].map((item, idx) => (
-                    <span key={idx} className="cv-intel-tag">
-                      {item}
-                    </span>
+                <div className="ci-stepper-grid">
+                  {REPORT_SECTIONS.map((sec) => {
+                    const isCurrent =
+                      (!fullReportMode && activeTab !== "overview" && activeSectionId === sec.id) ||
+                      (!fullReportMode && activeTab === "overview" && sec.id === 1);
+                    return (
+                      <button
+                        key={sec.id}
+                        type="button"
+                        aria-label={`${sec.id}. ${sec.shortLabel}`}
+                        onClick={() => navigateToSection(sec.id, sec.tab === "overview" ? "more" : sec.tab)}
+                        className={`ci-step-item ${isCurrent ? "active" : ""}`}
+                      >
+                        <span className="ci-step-num">{sec.id}</span>
+                        <span className="ci-step-label">{sec.shortLabel}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {fullReportMode && (
+                <div className="ci-full-report-stack">
+                  {REPORT_SECTIONS.map((sec) => (
+                    <section key={sec.id} id={`ci-sec-${sec.id}`} className="ci-panel-card">
+                      <div className="ci-card-head">
+                        <h3>{sec.title}</h3>
+                      </div>
+                      <SectionContent
+                        sectionId={sec.id}
+                        reportDetail={activeReport}
+                        evidence={ev}
+                        planProgress={activeReport?.plan_progress || {}}
+                        onTogglePlanTask={handleTogglePlanTask}
+                        taskBusyId={taskBusyId}
+                      />
+                    </section>
                   ))}
                 </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* ── 03 & 04 · WHAT YOU DEMONSTRATE & WHAT IS HOLDING YOU BACK ── */}
-      <section id="section-matrix" className="cv-intel-matrix-row">
-        {/* Demonstrated Strengths (03) */}
-        <div className="cv-intel-matrix-col strengths">
-          <div className="cv-intel-matrix-heading">
-            <div className="cv-intel-section-tag">
-              <span className="cv-intel-section-num cv-section-num" style={{ background: "#dcfce7", color: "#15803d" }}>03</span>
-              <span className="cv-intel-section-eyebrow cv-eyebrow" style={{ color: "#15803d" }}>
-                WHAT YOU DEMONSTRATE (STRENGTHS)
-              </span>
-            </div>
-          </div>
-          <h3 className="cv-intel-matrix-title">
-            <CheckCircle2 size={18} color="#16a34a" />
-            <span>Demonstrated strengths</span>
-          </h3>
-          <div className="cv-intel-items-list">
-            {strengths.length > 0 ? (
-              strengths.map((s, i) => (
-                <div key={i} className="cv-intel-item-row">
-                  <CheckCircle2 size={16} color="#16a34a" style={{ marginTop: "2px", flexShrink: 0 }} />
-                  <div className="cv-intel-item-title">{s}</div>
-                </div>
-              ))
-            ) : (
-              <span style={{ fontSize: "0.84rem", color: "var(--cv-muted, #64748b)" }}>
-                Demonstrated strengths will appear upon profile connection.
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Priority Gaps (04) */}
-        <div className="cv-intel-matrix-col gaps">
-          <div className="cv-intel-matrix-heading">
-            <div className="cv-intel-section-tag">
-              <span className="cv-intel-section-num cv-section-num" style={{ background: "#fef3c7", color: "#b45309" }}>04</span>
-              <span className="cv-intel-section-eyebrow cv-eyebrow" style={{ color: "#b45309" }}>
-                WHAT IS HOLDING YOU BACK (GAPS)
-              </span>
-            </div>
-          </div>
-          <h3 className="cv-intel-matrix-title">
-            <Layers3 size={18} color="#d97706" />
-            <span>Priority development areas</span>
-          </h3>
-          <div className="cv-intel-items-list">
-            {gaps.length > 0 ? (
-              gaps.map((g, i) => (
-                <div key={i} className="cv-intel-item-row" style={{ flexDirection: "column", gap: "4px" }}>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%" }}>
-                    <span className="cv-intel-item-title">{g.skill}</span>
-                    <span style={{ fontSize: "0.68rem", fontWeight: 700, padding: "2px 6px", borderRadius: "4px", background: "#fef3c7", color: "#92400e" }}>
-                      {g.gap_level ? `${g.gap_level.toUpperCase()} DELTA` : "GAP"}
-                    </span>
-                  </div>
-                  {g.explanation && (
-                    <div className="cv-intel-item-desc">{g.explanation}</div>
-                  )}
-                </div>
-              ))
-            ) : (
-              <span style={{ fontSize: "0.84rem", color: "var(--cv-muted, #64748b)" }}>
-                No critical priority gaps identified.
-              </span>
-            )}
-          </div>
-        </div>
-      </section>
-
-      {/* ── 05 · YOUR CAREER JOURNEY ── */}
-      {(result.final_guidance || result.evaluation_details?.improvement_areas?.length > 0) && (
-        <section id="section-journey" className="cv-intel-section-card">
-          <div className="cv-intel-section-header">
-            <div className="cv-intel-section-tag">
-              <span className="cv-intel-section-num cv-section-num">05</span>
-              <span className="cv-intel-section-eyebrow cv-eyebrow">
-                YOUR CAREER JOURNEY
-              </span>
-            </div>
-          </div>
-
-          <h3 style={{ fontSize: "1.25rem", fontWeight: 800, margin: "0.25rem 0 0.5rem 0", color: "var(--cv-text, #0f172a)" }}>
-            A practical direction for your next build
-          </h3>
-
-          {result.evaluation_details?.improvement_areas?.length > 0 && (
-            <div className="cv-intel-journey-steps">
-              {result.evaluation_details.improvement_areas.map((item, idx) => (
-                <div key={idx} className="cv-intel-step-card">
-                  <div className="cv-intel-step-index">{idx + 1}</div>
-                  <div className="cv-intel-step-text">{item}</div>
-                </div>
-              ))}
-            </div>
+              )}
+            </>
           )}
-
-          <div>
-            <Link
-              to={`/career-roadmap${targetRole ? `?role=${encodeURIComponent(targetRole)}` : ""}`}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "0.4rem",
-                color: "var(--cv-accent, #4f46e5)",
-                fontWeight: 700,
-                fontSize: "0.88rem",
-                textDecoration: "none",
-                marginTop: "0.5rem",
-              }}
-            >
-              <span>View Career Pathfinder</span>
-              <ArrowRight size={14} />
-            </Link>
-          </div>
-        </section>
-      )}
-
-      {/* ── 06 · INTERVIEW INSIGHTS & PRACTICE ── */}
-      <section id="section-interview" className="cv-intel-section-card">
-        <div className="cv-intel-section-header">
-          <div className="cv-intel-section-tag">
-            <span className="cv-intel-section-num cv-section-num">06</span>
-            <span className="cv-intel-section-eyebrow cv-eyebrow">
-              INTERVIEW INSIGHTS & PRACTICE
-            </span>
-          </div>
         </div>
 
-        {interviewSignals ? (
-          <div>
-            <h3 style={{ fontSize: "1.25rem", fontWeight: 800, margin: "0.25rem 0 0.75rem 0", color: "var(--cv-text, #0f172a)" }}>
-              Preparation grounded in your direction
-            </h3>
-            {interviewQuestions.length > 0 && (
-              <div className="cv-intel-questions-grid">
-                {interviewQuestions.slice(0, 4).map((item, index) => (
-                  <div key={index} className="cv-intel-question-card">
-                    <span className="cv-intel-q-badge">Q{index + 1}</span>
-                    <span className="cv-intel-q-text">{item.question}</span>
-                    <Link
-                      to={`/ai/interview${targetRole ? `?role=${encodeURIComponent(targetRole)}` : ""}`}
-                      className="cv-intel-btn-secondary"
-                      style={{ padding: "0.4rem 0.75rem", fontSize: "0.75rem", textDecoration: "none" }}
-                    >
-                      Practice →
-                    </Link>
-                  </div>
-                ))}
+        {/* ═══════════════════ RIGHT CONTROL & HISTORY RAIL ═══════════════════ */}
+        <aside className="ci-right-rail" aria-label="Report controls and history">
+          <section className="ci-rail-card ci-generate-card">
+            <div className="ci-rail-title">
+              <Sparkles size={17} className="ci-ico-purple" />
+              <h3>Generate Career Report</h3>
+            </div>
+
+            <form onSubmit={handleGenerateReport} className="ci-rail-form">
+              <label className="ci-field">
+                <span>Target Career Role</span>
+                <select
+                  value={targetRole}
+                  onChange={(e) => setTargetRole(e.target.value)}
+                  disabled={generating}
+                >
+                  {supportedRoles.map((r) => (
+                    <option key={r} value={r}>{r}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="ci-field">
+                <span>Analysis Focus</span>
+                <select
+                  value={analysisFocus}
+                  onChange={(e) => setAnalysisFocus(e.target.value)}
+                  disabled={generating}
+                >
+                  {ANALYSIS_FOCUS_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="ci-field">
+                <span>Report Language</span>
+                <div className="ci-select-icon-wrap">
+                  <Globe size={14} className="ci-select-leading-ico" />
+                  <select
+                    value={language}
+                    onChange={(e) => setLanguage(e.target.value)}
+                    disabled={generating}
+                  >
+                    {LANGUAGE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
+                </div>
+              </label>
+
+              <button
+                type="submit"
+                className="ci-generate-cta"
+                disabled={generating}
+              >
+                {generating ? (
+                  <>
+                    <RefreshCw size={16} className="ci-spin" />
+                    <span>Generating Report…</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles size={16} />
+                    <span>Generate New Report</span>
+                  </>
+                )}
+              </button>
+            </form>
+          </section>
+
+          <section className="ci-rail-card ci-history-card">
+            <div className="ci-rail-head">
+              <div className="ci-rail-title">
+                <Calendar size={16} className="ci-ico-purple" />
+                <h3>Report History</h3>
+              </div>
+              {reports.length > 3 && (
+                <button
+                  type="button"
+                  className="ci-link-btn"
+                  onClick={() => setShowAllHistory((v) => !v)}
+                >
+                  {showAllHistory ? "Show Less" : "View All"}
+                </button>
+              )}
+            </div>
+
+            {compareIds.length === 1 && (
+              <div className="ci-compare-hint">
+                Select one more report via <strong>Compare</strong> to view side-by-side diff.
               </div>
             )}
-          </div>
-        ) : (
-          <div>
-            <h3 style={{ fontSize: "1.25rem", fontWeight: 800, margin: "0.25rem 0 0.5rem 0", color: "var(--cv-text, #0f172a)" }}>
-              No interview signals yet
-            </h3>
-            <p style={{ margin: "0 0 1.25rem 0", fontSize: "0.88rem", color: "var(--cv-muted, #64748b)" }}>
-              Complete Interview Practice to add interview signals to this report.
-            </p>
-            <Link
-              to={`/ai/interview${targetRole ? `?role=${encodeURIComponent(targetRole)}` : ""}`}
-              className="primary-button cv-intel-submit-btn"
-              style={{ textDecoration: "none", display: "inline-flex", width: "fit-content" }}
-            >
-              <Brain size={15} /> Practice Interview
-            </Link>
-          </div>
-        )}
-      </section>
 
-      {/* ── 07 · RECOMMENDED NEXT ACTIONS ── */}
-      <section id="section-actions" className="cv-intel-section-card">
-        <div className="cv-intel-section-header">
-          <div className="cv-intel-section-tag">
-            <span className="cv-intel-section-num cv-section-num">07</span>
-            <span className="cv-intel-section-eyebrow cv-eyebrow">
-              RECOMMENDED NEXT ACTIONS
-            </span>
-          </div>
-        </div>
+            {reports.length === 0 ? (
+              <p className="ci-muted">No saved reports yet. Generate your first report above.</p>
+            ) : (
+              <div className="ci-history-list">
+                {visibleHistory.map((item, idx) => {
+                  const isCurrent = activeReport?.id === item.id;
+                  const isComparePicked = compareIds.includes(item.id);
+                  return (
+                    <div
+                      key={item.id}
+                      className={`ci-history-item ${isCurrent ? "active" : ""} ${isComparePicked ? "compare-picked" : ""}`}
+                    >
+                      <button
+                        type="button"
+                        className="ci-history-main"
+                        onClick={() => handleOpenReport(item.id)}
+                      >
+                        <div className="ci-history-doc-ico">
+                          <FileText size={16} />
+                        </div>
+                        <div className="ci-history-info">
+                          <strong>{item.title}</strong>
+                          <div className="ci-history-sub">
+                            <span>{formatShortDate(item.created_at)}</span>
+                            {idx === 0 && <span className="ci-latest-badge">Latest</span>}
+                          </div>
+                          <small className="ci-history-role">{item.target_role}</small>
+                        </div>
+                      </button>
 
-        <h3 style={{ fontSize: "1.25rem", fontWeight: 800, margin: "0.25rem 0 0.75rem 0", color: "var(--cv-text, #0f172a)" }}>
-          Turn the report into momentum
-        </h3>
+                      <div className="ci-history-menu-wrap">
+                        <button
+                          type="button"
+                          className="ci-icon-btn"
+                          aria-label={`Actions for ${item.title}`}
+                          onClick={() => setOpenMenuId(openMenuId === item.id ? null : item.id)}
+                        >
+                          <MoreVertical size={15} />
+                        </button>
+                        {openMenuId === item.id && (
+                          <div className="ci-history-menu" role="menu">
+                            <button type="button" onClick={() => handleOpenReport(item.id)}>
+                              <FileText size={13} /> Open Report
+                            </button>
+                            <button type="button" onClick={() => handleDownloadPdf(item.id)}>
+                              <Download size={13} /> Download PDF
+                            </button>
+                            <button type="button" onClick={() => handleToggleCompare(item.id)}>
+                              <GitCompareArrows size={13} />{" "}
+                              {isComparePicked ? "Deselect Compare" : "Compare Report"}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </aside>
+      </div>
 
-        <div className="cv-intel-launchpad-grid ci-action-links">
-          <Link to="/career-discovery" className="cv-intel-launchpad-tile">
-            <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
-              <Target size={16} color="var(--cv-accent, #4f46e5)" />
-              <span>Explore Career Paths</span>
-            </div>
-            <ArrowRight size={14} color="var(--cv-muted, #64748b)" />
-          </Link>
-          <Link to="/skill-gap" className="cv-intel-launchpad-tile">
-            <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
-              <Layers3 size={16} color="var(--cv-accent, #4f46e5)" />
-              <span>Analyze Skill Gaps</span>
-            </div>
-            <ArrowRight size={14} color="var(--cv-muted, #64748b)" />
-          </Link>
-          <Link to="/career-roadmap" className="cv-intel-launchpad-tile">
-            <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
-              <BookOpen size={16} color="var(--cv-accent, #4f46e5)" />
-              <span>View Learning Roadmap</span>
-            </div>
-            <ArrowRight size={14} color="var(--cv-muted, #64748b)" />
-          </Link>
-          <Link to="/ai/interview" className="cv-intel-launchpad-tile">
-            <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
-              <Brain size={16} color="var(--cv-accent, #4f46e5)" />
-              <span>Practice Interview</span>
-            </div>
-            <ArrowRight size={14} color="var(--cv-muted, #64748b)" />
-          </Link>
-        </div>
-      </section>
-
-      {/* ── 08 · VERIFIED EVIDENCE AUDIT TRAIL ── */}
-      <section id="section-evidence" className="cv-intel-section-card" style={{ background: "var(--cv-surface, #f8fafc)" }}>
-        <div className="cv-intel-section-header">
-          <div className="cv-intel-section-tag">
-            <span className="cv-intel-section-num cv-section-num">08</span>
-            <span className="cv-intel-section-eyebrow cv-eyebrow">
-              VERIFIED / SOURCE EVIDENCE
-            </span>
-          </div>
-        </div>
-
-        <p style={{ margin: "0 0 0.5rem 0", fontSize: "0.85rem", color: "var(--cv-muted, #64748b)" }}>
-          Signals returned by the intelligence pipeline.
-        </p>
-
-        <div className="cv-intel-evidence-grid">
-          {[
-            ...(evidence.sources || evidence.evidence_sources || []),
-            ...(evidence.skills || []),
-            ...(evidence.projects || []),
-          ].map((item, idx) => (
-            <span key={idx} className="cv-intel-evidence-pill">
-              <ShieldCheck size={14} color="var(--cv-accent, #4f46e5)" />
-              <span>{item}</span>
-            </span>
-          ))}
-        </div>
-      </section>
-    </div>
+      <CompareReportsModal
+        reports={compareReports}
+        onClose={() => {
+          setCompareReports(null);
+          setCompareIds([]);
+        }}
+      />
+    </main>
   );
 }

@@ -33,7 +33,7 @@ import CyraAssistantDrawer from "./dashboard/CyraAssistantDrawer";
 import "../pages/DashboardReimagined.css";
 export { NAV_GROUPS };
 
-export default function LayoutReimagined() {
+export default function LayoutReimagined({ children = null }) {
   const { theme, toggleTheme } = useTheme();
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -55,6 +55,12 @@ export default function LayoutReimagined() {
   const currentItem = useMemo(() => {
     const isSessionsView = location.pathname === "/question-bank" && location.search.includes("view=sessions");
     if (isSessionsView) return { label: "History" };
+    if (location.pathname === "/interview") {
+      return { label: "Mock Interviews" };
+    }
+    if (location.pathname === "/teaching/selection" || location.pathname === "/teaching") {
+      return { label: "Teaching Studio" };
+    }
     return (
       allNavItems.find((item) => item.href.split("?")[0] === location.pathname && !item.href.includes("?")) ||
       allNavItems.find((item) => item.href === location.pathname) ||
@@ -68,6 +74,12 @@ export default function LayoutReimagined() {
     }
     if (href === "/question-bank") {
       return location.pathname === "/question-bank" && !location.search.includes("view=sessions");
+    }
+    if (href === "/ai/interview") {
+      return routerIsActive || location.pathname === "/interview";
+    }
+    if (href === "/ai/teaching") {
+      return routerIsActive || location.pathname === "/teaching/selection" || location.pathname === "/teaching";
     }
     return routerIsActive;
   };
@@ -371,7 +383,7 @@ export default function LayoutReimagined() {
         </header>
 
         <main id="cv2-main" style={{ flex: 1, minWidth: 0 }}>
-          <Outlet />
+          {children ?? <Outlet />}
         </main>
       </div>
 

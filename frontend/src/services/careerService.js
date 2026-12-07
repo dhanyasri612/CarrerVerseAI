@@ -145,6 +145,10 @@ export const generateRagDsaProblem = async (payload) =>
   (await api.post("/leetcode/dsa/generate-rag", payload)).data;
 export const chatWithCyra = async (payload) =>
   (await api.post("/ai/career/interview/cyra-chat", payload)).data;
+export const getCyraChatHistory = async (sessionId) => {
+  const sId = typeof sessionId === "object" ? (sessionId?.session_id || sessionId?.id) : sessionId;
+  return (await api.get(`/ai/career/interview/session/${sId}/cyra-chat`, aiRequestConfig)).data;
+};
 
 import { getSkillIntelligence } from "./skillIntelligenceService";
 
@@ -393,6 +397,15 @@ export const endInterviewSession = async (sessionId) => {
   return (await api.post(`/ai/career/interview/session/${sId}/end`, undefined, aiRequestConfig)).data;
 };
 
+export const getProctoringPolicies = async () => {
+  return (await api.get("/ai/career/interview/proctoring/policies", aiRequestConfig)).data;
+};
+
+export const initProctoringSession = async (sessionId, payload) => {
+  const sId = typeof sessionId === "object" ? (sessionId?.session_id || sessionId?.id) : sessionId;
+  return (await api.post(`/ai/career/interview/session/${sId}/proctoring/session`, payload, aiRequestConfig)).data;
+};
+
 export const recordProctoringEvent = async (sessionId, eventType, durationMs = null, metadata = {}) => {
   const sId = typeof sessionId === "object" ? (sessionId?.session_id || sessionId?.id) : sessionId;
   const payload = {
@@ -401,6 +414,33 @@ export const recordProctoringEvent = async (sessionId, eventType, durationMs = n
     metadata: metadata || {},
   };
   return (await api.post(`/ai/career/interview/session/${sId}/proctoring/events`, payload, aiRequestConfig)).data;
+};
+
+export const acknowledgeProctoringWarning = async (sessionId, eventId = null, note = null) => {
+  const sId = typeof sessionId === "object" ? (sessionId?.session_id || sessionId?.id) : sessionId;
+  return (
+    await api.post(
+      `/ai/career/interview/session/${sId}/proctoring/acknowledge`,
+      { event_id: eventId, note },
+      aiRequestConfig
+    )
+  ).data;
+};
+
+export const reportProctoringTechnicalIssue = async (sessionId, category, description) => {
+  const sId = typeof sessionId === "object" ? (sessionId?.session_id || sessionId?.id) : sessionId;
+  return (
+    await api.post(
+      `/ai/career/interview/session/${sId}/proctoring/technical-issue`,
+      { category, description },
+      aiRequestConfig
+    )
+  ).data;
+};
+
+export const deleteProctoringData = async (sessionId) => {
+  const sId = typeof sessionId === "object" ? (sessionId?.session_id || sessionId?.id) : sessionId;
+  return (await api.delete(`/ai/career/interview/session/${sId}/proctoring`, aiRequestConfig)).data;
 };
 
 export const getInterviewProctoringSummary = async (sessionId) => {
@@ -484,6 +524,62 @@ export const aiIntelligence = async (
   if (role) body.target_role = role;
   if (lang) body.language = lang;
   return (await api.post("/ai/career/intelligence", body, aiRequestConfig)).data;
+};
+
+// ── Career Intelligence Reports (/career-intelligence/*) ─────────────────────
+
+export const getCareerIntelligenceOverview = async () => {
+  return (await api.get("/career-intelligence/overview")).data;
+};
+
+export const getCareerIntelligenceProfileEvidence = async () => {
+  return (await api.get("/career-intelligence/profile-evidence")).data;
+};
+
+export const generateCareerIntelligenceReport = async ({
+  targetRole = null,
+  language = "en",
+  analysisFocus = "comprehensive",
+} = {}) => {
+  const payload = {
+    target_role: targetRole || null,
+    language: language || "en",
+    analysis_focus: analysisFocus || "comprehensive",
+  };
+  return (await api.post("/career-intelligence/analyze", payload, aiRequestConfig)).data;
+};
+
+export const listCareerIntelligenceReports = async (limit = 20) => {
+  return (await api.get(`/career-intelligence/reports?limit=${limit}`)).data;
+};
+
+export const getCareerIntelligenceReport = async (reportId) => {
+  return (await api.get(`/career-intelligence/reports/${encodeURIComponent(reportId)}`)).data;
+};
+
+export const downloadCareerIntelligenceReportPdf = async (reportId) => {
+  const res = await api.get(`/career-intelligence/reports/${encodeURIComponent(reportId)}/download`, {
+    responseType: "blob",
+    timeout: 60000,
+  });
+  return res.data;
+};
+
+export const toggleCareerIntelligenceReportShare = async (reportId, enable = true) => {
+  return (
+    await api.post(`/career-intelligence/reports/${encodeURIComponent(reportId)}/share`, {
+      enable: Boolean(enable),
+    })
+  ).data;
+};
+
+export const updateCareerIntelligencePlanTask = async (reportId, taskId, completed) => {
+  return (
+    await api.patch(`/career-intelligence/reports/${encodeURIComponent(reportId)}/plan-task`, {
+      task_id: taskId,
+      completed: Boolean(completed),
+    })
+  ).data;
 };
 
 /** GET /ai/career/teaching/curriculum */

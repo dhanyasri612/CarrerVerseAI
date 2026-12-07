@@ -49,11 +49,15 @@ def ensure_course_document_table() -> None:
 
 
 def ensure_proctoring_table() -> None:
-    """Ensure the proctoring_events table exists safely without touching existing database tables."""
-    from app.models.proctoring_event import ProctoringEvent
+    """Ensure proctoring tables exist safely without touching existing data."""
+    from app.models.proctoring_event import ProctoringEvent, ProctoringSession
+
     inspector = inspect(engine)
-    if "proctoring_events" not in inspector.get_table_names():
+    existing_tables = set(inspector.get_table_names())
+    if "proctoring_events" not in existing_tables:
         ProctoringEvent.__table__.create(bind=engine, checkfirst=True)
+    if "proctoring_sessions" not in existing_tables:
+        ProctoringSession.__table__.create(bind=engine, checkfirst=True)
 
 
 def ensure_submission_lock_table() -> None:

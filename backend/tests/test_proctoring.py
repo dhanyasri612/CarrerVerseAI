@@ -202,3 +202,170 @@ def test_api_proctoring_endpoints(candidate, active_session):
     finally:
         app.dependency_overrides.clear()
 
+
+def test_proctoring_three_modes_consent_sanitization_rate_limit_and_reports(db, candidate, other_candidate):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.core.dependencies import get_current_user
+    from app.schemas.proctoring import ProctoringConsentRequest
+
+    def _new_session():
+        s = InterviewSession(
+            session_id=str(uuid.uuid4()),
+            candidate_id=candidate.id,
+            target_role="Backend Engineer",
+            interview_mode="dsa",
+            status="active",
+            created_at=datetime.utcnow(),
+        )
+        db.add(s)
+        db.commit()
+        db.refresh(s)
+        return s
+
+    app.dependency_overrides[get_current_user] = lambda: candidate
+    client = TestClient(app)
+    try:
+        # 1. Policies endpoint returns practice, standard, strict
+        pol_res = client.get("/ai/career/interview/proctoring/policies")
+        assert pol_res.status_code == 200
+        modes = pol_res.json()["modes"]
+        assert set(modes.keys()) == {"practice", "standard", "strict"}
+        assert modes["practice"]["camera_required"] is False
+        assert modes["practice"]["allow_pause_resume"] is True
+        assert modes["strict"]["camera_required"] is True
+        assert modes["strict"]["multiple_face_detection_enabled"] is True
+
+        # 2. Practice Mode -> pause/resume, tab switch stays informational, Incomplete/Unproctored status
+        s_practice = _new_session()
+        init_p = client.post(
+            f"/ai/career/interview/session/{s_practice.session_id}/proctoring/session",
+            json=ProctoringConsentRequest(mode="practice", unproctored_mode=True).model_dump(),
+        )
+        assert init_p.status_code == 200
+        assert init_p.json()["mode"] == "practice"
+        assert client.post(
+            f"/ai/career/interview/session/{s_practice.session_id}/proctoring/events",
+            json={"event_type": "session_paused"},
+        ).status_code == 200
+        ev_tab = client.post(
+            f"/ai/career/interview/session/{s_practice.session_id}/proctoring/events",
+            json={"event_type": "visibility_hidden"},
+        )
+        assert ev_tab.status_code == 200
+        assert ev_tab.json()["severity"] == "info"
+        assert ev_tab.json()["action_taken"] == "logged"
+        sum_p = client.get(f"/ai/career/interview/session/{s_practice.session_id}/proctoring/summary").json()
+        assert sum_p["unproctored"] is True
+        assert sum_p["report_status"] == "Incomplete monitoring data"
+
+        # 3. Standard Mode clean -> No notable events detected
+        s_std = _new_session()
+        client.post(
+            f"/ai/career/interview/session/{s_std.session_id}/proctoring/session",
+            json=ProctoringConsentRequest(
+                mode="standard",
+                camera_consent=True,
+                mic_consent=True,
+                browser_monitoring_consent=True,
+                device_status={"camera_active": True, "mic_active": True},
+            ).model_dump(),
+        )
+        sum_std = client.get(f"/ai/career/interview/session/{s_std.session_id}/proctoring/summary").json()
+        assert sum_std["report_status"] == "No notable events detected"
+
+        # 4. Strict Mode -> coding events, repeated tab switches, multiple faces, sanitize raw frames, ack, tech issue
+        s_strict = _new_session()
+        client.post(
+            f"/ai/career/interview/session/{s_strict.session_id}/proctoring/session",
+            json=ProctoringConsentRequest(
+                mode="strict",
+                camera_consent=True,
+                mic_consent=True,
+                browser_monitoring_consent=True,
+                presence_detection_consent=True,
+                multiple_face_consent=True,
+                coding_activity_consent=True,
+                device_status={"camera_active": True, "mic_active": True},
+                policy_overrides={"thresholds": {"rate_limit_per_minute": 10}},
+            ).model_dump(),
+        )
+        # Verify raw frame / secret stripping
+        paste_ev = client.post(
+            f"/ai/career/interview/session/{s_strict.session_id}/proctoring/events",
+            json={
+                "event_type": "editor_paste",
+                "metadata": {
+                    "chars": 42,
+                    "raw_frame": "should_be_stripped",
+                    "thumb": "data:image/png;base64,ABC",
+                },
+            },
+        )
+        assert paste_ev.status_code == 200
+        assert paste_ev.json()["rule_severity"] == "informational"
+        assert "raw_frame" not in paste_ev.json()["metadata_json"]
+        assert "thumb" not in paste_ev.json()["metadata_json"]
+
+        # Multi-face + tab switch + ack + tech issue
+        mf_ev = client.post(
+            f"/ai/career/interview/session/{s_strict.session_id}/proctoring/events",
+            json={"event_type": "multiple_faces_detected", "duration_ms": 2000},
+        )
+        assert mf_ev.status_code == 200
+        mf_id = mf_ev.json()["event_id"]
+
+        ack_res = client.post(
+            f"/ai/career/interview/session/{s_strict.session_id}/proctoring/acknowledge",
+            json={"event_id": mf_id, "note": "Background family member walked by"},
+        )
+        assert ack_res.status_code == 200
+        assert ack_res.json()["acknowledged_event_id"] == mf_id
+
+        issue_res = client.post(
+            f"/ai/career/interview/session/{s_strict.session_id}/proctoring/technical-issue",
+            json={"category": "accessibility", "description": "Using screen reader focus shortcuts"},
+        )
+        assert issue_res.status_code == 200
+
+        sum_strict = client.get(f"/ai/career/interview/session/{s_strict.session_id}/proctoring/summary").json()
+        assert sum_strict["report_status"] == "Review recommended"
+        assert sum_strict["coding_activity_events"] >= 1
+        assert sum_strict["multiple_face_events"] == 1
+        assert sum_strict["warning_acknowledgements"] >= 1
+        assert len(sum_strict["technical_issues_reported"]) == 1
+
+        # Rate limit enforcement (> 10 events/min configured in policy_overrides above)
+        for etype in [
+            "editor_focus",
+            "editor_blur",
+            "editor_run",
+            "editor_submit",
+            "editor_language_change",
+            "fullscreen_enter",
+            "fullscreen_exit",
+            "window_focus",
+        ]:
+            client.post(
+                f"/ai/career/interview/session/{s_strict.session_id}/proctoring/events",
+                json={"event_type": etype},
+            )
+        rl_res = client.post(
+            f"/ai/career/interview/session/{s_strict.session_id}/proctoring/events",
+            json={"event_type": "editor_code_change"},
+        )
+        assert rl_res.status_code == 429
+
+        # Ownership check & Candidate deletion
+        app.dependency_overrides[get_current_user] = lambda: other_candidate
+        assert client.get(f"/ai/career/interview/session/{s_strict.session_id}/proctoring/summary").status_code == 404
+        assert client.delete(f"/ai/career/interview/session/{s_strict.session_id}/proctoring").status_code == 404
+
+        app.dependency_overrides[get_current_user] = lambda: candidate
+        del_res = client.delete(f"/ai/career/interview/session/{s_strict.session_id}/proctoring")
+        assert del_res.status_code == 200
+        assert del_res.json()["deleted_events"] >= 1
+    finally:
+        app.dependency_overrides.clear()
+
+
