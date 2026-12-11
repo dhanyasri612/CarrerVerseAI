@@ -69,6 +69,8 @@ class CommunicationPracticeAttemptCreateRequest(BaseModel):
     question_id: str
     transcription: Optional[str] = None
     audio_duration_seconds: Optional[float] = None
+    audio_file_path: Optional[str] = None
+    audio_file_size: Optional[int] = None
 
 
 class SpeechMetrics(BaseModel):
@@ -83,6 +85,7 @@ class SpeechMetrics(BaseModel):
     relevance_score: Optional[float] = None
     clarity_score: Optional[float] = None
     organization_score: Optional[float] = None
+    technical_accuracy_score: Optional[float] = None
     overall_score: Optional[float] = None
 
 
@@ -105,6 +108,8 @@ class CommunicationPracticeAttemptResponse(BaseModel):
     question_id: str
     transcription: Optional[str] = None
     audio_duration_seconds: Optional[float] = None
+    audio_file_path: Optional[str] = None
+    audio_file_size: Optional[int] = None
     speech_metrics: Optional[SpeechMetrics] = None
     ai_feedback: Optional[AICommunicationFeedback] = None
     created_at: datetime
@@ -194,3 +199,32 @@ class SpeechAnalysisRequest(BaseModel):
 class SpeechAnalysisResponse(BaseModel):
     speech_metrics: SpeechMetrics
     ai_feedback: AICommunicationFeedback
+
+
+class AudioUploadResponse(BaseModel):
+    file_path: str
+    file_size: int
+    duration_seconds: Optional[float] = None
+
+
+class TranscribeAudioRequest(BaseModel):
+    audio_file_path: str
+    language: Optional[str] = None
+    prompt: Optional[str] = None
+
+    @field_validator("language")
+    @classmethod
+    def validate_language(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return value
+        v = value.strip().lower()
+        if "-" in v:
+            v = v.split("-")[0]
+        if v not in SUPPORTED_LANGUAGES:
+            raise ValueError(f"language must be one of: {', '.join(sorted(SUPPORTED_LANGUAGES))}")
+        return v
+
+
+class TranscribeAudioResponse(BaseModel):
+    transcription: str
+    language: Optional[str] = None

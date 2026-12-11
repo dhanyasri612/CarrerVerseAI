@@ -31,6 +31,16 @@ import {
   Zap,
   Flag,
   HelpCircle,
+  Upload,
+  History,
+  TrendingUp,
+  LineChart,
+  X,
+  Loader2,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  Share2,
 } from "lucide-react";
 import {
   createCommunicationSession,
@@ -38,12 +48,18 @@ import {
   getCommunicationSession,
   getPracticeQuestions,
   submitPracticeAttempt,
+  submitPracticeAttemptWithAudio,
   getNextPracticeQuestion,
   completeCommunicationSession,
+  deleteCommunicationSession,
   analyzeSpeech,
+  uploadAudio,
+  transcribeAudio,
   getProjectPresentationQuestions,
   getCommunicationProgress,
   getCommunicationCategories,
+  compareAttempts,
+  getPracticeRecommendation,
   COMMUNICATION_CATEGORIES,
 } from "../services/communicationService";
 import { recordActivity } from "../services/activityTracker";
@@ -132,16 +148,24 @@ function CommunicationCoachPage() {
   const [focusAreas, setFocusAreas] = useState([]);
   const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isUploadingAudio, setIsUploadingAudio] = useState(false);
+  const [uploadedAudioUrl, setUploadedAudioUrl] = useState(null);
+  const [sessionDetail, setSessionDetail] = useState(null);
+  const [comparisonResult, setComparisonResult] = useState(null);
+  const [recommendation, setRecommendation] = useState(null);
+  const [showRecommendation, setShowRecommendation] = useState(false);
 
   const recognitionRef = useRef(null);
   const timerIntervalRef = useRef(null);
   const audioRef = useRef(new Audio());
   const waveformRef = useRef(null);
+  const fileInputRef = useRef(null);
 
   useEffect(() => {
     loadCategories();
     loadSessions();
     loadProgress();
+    loadRecommendation();
     initSpeechRecognition();
 
     return () => {
@@ -154,6 +178,7 @@ function CommunicationCoachPage() {
       }
       audioRef.current.pause();
       if (audioUrl) URL.revokeObjectURL(audioUrl);
+      if (uploadedAudioUrl) URL.revokeObjectURL(uploadedAudioUrl);
     };
   }, []);
 
@@ -180,6 +205,15 @@ function CommunicationCoachPage() {
       setProgress(data);
     } catch (err) {
       console.error("Failed to load progress", err);
+    }
+  };
+
+  const loadRecommendation = async () => {
+    try {
+      const data = await getPracticeRecommendation();
+      setRecommendation(data);
+    } catch (err) {
+      console.error("Failed to load recommendation", err);
     }
   };
 
@@ -215,7 +249,7 @@ function CommunicationCoachPage() {
     recog.onerror = (e) => {
       const errType = e?.error || "unknown";
       if (errType === "not-allowed" || errType === "permission-denied") {
-        setMicStatus({ state: "denied", message: "Microphone access denied. Use text input." });
+        setMicStatus({ state: "denied", message: "Microphone access denied. Use text input or upload audio." });
       } else if (errType === "language-not-supported") {
         setMicStatus({ state: "unsupported", message: `Speech recognition for ${getLanguageConfig(language).label} not supported` });
       } else if (errType !== "no-speech") {
@@ -248,6 +282,11 @@ function CommunicationCoachPage() {
       setFeedback(null);
       setSpeechMetrics(null);
       setShowFeedback(false);
+      setAudioBlob(null);
+      setAudioUrl(null);
+      setUploadedAudioUrl(null);
+      setAudioDuration(0);
+      setRecordingTimer(0);
       recordActivity({ type: "communication", title: `Started ${CATEGORY_DETAILS[categoryId]?.label} practice`, detail: categoryId });
     } catch (err) {
       setError("Failed to start practice session. Please try again.");
@@ -293,7 +332,7 @@ function CommunicationCoachPage() {
 
       startListening();
     } catch (err) {
-      setError("Could not access microphone. Please check permissions.");
+      setError("Could not access microphone. Please check permissions or use file upload.");
       console.error(err);
     }
   };
@@ -354,9 +393,99 @@ function CommunicationCoachPage() {
     }
   };
 
+  const handleUploadAudio = async (file) => {
+    if (!file) return;
+    
+    setIsUploadingAudio(true);
+    setError("");
+    
+    try {
+      // Validate file type
+      const allowedTypes = ["audio/wav", "audio/mp3", "audio/mpeg", "audio/webm", "audio/ogg", "audio/mp4", "audio/m4a"];
+      if (!allowedTypes.includes(file.type)) {
+        setError("Invalid audio format. Supported: WAV, MP3, WebM, OGG, M4A");
+        return;
+      }
+      
+      // Validate file size (25MB)
+      if (file.size > 25 * 1024 * 1024) {
+        setError("File too large. Maximum 25MB.");
+        return;
+      }
+
+      // Upload and transcribe in one go using attempt-with-audio endpoint
+      if (session && currentQuestion) {
+        const result = await submitPracticeAttemptWithAudio(session.id, currentQuestion.question_id, file);
+        
+        // Set transcription from result
+        setTranscription(result.transcription || "");
+        
+        // Show feedback immediately
+        setFeedback(result.ai_feedback);
+        setSpeechMetrics(result.speech_metrics);
+        setShowFeedback(true);
+        
+        // Create blob URL for playback
+        if (result.audio_file_path) {
+          // Note: We can't directly play the server file without an endpoint
+          // But we have the transcription and feedback
+        }
+        
+        recordActivity({
+          type: "communication",
+          title: `Completed ${CATEGORY_DETAILS[selectedCategory]?.label} question (upload)`,
+          detail: currentQuestion.question_id,
+          score: result.speech_metrics?.overall_score || 1,
+        });
+        
+        loadSessions();
+        loadProgress();
+        loadRecommendation();
+      } else {
+        // Just upload and transcribe without session
+        const uploadResult = await uploadAudio(file);
+        const transcribeResult = await transcribeAudio(uploadResult.file_path, language);
+        setTranscription(transcribeResult.transcription);
+        
+        // Analyze the speech
+        const analysis = await analyzeSpeech(
+          transcribeResult.transcription,
+          uploadResult.duration_seconds,
+          currentQuestion?.question || "",
+          selectedCategory || "general_speaking",
+          language
+        );
+        
+        setFeedback(analysis.ai_feedback);
+        setSpeechMetrics(analysis.speech_metrics);
+        setShowFeedback(true);
+      }
+    } catch (err) {
+      setError(err.response?.data?.detail || "Failed to process audio. Please try again.");
+      console.error(err);
+    } finally {
+      setIsUploadingAudio(false);
+    }
+  };
+
+  const handleFileInputChange = (e) => {
+    const file = e.target.files[0];
+    if (file) {
+      handleUploadAudio(file);
+    }
+    // Reset file input
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  };
+
+  const triggerFileInput = () => {
+    fileInputRef.current?.click();
+  };
+
   const handleSubmitAttempt = async () => {
     if (!transcription.trim() && !audioBlob) {
-      setError("Please record or type your answer before submitting.");
+      setError("Please record, upload, or type your answer before submitting.");
       return;
     }
 
@@ -382,6 +511,10 @@ function CommunicationCoachPage() {
         detail: currentQuestion.question_id,
         score: result.speech_metrics?.overall_score || 1,
       });
+      
+      loadSessions();
+      loadProgress();
+      loadRecommendation();
     } catch (err) {
       setError("Failed to submit attempt. Please try again.");
       setIsSubmitting(false);
@@ -404,6 +537,7 @@ function CommunicationCoachPage() {
           URL.revokeObjectURL(audioUrl);
           setAudioUrl(null);
         }
+        setUploadedAudioUrl(null);
         setAudioDuration(0);
         setRecordingTimer(0);
       } else {
@@ -412,6 +546,7 @@ function CommunicationCoachPage() {
         setView("complete");
         loadProgress();
         loadSessions();
+        loadRecommendation();
       }
     } catch (err) {
       setError("Failed to load next question.");
@@ -429,8 +564,47 @@ function CommunicationCoachPage() {
       URL.revokeObjectURL(audioUrl);
       setAudioUrl(null);
     }
+    setUploadedAudioUrl(null);
     setAudioDuration(0);
     setRecordingTimer(0);
+  };
+
+  const handleDeleteSession = async (sessionId) => {
+    if (!window.confirm("Are you sure you want to delete this practice session? This action cannot be undone.")) {
+      return;
+    }
+    
+    try {
+      await deleteCommunicationSession(sessionId);
+      loadSessions();
+      loadProgress();
+      setError("Session deleted successfully");
+    } catch (err) {
+      setError("Failed to delete session.");
+      console.error(err);
+    }
+  };
+
+  const handleViewSessionDetail = async (sessionId) => {
+    try {
+      const detail = await getCommunicationSession(sessionId);
+      setSessionDetail(detail);
+      setView("history-detail");
+    } catch (err) {
+      setError("Failed to load session details.");
+      console.error(err);
+    }
+  };
+
+  const handleCompareAttempts = async (attemptId1, attemptId2) => {
+    try {
+      const result = await compareAttempts(attemptId1, attemptId2);
+      setComparisonResult(result);
+      setView("compare");
+    } catch (err) {
+      setError("Failed to compare attempts.");
+      console.error(err);
+    }
   };
 
   const handleLanguageChange = (newLang) => {
@@ -458,12 +632,46 @@ function CommunicationCoachPage() {
     return "#ef4444";
   };
 
+  const formatScore = (score) => {
+    if (score === null || score === undefined) return "—";
+    return score.toFixed(1);
+  };
+
+  const getScoreLabel = (score) => {
+    if (score === null || score === undefined) return "Not measured";
+    if (score >= 8) return "Excellent";
+    if (score >= 6) return "Good";
+    if (score >= 4) return "Fair";
+    return "Needs improvement";
+  };
+
   const renderCategoriesView = () => (
     <div className="cc-categories-view">
       <div className="cc-header">
         <h1 className="cc-title">Communication & Presentation Coach</h1>
-        <p className="cc-subtitle">Practice speaking, get AI feedback, and track your communication progress</p>
+        <p className="cc-subtitle">Practice speaking, improve how you explain ideas, and become more confident in interviews and presentations.</p>
       </div>
+
+      {recommendation && (
+        <div className="cc-recommendation-banner">
+          <div className="cc-rec-icon">
+            <Brain size={20} />
+          </div>
+          <div className="cc-rec-content">
+            <h4>Personalized Recommendation</h4>
+            <p>{recommendation.recommendation}</p>
+            <div className="cc-rec-focus">
+              {recommendation.focus_areas?.map((area, i) => (
+                <span key={i} className="cc-focus-tag">{area}</span>
+              ))}
+            </div>
+          </div>
+          <button className="cc-rec-action" onClick={() => handleCategorySelect(recommendation.suggested_category)}>
+            Start {recommendation.suggested_category?.replace('_', ' ')} Practice
+            <ChevronRight size={14} />
+          </button>
+        </div>
+      )}
 
       {progress && (
         <div className="cc-progress-summary">
@@ -529,7 +737,12 @@ function CommunicationCoachPage() {
       </div>
 
       <div className="cc-recent-sessions">
-        <h3 className="cc-section-title">Recent Practice Sessions</h3>
+        <div className="cc-section-header">
+          <h3 className="cc-section-title">Recent Practice Sessions</h3>
+          <button className="cc-view-all" onClick={() => { setView("history"); setShowHistory(true); }}>
+            View All <ChevronRight size={14} />
+          </button>
+        </div>
         {sessions.length === 0 ? (
           <p className="cc-empty-state">No practice sessions yet. Choose a category above to start!</p>
         ) : (
@@ -546,7 +759,15 @@ function CommunicationCoachPage() {
                       {new Date(s.created_at).toLocaleDateString()}
                     </span>
                   </div>
-                  <span className={`cc-session-status ${s.status}`}>{s.status}</span>
+                  <div className="cc-session-actions">
+                    <span className={`cc-session-status ${s.status}`}>{s.status}</span>
+                    <button className="cc-icon-btn" onClick={() => handleViewSessionDetail(s.id)} title="View details">
+                      <History size={16} />
+                    </button>
+                    <button className="cc-icon-btn danger" onClick={() => handleDeleteSession(s.id)} title="Delete session">
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
                 </div>
               );
             })}
@@ -555,6 +776,237 @@ function CommunicationCoachPage() {
       </div>
     </div>
   );
+
+  const renderHistoryView = () => (
+    <div className="cc-history-view">
+      <div className="cc-view-header">
+        <button className="cc-back-btn" onClick={() => { setView("categories"); setShowHistory(false); }}>
+          <ArrowLeft size={20} />
+        </button>
+        <h2>Practice History</h2>
+      </div>
+      {sessions.length === 0 ? (
+        <div className="cc-empty-state-large">
+          <History size={48} className="cc-empty-icon" />
+          <h3>No Practice Sessions Yet</h3>
+          <p>Start practicing to build your communication history.</p>
+          <button className="cc-btn primary" onClick={() => { setView("categories"); setShowHistory(false); }}>
+            <ArrowLeft size={16} /> Back to Categories
+          </button>
+        </div>
+      ) : (
+        <div className="cc-sessions-list-full">
+          {sessions.map((s) => {
+            const detail = CATEGORY_DETAILS[s.category];
+            return (
+              <div key={s.id} className="cc-session-item-full" style={{ borderLeftColor: detail?.color }}>
+                <div className="cc-session-main">
+                  <div className="cc-session-info">
+                    <span className="cc-session-category" style={{ color: detail?.color }}>
+                      {detail?.icon} {detail?.label}
+                    </span>
+                    <span className="cc-session-date">
+                      {new Date(s.created_at).toLocaleDateString()} at {new Date(s.created_at).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
+                    </span>
+                    <span className="cc-session-meta">
+                      {s.status === 'completed' ? '✓ Completed' : '⏳ In Progress'}
+                    </span>
+                  </div>
+                </div>
+                <div className="cc-session-actions">
+                  <span className={`cc-session-status ${s.status}`}>{s.status}</span>
+                  <button className="cc-icon-btn" onClick={() => handleViewSessionDetail(s.id)} title="View details">
+                    <History size={16} />
+                    <span>Details</span>
+                  </button>
+                  <button className="cc-icon-btn danger" onClick={() => handleDeleteSession(s.id)} title="Delete session">
+                    <Trash2 size={16} />
+                    <span>Delete</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+
+  const renderHistoryDetailView = () => {
+    if (!sessionDetail) return null;
+    
+    const detail = CATEGORY_DETAILS[sessionDetail.category];
+    const attempts = sessionDetail.attempts || [];
+    
+    return (
+      <div className="cc-history-detail-view">
+        <div className="cc-view-header">
+          <button className="cc-back-btn" onClick={() => { setView("history"); setSessionDetail(null); }}>
+            <ArrowLeft size={20} />
+          </button>
+          <div>
+            <h2>{detail?.icon} {detail?.label}</h2>
+            <p>{attempts.length} attempt{attempts.length !== 1 ? 's' : ''} • {new Date(sessionDetail.created_at).toLocaleDateString()}</p>
+          </div>
+        </div>
+
+        <div className="cc-attempts-list">
+          {attempts.map((attempt, index) => (
+            <div key={attempt.id} className="cc-attempt-card">
+              <div className="cc-attempt-header">
+                <div>
+                  <h4>Attempt {index + 1}</h4>
+                  <p className="cc-attempt-question">{attempt.question}</p>
+                </div>
+                <div className="cc-attempt-score">
+                  <span className="cc-score-value" style={{ color: getScoreColor(attempt.overall_score) }}>
+                    {formatScore(attempt.overall_score)}/10
+                  </span>
+                  <span className="cc-score-label">{getScoreLabel(attempt.overall_score)}</span>
+                </div>
+              </div>
+
+              <div className="cc-attempt-metrics">
+                {attempt.speaking_speed_wpm && (
+                  <div className="cc-metric-mini">
+                    <span className="cc-metric-label">Speed</span>
+                    <span className="cc-metric-value">{attempt.speaking_speed_wpm} WPM</span>
+                  </div>
+                )}
+                {attempt.filler_word_count !== null && attempt.filler_word_count !== undefined && (
+                  <div className="cc-metric-mini">
+                    <span className="cc-metric-label">Fillers</span>
+                    <span className="cc-metric-value">{attempt.filler_word_count}</span>
+                  </div>
+                )}
+                {attempt.clarity_score !== null && attempt.clarity_score !== undefined && (
+                  <div className="cc-metric-mini">
+                    <span className="cc-metric-label">Clarity</span>
+                    <span className="cc-metric-value" style={{ color: getScoreColor(attempt.clarity_score) }}>{formatScore(attempt.clarity_score)}</span>
+                  </div>
+                )}
+                {attempt.technical_accuracy_score !== null && attempt.technical_accuracy_score !== undefined && (
+                  <div className="cc-metric-mini">
+                    <span className="cc-metric-label">Tech. Accuracy</span>
+                    <span className="cc-metric-value" style={{ color: getScoreColor(attempt.technical_accuracy_score) }}>{formatScore(attempt.technical_accuracy_score)}</span>
+                  </div>
+                )}
+              </div>
+
+              {attempt.transcription && (
+                <div className="cc-attempt-transcription">
+                  <label>Transcription:</label>
+                  <p>{attempt.transcription}</p>
+                </div>
+              )}
+
+              {attempt.ai_feedback && (
+                <div className="cc-attempt-feedback">
+                  {attempt.ai_feedback.strengths?.length > 0 && (
+                    <div className="cc-feedback-mini">
+                      <h5><CheckCircle2 size={14} /> Strengths</h5>
+                      <ul>{attempt.ai_feedback.strengths.map((s, i) => <li key={i}>{s}</li>)}</ul>
+                    </div>
+                  )}
+                  {attempt.ai_feedback.improvement_areas?.length > 0 && (
+                    <div className="cc-feedback-mini">
+                      <h5><AlertTriangle size={14} /> Improvements</h5>
+                      <ul>{attempt.ai_feedback.improvement_areas.map((s, i) => <li key={i}>{s}</li>)}</ul>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="cc-attempt-actions">
+                {attempts.length > 1 && index < attempts.length - 1 && (
+                  <button className="cc-btn secondary" onClick={() => handleCompareAttempts(attempt.id, attempts[index + 1].id)}>
+                    <GitBranch size={14} /> Compare with Next Attempt
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  const renderCompareView = () => {
+    if (!comparisonResult) return null;
+    
+    const { attempt_1, attempt_2, score_differences, metric_differences, summary } = comparisonResult;
+    
+    return (
+      <div className="cc-compare-view">
+        <div className="cc-view-header">
+          <button className="cc-back-btn" onClick={() => { setView("history"); setComparisonResult(null); }}>
+            <ArrowLeft size={20} />
+          </button>
+          <h2>Compare Attempts</h2>
+        </div>
+
+        <div className="cc-compare-summary">
+          <div className="cc-summary-item">
+            <h4>Improved</h4>
+            <ul>{summary.improved_scores.map((s, i) => <li key={i}>{s.replace('_', ' ')} (+{score_differences[s]})</li>)}</ul>
+          </div>
+          <div className="cc-summary-item">
+            <h4>Declined</h4>
+            <ul>{summary.declined_scores.map((s, i) => <li key={i}>{s.replace('_', ' ')} ({score_differences[s]})</li>)}</ul>
+          </div>
+          <div className="cc-summary-item">
+            <h4>Stable</h4>
+            <ul>{summary.stable_scores.map((s, i) => <li key={i}>{s.replace('_', ' ')}</li>)}</ul>
+          </div>
+        </div>
+
+        <div className="cc-compare-grid">
+          <div className="cc-compare-column">
+            <h3>Attempt 1</h3>
+            <div className="cc-compare-score" style={{ color: getScoreColor(attempt_1.scores.overall) }}>
+              {formatScore(attempt_1.scores.overall)}/10
+            </div>
+            <div className="cc-compare-metrics">
+              {Object.entries(attempt_1.scores).map(([key, value]) => (
+                <div key={key} className="cc-metric-row">
+                  <span>{key.replace('_', ' ')}</span>
+                  <span style={{ color: getScoreColor(value) }}>{formatScore(value)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="cc-compare-arrow">
+            <ChevronRight size={32} />
+          </div>
+          <div className="cc-compare-column">
+            <h3>Attempt 2</h3>
+            <div className="cc-compare-score" style={{ color: getScoreColor(attempt_2.scores.overall) }}>
+              {formatScore(attempt_2.scores.overall)}/10
+            </div>
+            <div className="cc-compare-metrics">
+              {Object.entries(attempt_2.scores).map(([key, value]) => (
+                <div key={key} className="cc-metric-row">
+                  <span>{key.replace('_', ' ')}</span>
+                  <span style={{ color: getScoreColor(value) }}>{formatScore(value)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="cc-compare-transcriptions">
+          <div className="cc-transcription-col">
+            <h4>Attempt 1 Transcription</h4>
+            <p>{attempt_1.transcription || "No transcription"}</p>
+          </div>
+          <div className="cc-transcription-col">
+            <h4>Attempt 2 Transcription</h4>
+            <p>{attempt_2.transcription || "No transcription"}</p>
+          </div>
+        </div>
+      </div>
+    );
+  };
 
   const renderPracticeView = () => {
     const detail = CATEGORY_DETAILS[selectedCategory];
@@ -631,7 +1083,29 @@ function CommunicationCoachPage() {
                 </div>
               </div>
 
-              {!audioBlob && !isRecording && (
+              {/* Upload Audio Option */}
+              <div className="cc-upload-option">
+                <label className="cc-upload-label">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="audio/wav,audio/mp3,audio/mpeg,audio/webm,audio/ogg,audio/mp4,audio/m4a"
+                    onChange={handleFileInputChange}
+                    className="cc-file-input"
+                    disabled={isUploadingAudio}
+                  />
+                  <span className="cc-upload-btn" onClick={triggerFileInput}>
+                    <Upload size={18} />
+                    <span>{isUploadingAudio ? "Processing..." : "Upload Audio File"}</span>
+                  </span>
+                </label>
+                <p className="cc-upload-hint">Supports: WAV, MP3, WebM, OGG, M4A (max 25MB)</p>
+              </div>
+
+              {/* Divider */}
+              <div className="cc-divider">or record directly</div>
+
+              {!audioBlob && !isRecording && !isUploadingAudio && (
                 <button
                   className="cc-record-btn primary"
                   onClick={handleStartRecording}
@@ -674,7 +1148,7 @@ function CommunicationCoachPage() {
                 </div>
               )}
 
-              {audioBlob && !isRecording && (
+              {(audioBlob || uploadedAudioUrl) && !isRecording && !isUploadingAudio && (
                 <div className="cc-audio-player">
                   <div className="cc-audio-visualizer">
                     <div className="cc-audio-wave">
@@ -729,11 +1203,11 @@ function CommunicationCoachPage() {
                     <button
                       className="cc-submit-btn"
                       onClick={handleSubmitAttempt}
-                      disabled={isSubmitting || (!transcription.trim() && !audioBlob)}
+                      disabled={isSubmitting || (!transcription.trim() && !audioBlob && !uploadedAudioUrl)}
                     >
                       {isSubmitting ? (
                         <>
-                          <div className="cc-spinner" />
+                          <Loader2 size={18} className="cc-spinner" />
                           <span>Analyzing...</span>
                         </>
                       ) : (
@@ -761,24 +1235,28 @@ function CommunicationCoachPage() {
                 <div className="cc-feedback-header">
                   <h3>AI Communication Mentor</h3>
                   <span className="cc-score-badge" style={{ background: getScoreColor(speechMetrics?.overall_score) }}>
-                    Overall: {speechMetrics?.overall_score?.toFixed(1) || "—"}/10
+                    Overall: {formatScore(speechMetrics?.overall_score)}/10
                   </span>
                 </div>
 
                 <div className="cc-metrics-grid">
                   {speechMetrics && [
-                    { label: "Speed", value: speechMetrics.speaking_speed_wpm ? `${speechMetrics.speaking_speed_wpm} WPM` : "—", icon: Zap },
-                    { label: "Fillers", value: speechMetrics.filler_word_count !== null ? speechMetrics.filler_word_count : "—", icon: AlertTriangle },
-                    { label: "Pauses", value: speechMetrics.pause_count !== null ? speechMetrics.pause_count : "—", icon: Flag },
-                    { label: "Words", value: speechMetrics.word_count || "—", icon: FileText },
-                    { label: "Sentences", value: speechMetrics.sentence_count || "—", icon: MessageSquare },
-                    { label: "Clarity", value: speechMetrics.clarity_score?.toFixed(1) || "—", icon: Target },
+                    { label: "Speed", value: speechMetrics.speaking_speed_wpm ? `${speechMetrics.speaking_speed_wpm} WPM` : "—", icon: Zap, description: "Words per minute. Ideal: 130-160 WPM" },
+                    { label: "Fillers", value: speechMetrics.filler_word_count !== null ? speechMetrics.filler_word_count : "—", icon: AlertTriangle, description: "Filler words detected (um, uh, like, etc.)" },
+                    { label: "Pauses", value: speechMetrics.pause_count !== null ? speechMetrics.pause_count : "—", icon: Flag, description: "Significant pauses in speech" },
+                    { label: "Words", value: speechMetrics.word_count || "—", icon: FileText, description: "Total words spoken" },
+                    { label: "Sentences", value: speechMetrics.sentence_count || "—", icon: MessageSquare, description: "Number of sentences" },
+                    { label: "Clarity", value: formatScore(speechMetrics.clarity_score), icon: Target, description: "Speech clarity score", score: speechMetrics.clarity_score },
+                    { label: "Structure", value: formatScore(speechMetrics.organization_score), icon: MessageSquare, description: "Answer structure and organization", score: speechMetrics.organization_score },
+                    { label: "Relevance", value: formatScore(speechMetrics.relevance_score), icon: Target, description: "Relevance to the question", score: speechMetrics.relevance_score },
+                    { label: "Completeness", value: formatScore(speechMetrics.completeness_score), icon: CheckCircle2, description: "Answer completeness", score: speechMetrics.completeness_score },
+                    { label: "Tech. Accuracy", value: formatScore(speechMetrics.technical_accuracy_score), icon: Brain, description: "Technical accuracy (separate from communication)", score: speechMetrics.technical_accuracy_score },
                   ].map((metric) => (
-                    <div key={metric.label} className="cc-metric">
+                    <div key={metric.label} className="cc-metric" title={metric.description}>
                       <div className="cc-metric-icon">
                         <metric.icon size={16} />
                       </div>
-                      <div className="cc-metric-value">{metric.value}</div>
+                      <div className="cc-metric-value" style={{ color: metric.score ? getScoreColor(metric.score) : "inherit" }}>{metric.value}</div>
                       <div className="cc-metric-label">{metric.label}</div>
                     </div>
                   ))}
@@ -835,6 +1313,9 @@ function CommunicationCoachPage() {
                         <Copy size={14} /> Copy
                       </button>
                     </div>
+                    <p className="cc-improved-explanation">
+                      This example demonstrates better structure, clarity, and completeness. Notice how it addresses the question directly with concrete examples.
+                    </p>
                   </div>
                 )}
 
@@ -877,12 +1358,13 @@ function CommunicationCoachPage() {
               <div className="cc-feedback-placeholder">
                 <Brain size={48} className="cc-placeholder-icon" />
                 <h3>Your AI Mentor Awaits</h3>
-                <p>Record your response and submit to get personalized feedback on:</p>
+                <p>Record your response, upload an audio file, or type your answer to get personalized feedback on:</p>
                 <ul>
                   <li>Speaking pace and clarity</li>
                   <li>Filler word usage</li>
                   <li>Sentence structure and organization</li>
                   <li>Content relevance and completeness</li>
+                  <li>Technical accuracy (where applicable)</li>
                   <li>Specific improvement exercises</li>
                 </ul>
               </div>
@@ -923,6 +1405,9 @@ function CommunicationCoachPage() {
           </button>
           <button className="cc-btn secondary" onClick={() => handleCategorySelect(selectedCategory)}>
             <RotateCcw size={16} /> Practice Again
+          </button>
+          <button className="cc-btn secondary" onClick={() => { setView("history"); setShowHistory(true); }}>
+            <History size={16} /> View History
           </button>
         </div>
       </div>
@@ -1025,6 +1510,9 @@ function CommunicationCoachPage() {
     <LayoutReimagined>
       <div className="communication-coach-page">
         {view === "categories" && renderCategoriesView()}
+        {view === "history" && renderHistoryView()}
+        {view === "history-detail" && renderHistoryDetailView()}
+        {view === "compare" && renderCompareView()}
         {view === "practice" && renderPracticeView()}
         {view === "complete" && renderCompleteView()}
         {showProjectMode && renderProjectMode()}

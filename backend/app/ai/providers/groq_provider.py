@@ -279,3 +279,25 @@ class GroqProvider:
             max_completion_tokens=max_completion_tokens,
             preferred_model=preferred_model,
         )
+
+    def transcribe_audio(
+        self,
+        *,
+        audio_file_path: str,
+        language: str | None = None,
+        prompt: str | None = None,
+    ) -> str:
+        """Transcribe audio file to text using Groq Whisper."""
+        try:
+            with open(audio_file_path, "rb") as audio_file:
+                transcript = self.client.audio.transcriptions.create(
+                    file=audio_file,
+                    model="whisper-large-v3-turbo",
+                    language=language,
+                    prompt=prompt,
+                    response_format="text",
+                )
+            return transcript.strip()
+        except Exception as exc:
+            logger.error("Groq Whisper transcription failed: %s", exc)
+            raise AIProviderError(f"Speech-to-text transcription failed: {exc}") from exc

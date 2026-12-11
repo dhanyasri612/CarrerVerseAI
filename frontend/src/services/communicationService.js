@@ -75,6 +75,17 @@ export const submitPracticeAttempt = async (sessionId, questionId, transcription
   return response.data;
 };
 
+export const submitPracticeAttemptWithAudio = async (sessionId, questionId, audioFile) => {
+  const formData = new FormData();
+  formData.append("question_id", questionId);
+  formData.append("audio_file", audioFile);
+  
+  const response = await api.post(`/communication/session/${sessionId}/attempt-with-audio`, formData, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
+  return response.data;
+};
+
 export const getNextPracticeQuestion = async (sessionId) => {
   const response = await api.post(`/communication/session/${sessionId}/next-question`);
   return response.data;
@@ -85,6 +96,11 @@ export const completeCommunicationSession = async (sessionId) => {
   return response.data;
 };
 
+export const deleteCommunicationSession = async (sessionId) => {
+  const response = await api.delete(`/communication/session/${sessionId}`);
+  return response.data;
+};
+
 export const analyzeSpeech = async (transcription, audioDurationSeconds = null, question = "", category = "general_speaking", language = "en") => {
   const response = await api.post("/communication/analyze-speech", {
     transcription,
@@ -92,6 +108,25 @@ export const analyzeSpeech = async (transcription, audioDurationSeconds = null, 
     question,
     category,
     language,
+  });
+  return response.data;
+};
+
+export const uploadAudio = async (audioFile) => {
+  const formData = new FormData();
+  formData.append("file", audioFile);
+  
+  const response = await api.post("/communication/upload-audio", formData, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
+  return response.data;
+};
+
+export const transcribeAudio = async (audioFilePath, language = null, prompt = null) => {
+  const response = await api.post("/communication/transcribe-audio", {
+    audio_file_path: audioFilePath,
+    language,
+    prompt,
   });
   return response.data;
 };
@@ -113,5 +148,21 @@ export const getCommunicationProgress = async (limit = 30) => {
 
 export const getCommunicationCategories = async () => {
   const response = await api.get("/communication/categories");
+  return response.data;
+};
+
+export const compareAttempts = async (attemptId1, attemptId2) => {
+  const formData = new FormData();
+  formData.append("attempt_id_1", attemptId1);
+  formData.append("attempt_id_2", attemptId2);
+  
+  const response = await api.post("/communication/attempts/compare", formData, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
+  return response.data;
+};
+
+export const getPracticeRecommendation = async () => {
+  const response = await api.get("/communication/recommendation");
   return response.data;
 };

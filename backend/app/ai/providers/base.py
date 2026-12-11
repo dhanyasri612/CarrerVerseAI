@@ -31,3 +31,13 @@ class ModelProvider(Protocol):
     ) -> ProviderResponse:
         """Generate free-form text response."""
         ...
+
+    def transcribe_audio(
+        self,
+        *,
+        audio_file_path: str,
+        language: str | None = None,
+        prompt: str | None = None,
+    ) -> str:
+        """Transcribe audio file to text using speech-to-text."""
+        ...

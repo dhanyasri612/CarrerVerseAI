@@ -94,6 +94,19 @@ class OllamaProvider:
 
         return self._send_request(payload)
 
+    def transcribe_audio(
+        self,
+        *,
+        audio_file_path: str,
+        language: str | None = None,
+        prompt: str | None = None,
+    ) -> str:
+        """Transcribe audio file to text. Not supported by Ollama provider."""
+        raise AIProviderError(
+            "Speech-to-text transcription is not supported by the Ollama provider. "
+            "Please configure Groq provider (AI_PROVIDER=groq) for audio transcription."
+        )
+
     def _send_request(self, payload: dict[str, Any]) -> ProviderResponse:
         """Sends synchronous POST request to Ollama with strict error handling."""
         try:

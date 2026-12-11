@@ -19,6 +19,7 @@ from app.models.project_builder import (
 from app.models.user import User
 from app.schemas.communication_practice import (
     AICommunicationFeedback,
+    AudioUploadResponse,
     CommunicationPracticeQuestion,
     CommunicationPracticeSessionCreateRequest,
     CommunicationPracticeAttemptCreateRequest,
@@ -26,6 +27,8 @@ from app.schemas.communication_practice import (
     SpeechAnalysisRequest,
     SpeechAnalysisResponse,
     SpeechMetrics,
+    TranscribeAudioRequest,
+    TranscribeAudioResponse,
     COMMUNICATION_CATEGORIES,
 )
 
@@ -476,6 +479,7 @@ Be honest but encouraging. Distinguish between objectively measurable speech pat
 def calculate_scores(
     transcription: str,
     question: str,
+    category: str,
     speech_metrics: SpeechMetrics,
     ai_feedback: AICommunicationFeedback,
 ) -> Dict[str, float]:
@@ -508,6 +512,23 @@ def calculate_scores(
     completeness_indicators = len(ai_feedback.strengths) + len(ai_feedback.improvement_areas)
     scores["completeness"] = min(max(completeness_indicators * 1.5, 4), 9)
 
+    # Technical accuracy score - only for technical categories
+    technical_categories = {"technical_explanation", "project_explanation"}
+    if category in technical_categories:
+        # Use AI feedback to assess technical accuracy based on content quality
+        # This is a proxy - in production, you'd want a more rigorous technical evaluation
+        technical_indicators = 0
+        feedback_text = " ".join(ai_feedback.strengths + ai_feedback.improvement_areas).lower()
+        technical_keywords = ["algorithm", "complexity", "architecture", "database", "api", "design pattern", 
+                             "scalability", "concurrency", "consistency", "trade-off", "latency", "throughput"]
+        for kw in technical_keywords:
+            if kw in feedback_text or kw in transcription.lower():
+                technical_indicators += 1
+        scores["technical_accuracy"] = min(max(technical_indicators * 1.5, 4), 10)
+    else:
+        # For non-technical categories, technical accuracy is not applicable
+        scores["technical_accuracy"] = None
+
     score_values = [v for v in scores.values() if v is not None]
     scores["overall"] = round(sum(score_values) / len(score_values), 1) if score_values else 5.0
 
@@ -534,6 +555,7 @@ async def analyze_speech(
     scores = calculate_scores(
         request.transcription,
         request.question or "",
+        request.category or "general_speaking",
         speech_metrics,
         ai_feedback,
     )
@@ -542,12 +564,37 @@ async def analyze_speech(
     speech_metrics.relevance_score = scores.get("relevance")
     speech_metrics.clarity_score = scores.get("clarity")
     speech_metrics.organization_score = scores.get("organization")
+    speech_metrics.technical_accuracy_score = scores.get("technical_accuracy")
     speech_metrics.overall_score = scores.get("overall")
 
     return SpeechAnalysisResponse(
         speech_metrics=speech_metrics,
         ai_feedback=ai_feedback,
     )
+
+
+async def transcribe_audio(
+    request: TranscribeAudioRequest,
+) -> TranscribeAudioResponse:
+    """Transcribe audio file to text using speech-to-text provider."""
+    provider = get_model_provider()
+    
+    try:
+        transcription = provider.transcribe_audio(
+            audio_file_path=request.audio_file_path,
+            language=request.language,
+            prompt=request.prompt,
+        )
+        return TranscribeAudioResponse(
+            transcription=transcription,
+            language=request.language,
+        )
+    except Exception as e:
+        # Return error response with empty transcription
+        return TranscribeAudioResponse(
+            transcription="",
+            language=request.language,
+        )
 
 
 def get_questions_for_category(category: str, language: str = "en") -> List[CommunicationPracticeQuestion]:
@@ -812,6 +859,8 @@ def create_practice_attempt(
         question_id=request.question_id,
         transcription=transcription,
         audio_duration_seconds=request.audio_duration_seconds,
+        audio_file_path=request.audio_file_path,
+        audio_file_size=request.audio_file_size,
         speaking_speed_wpm=speech_metrics.speaking_speed_wpm,
         filler_word_count=speech_metrics.filler_word_count,
         filler_words=speech_metrics.filler_words,
@@ -823,6 +872,7 @@ def create_practice_attempt(
         relevance_score=scores.get("relevance"),
         clarity_score=scores.get("clarity"),
         organization_score=scores.get("organization"),
+        technical_accuracy_score=scores.get("technical_accuracy"),
         overall_score=scores.get("overall"),
         ai_feedback=ai_feedback.model_dump() if ai_feedback else None,
         strengths=ai_feedback.strengths if ai_feedback else None,
