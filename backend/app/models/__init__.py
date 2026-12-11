@@ -60,6 +60,7 @@ from app.models.communication_practice import (
     CommunicationPracticeAttempt,
     CommunicationProgressSnapshot,
 )
+from app.models.progress_history import ProgressHistory
 
 __all__ = [
     "Role",
@@ -111,4 +112,5 @@ __all__ = [
     "CommunicationPracticeSession",
     "CommunicationPracticeAttempt",
     "CommunicationProgressSnapshot",
+    "ProgressHistory",
 ]

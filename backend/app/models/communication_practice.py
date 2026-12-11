@@ -1,5 +1,7 @@
 from datetime import datetime
+from typing import Any, Dict, List, Optional
 from sqlalchemy import Column, DateTime, Float, ForeignKey, Integer, JSON, String, Text
+from sqlalchemy.ext.hybrid import hybrid_property
 from app.database.database import Base
 
 
@@ -47,6 +49,25 @@ class CommunicationPracticeAttempt(Base):
     practical_exercises = Column(JSON, nullable=True)
     next_recommendation = Column(Text, nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    @hybrid_property
+    def speech_metrics(self) -> Dict[str, Any]:
+        """Return speech metrics as a dictionary for Pydantic serialization."""
+        return {
+            "speaking_speed_wpm": self.speaking_speed_wpm,
+            "filler_word_count": self.filler_word_count,
+            "filler_words": self.filler_words,
+            "pause_count": self.pause_count,
+            "pause_patterns": self.pause_patterns,
+            "sentence_count": self.sentence_count,
+            "word_count": self.word_count,
+            "completeness_score": self.completeness_score,
+            "relevance_score": self.relevance_score,
+            "clarity_score": self.clarity_score,
+            "organization_score": self.organization_score,
+            "technical_accuracy_score": self.technical_accuracy_score,
+            "overall_score": self.overall_score,
+        }
 
 
 class CommunicationProgressSnapshot(Base):

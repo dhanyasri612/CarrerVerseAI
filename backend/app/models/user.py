@@ -56,5 +56,11 @@ class User(Base):
     cascade="all,delete-orphan"
     )
     
+    progress_histories = relationship(
+    "ProgressHistory",
+    back_populates="user",
+    cascade="all,delete-orphan"
+    )
+
     created_at = Column(DateTime,default=datetime.utcnow)
     updated_at = Column(DateTime,default=datetime.utcnow,onupdate=datetime.utcnow)
