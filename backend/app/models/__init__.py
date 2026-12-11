@@ -49,6 +49,17 @@ from app.models.project_builder import (
     ProjectGithubReview,
     ProjectRecommendationRecord,
 )
+from app.models.project_authenticity import (
+    ProjectVerificationAnalysis,
+    ProjectSkillVerification,
+    ProjectCodeFinding,
+    ProjectAuthenticitySignal,
+)
+from app.models.communication_practice import (
+    CommunicationPracticeSession,
+    CommunicationPracticeAttempt,
+    CommunicationProgressSnapshot,
+)
 
 __all__ = [
     "Role",
@@ -93,4 +104,11 @@ __all__ = [
     "ProjectMentorMessage",
     "ProjectGithubReview",
     "ProjectRecommendationRecord",
+    "ProjectVerificationAnalysis",
+    "ProjectSkillVerification",
+    "ProjectCodeFinding",
+    "ProjectAuthenticitySignal",
+    "CommunicationPracticeSession",
+    "CommunicationPracticeAttempt",
+    "CommunicationProgressSnapshot",
 ]

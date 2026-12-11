@@ -16,6 +16,7 @@ from app.database.database import (
     ensure_submission_lock_table,
     ensure_roadmap_tables,
     ensure_interview_session_columns,
+    ensure_project_authenticity_tables,
 )
 from app.core.config import CORS_ORIGINS
 from app.models.role import Role
@@ -58,6 +59,17 @@ from app.models.project_builder import (
     ProjectMentorMessage,
     ProjectGithubReview,
 )
+from app.models.project_authenticity import (
+    ProjectVerificationAnalysis,
+    ProjectSkillVerification,
+    ProjectCodeFinding,
+    ProjectAuthenticitySignal,
+)
+from app.models.communication_practice import (
+    CommunicationPracticeSession,
+    CommunicationPracticeAttempt,
+    CommunicationProgressSnapshot,
+)
 
 from app.routers import (
     auth,
@@ -80,8 +92,11 @@ from app.routers import (
     ai,
     adaptive_dsa,
     course_document,
+    progress_predictor,
     career_copilot,
     project_builder,
+    project_authenticity,
+    communication_practice,
 )
 
 Base.metadata.create_all(bind=engine)
@@ -91,6 +106,7 @@ ensure_proctoring_table()
 ensure_submission_lock_table()
 ensure_roadmap_tables()
 ensure_interview_session_columns()
+ensure_project_authenticity_tables()
 app = FastAPI()
 app.add_middleware(
     CORSMiddleware,
@@ -122,6 +138,8 @@ app.include_router(course_document.router)
 app.include_router(course_document.router, prefix="/api/v1")
 app.include_router(career_copilot.router)
 app.include_router(project_builder.router)
+app.include_router(project_authenticity.router)
+app.include_router(communication_practice.router)
 
 
 @app.get("/", tags=["Health Check"])
@@ -132,3 +150,5 @@ def read_root():
         "service": "CareerVerseAI Backend API",
         "version": "1.0.0"
     }
+
+app.include_router(progress_predictor.router)

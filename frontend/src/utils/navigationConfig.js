@@ -12,9 +12,12 @@ import {
   LayoutDashboard,
   Map,
   Mic,
+  ShieldCheck,
   Sparkles,
   Target,
+  TrendingUp,
   User,
+  MessageSquare,
 } from "lucide-react";
 
 export const NAV_GROUPS = [
@@ -30,6 +33,8 @@ export const NAV_GROUPS = [
     label: "Career Intelligence",
     items: [
       { label: "Career Intelligence", href: "/ai/intelligence", icon: Brain },
+      { label: "Career Progress", href: "/career-progress", icon: TrendingUp },
+      { label: "Skill Verification", href: "/skill-verification", icon: ShieldCheck },
       { label: "Skill Gap Analysis", href: "/skill-gap", icon: Target },
       { label: "Career Discovery", href: "/career-discovery", icon: Compass },
       { label: "Learning Roadmap", href: "/career-roadmap", icon: Map },
@@ -39,6 +44,7 @@ export const NAV_GROUPS = [
     label: "Interview & Learning",
     items: [
       { label: "Mock Interviews", href: "/ai/interview", icon: Mic },
+      { label: "Communication Coach", href: "/communication-coach", icon: MessageSquare },
       { label: "DSA Practice", href: "/dsa-practice", icon: Code2 },
       { label: "Adaptive Practice", href: "/dsa-practice/adaptive", icon: Brain },
       { label: "Teaching Studio", href: "/ai/teaching", icon: GraduationCap },

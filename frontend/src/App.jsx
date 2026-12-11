@@ -20,6 +20,8 @@ import CareerMatchesPage  from "./pages/CareerMatchesPage";
 import SkillGapExplorerPage from "./pages/SkillGapExplorerPage";
 import LearningRoadmapPage from "./pages/LearningRoadmapPage";
 import CareerIntelligencePage from "./pages/CareerIntelligencePage";
+import CareerProgressPredictorPage from "./pages/CareerProgressPredictorPage";
+import SkillVerificationPage from "./pages/SkillVerificationPage";
 import InterviewPage      from "./pages/InterviewPage";
 import DsaPracticePage    from "./pages/DsaPracticePage";
 import AdaptiveDsaRoom    from "./pages/AdaptiveDsaRoom";
@@ -31,6 +33,7 @@ import TeachingStudioSelectionPage from "./pages/selection/TeachingStudioSelecti
 import QuestionBankPage from "./pages/QuestionBankPage";
 import CareerCopilotPage from "./pages/CareerCopilotPage";
 import ProjectBuilderPage from "./pages/ProjectBuilderPage";
+import CommunicationCoachPage from "./pages/CommunicationCoachPage";
 
 function ProtectedRoute({ children }) {
   const { isAuthenticated } = useAuth();
@@ -81,11 +84,14 @@ function App() {
               <Route path="/teaching/repositories" element={<RepositoryLearningPage />} />
               <Route path="/ai/teaching/repositories" element={<RepositoryLearningPage />} />
               <Route path="/ai/intelligence" element={<CareerIntelligencePage />} />
+              <Route path="/career-progress" element={<ProtectedRoute><CareerProgressPredictorPage /></ProtectedRoute>} />
+              <Route path="/skill-verification" element={<SkillVerificationPage />} />
               <Route path="/dsa-practice"   element={<DsaPracticePage />} />
               <Route path="/dsa-practice/adaptive" element={<AdaptiveDsaRoom />} />
               <Route path="/question-bank"  element={<QuestionBankPage />} />
               <Route path="/career-copilot" element={<CareerCopilotPage />} />
               <Route path="/project-builder" element={<ProjectBuilderPage />} />
+              <Route path="/communication-coach" element={<CommunicationCoachPage />} />
               {/* Route aliases */}
               <Route path="/ai/question-bank"   element={<Navigate to="/question-bank" replace />} />
               <Route path="/questions"          element={<Navigate to="/question-bank" replace />} />
